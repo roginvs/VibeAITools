@@ -7,7 +7,7 @@ local VE = {}
 _G.VibeExport = VE
 
 VE.name = ADDON_NAME
-VE.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.1.0"
+VE.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.2.0"
 VE.modules = {}
 
 local PREFIX = "|cff7fd4ffVibeExport|r: "
@@ -232,13 +232,34 @@ SlashCmdList["VIBEEXPORT"] = function(msg)
   if msg == "reset" then
     if VE.UI and VE.UI.ResetButton then VE.UI.ResetButton() end
   elseif msg == "help" then
-    VE.Print("/ve - open export window; /ve reset - reset button position; /ve bank - bank cache status")
+    VE.Print("/ve - open export window; /ve reset - reset button position; /ve bank - bank cache status; /ve recipes - cached profession recipes")
   elseif msg == "bank" then
     local db = VE.InitDB()
     if db.bank and db.bank.updatedAt then
       VE.Print("Bank cache last updated: " .. VE.Timestamp(db.bank.updatedAt))
     else
       VE.Print("Bank has not been cached yet. Open the bank once.")
+    end
+  elseif msg == "recipes" then
+    local db = VE.InitDB()
+    local names = {}
+    if type(db.recipes) == "table" then
+      for name, prof in pairs(db.recipes) do
+        if type(prof) == "table" then table.insert(names, name) end
+      end
+    end
+    table.sort(names)
+    if #names == 0 then
+      VE.Print("No profession recipes cached yet. Open each profession window once.")
+    else
+      VE.Print("Cached profession recipes:")
+      for _, name in ipairs(names) do
+        local prof = db.recipes[name]
+        local line = "  " .. tostring(name) .. ": " .. tostring(prof.recipes and #prof.recipes or 0) .. " recipes"
+        if prof.updatedAt then line = line .. ", cached " .. VE.Timestamp(prof.updatedAt) end
+        if prof.filtered then line = line .. " (filters active: " .. tostring(prof.filtered) .. ")" end
+        VE.Print(line)
+      end
     end
   else
     if VE.UI and VE.UI.Toggle then VE.UI.Toggle() end

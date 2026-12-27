@@ -305,6 +305,47 @@ function F.Format(data)
   if sk.class and #sk.class > 0 then skillSection("Class Skills", sk.class) end
   if sk.other and #sk.other > 0 then skillSection("Other Skills", sk.other, true) end
 
+  -- Known recipes (cached from profession windows)
+  add(L, "### Known Recipes (Cached)")
+  local recipes = data.recipes or {}
+  if #recipes == 0 then
+    add(L, "- No profession recipes cached yet. Open each profession window once (e.g. blacksmithing, enchanting, cooking).")
+  else
+    for _, prof in ipairs(recipes) do
+      local list = prof.recipes or {}
+      local head = "- **" .. tostring(prof.name or "?") .. "**"
+      if prof.rank then head = head .. " " .. tostring(prof.rank) .. "/" .. tostring(prof.maxRank or "?") end
+      head = head .. ": " .. #list .. " recipes"
+      if prof.updatedAt then head = head .. ", cached " .. VE.Timestamp(prof.updatedAt) end
+      if prof.filtered then head = head .. " (filters were active: " .. tostring(prof.filtered) .. "; list may be incomplete)" end
+      add(L, head)
+      local sorted = {}
+      for _, rc in ipairs(list) do table.insert(sorted, rc) end
+      table.sort(sorted, function(a, b)
+        local ca, cb = tostring(a.category or ""), tostring(b.category or "")
+        if ca ~= cb then return ca < cb end
+        return tostring(a.name) < tostring(b.name)
+      end)
+      local currentCat = nil
+      for _, rc in ipairs(sorted) do
+        local cat = rc.category
+        if cat and cat ~= currentCat then
+          add(L, "  - " .. tostring(cat) .. ":")
+          currentCat = cat
+        end
+        local indent = cat and "    - " or "  - "
+        local ids = {}
+        if rc.spellID then table.insert(ids, "spellID: " .. tostring(rc.spellID)) end
+        if rc.itemID then table.insert(ids, "itemID: " .. tostring(rc.itemID)) end
+        local line = indent .. tostring(rc.name)
+        if #ids > 0 then line = line .. " [" .. table.concat(ids, ", ") .. "]" end
+        if rc.difficulty and rc.difficulty ~= "trivial" then line = line .. " (" .. tostring(rc.difficulty) .. ")" end
+        add(L, line)
+      end
+    end
+  end
+  add(L, "")
+
   -- 7. Currencies
   local cu = data.currencies or {}
   add(L, "## 7. Currencies")

@@ -610,8 +610,45 @@ local HEADER_KINDS = {
   ["Languages"] = "language", ["Языки"] = "language",
 }
 
+-- Expand collapsed skill headers so every skill is enumerable.
+-- Returns the set of header names that were collapsed (to restore later).
+local function expandSkillHeaders()
+  local collapsed = {}
+  if not ExpandSkillHeader then return collapsed end
+  local n = Safe(GetNumSkillLines) or 0
+  for i = 1, n do
+    local name, isHeader, isExpanded = Safe(GetSkillLineInfo, i)
+    if isHeader and not isExpanded then collapsed[name] = true end
+  end
+  if next(collapsed) then
+    pcall(ExpandSkillHeader, 0)
+  end
+  return collapsed
+end
+
+local function restoreSkillHeaders(collapsed)
+  if not CollapseSkillHeader or not next(collapsed) then return end
+  for _ = 1, 50 do
+    local found = false
+    local n = Safe(GetNumSkillLines) or 0
+    for i = n, 1, -1 do
+      local name, isHeader, isExpanded = Safe(GetSkillLineInfo, i)
+      if isHeader and collapsed[name] and isExpanded then
+        pcall(CollapseSkillHeader, i)
+        collapsed[name] = nil
+        found = true
+        break
+      end
+    end
+    if not found then break end
+  end
+end
+
 function C.Skills()
   local out = { primary = {}, secondary = {}, weapon = {}, armor = {}, class = {}, other = {} }
+  local collapsed = {}
+  pcall(function() collapsed = expandSkillHeaders() end)
+  local okScan, scanErr = pcall(function()
   local n = Safe(GetNumSkillLines) or 0
   local headerKind = nil
   local headerName = nil
@@ -639,6 +676,9 @@ function C.Skills()
       end
     end
   end
+  end)
+  pcall(restoreSkillHeaders, collapsed)
+  if not okScan then error(scanErr) end
   return out
 end
 
@@ -898,6 +938,24 @@ end
 
 -- Collect everything ------------------------------------------------------------------
 
+-- Cached profession recipes (see RecipeCache.lua)
+function C.Recipes()
+  if VE.Recipes and VE.Recipes.IsOpen and VE.Recipes.IsOpen() then
+    pcall(VE.Recipes.Snapshot)
+  end
+  local db = VE.InitDB()
+  local out = {}
+  if type(db.recipes) == "table" then
+    for name, prof in pairs(db.recipes) do
+      if type(prof) == "table" then
+        table.insert(out, prof)
+      end
+    end
+  end
+  table.sort(out, function(a, b) return tostring(a.name) < tostring(b.name) end)
+  return out
+end
+
 function C.CollectAll()
   VE.errors = {}
   if RequestRaidInfo then pcall(RequestRaidInfo) end
@@ -908,6 +966,7 @@ function C.CollectAll()
   data.talents = VE.Try("Talents", C.Talents, { specs = {} })
   data.glyphs = VE.Try("Glyphs", C.Glyphs, { specs = {} })
   data.skills = VE.Try("Skills", C.Skills, {})
+  data.recipes = VE.Try("Recipes", C.Recipes, {})
   data.currencies = VE.Try("Currencies", C.Currencies, { list = {} })
   data.bags = VE.Try("Bags", C.Bags, { items = {}, bags = {}, keyring = {} })
   data.bank = VE.Try("Bank", C.Bank, { cached = false })
