@@ -21,7 +21,26 @@ A WoW 3.3.5a addon that exports everything the client knows about your character
   - `/ve reset` — вернуть кнопку в правый нижний угол
   - `/ve bank` — показать, когда банк кэшировался последний раз
   - `/ve recipes` — показать, рецепты каких профессий сохранены и когда
+  - `/ve save` — сохранить полный экспорт для записи в файл
   - `/ve help` — справка
+
+## Сохранение в файл
+
+Аддон автоматически сохраняет полный текст последнего экспорта каждого персонажа: при открытии окна экспорта, при нажатии **Refresh**, при смене мира и перед выходом из игры. Команда `/ve save` принудительно формирует и сохраняет экспорт прямо сейчас.
+
+Файл общий для всего аккаунта:
+`World of Warcraft/WTF/Account/<ACCOUNT>/SavedVariables/VibeExport.lua`
+
+Экспорт находится в `VibeExportExports[реалм][персонаж].text`, рядом записаны время экспорта (`exportedAt`, `exportedAtText`), причина сохранения (`saveReason`), класс, уровень и версия аддона. В шапке Markdown есть строка `- Saved to file: YYYY-MM-DD HH:MM:SS (reason: ...)`. Новый экспорт персонажа заменяет только его предыдущий экспорт.
+
+WoW 3.3.5a записывает этот файл на диск **только при выходе в выбор персонажа, полном выходе из игры или `/reload`**. До этого момента `/ve save` сохраняет данные только в памяти игры.
+
+## Saving to a file
+
+The addon automatically saves the full latest export of every character when the export window is opened or refreshed, when leaving the world, and before logging out. `/ve save` forces a save immediately. All characters on the account are stored in
+`World of Warcraft/WTF/Account/<ACCOUNT>/SavedVariables/VibeExport.lua`, under `VibeExportExports[realm][character].text`, together with `exportedAt`, `exportedAtText`, `saveReason`, class, level and addon version. The Markdown header includes a `- Saved to file: YYYY-MM-DD HH:MM:SS (reason: ...)` line.
+
+WoW 3.3.5a writes this file to disk **only when logging out to character select, exiting the game, or running `/reload`**. Before that, `/ve save` only stores the data in memory.
 
 ## Что попадает в экспорт
 
@@ -47,6 +66,7 @@ A WoW 3.3.5a addon that exports everything the client knows about your character
 | `RecipeCache.lua` | Кэширование рецептов профессий в `VibeExportDB.recipes` |
 | `Collectors.lua` | Сбор данных через API 3.3.5a |
 | `Formatter.lua` | Формирование Markdown |
+| `FileExport.lua` | Сохранение полных экспортов всех персонажей в `VibeExportExports` |
 | `UI.lua` | Кнопка и окно экспорта |
 
 Настройки и кэш банка хранятся отдельно для каждого персонажа (`WTF/Account/<аккаунт>/<реалм>/<персонаж>/SavedVariables/VibeExport.lua`).

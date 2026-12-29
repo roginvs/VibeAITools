@@ -7,7 +7,7 @@ local VE = {}
 _G.VibeExport = VE
 
 VE.name = ADDON_NAME
-VE.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.2.0"
+VE.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.3.0"
 VE.modules = {}
 
 local PREFIX = "|cff7fd4ffVibeExport|r: "
@@ -232,13 +232,21 @@ SlashCmdList["VIBEEXPORT"] = function(msg)
   if msg == "reset" then
     if VE.UI and VE.UI.ResetButton then VE.UI.ResetButton() end
   elseif msg == "help" then
-    VE.Print("/ve - open export window; /ve reset - reset button position; /ve bank - bank cache status; /ve recipes - cached profession recipes")
+    VE.Print("/ve - open export window; /ve reset - reset button position; /ve bank - bank cache status; /ve recipes - cached profession recipes; /ve save - save full export for writing to file (written to disk on logout or /reload)")
   elseif msg == "bank" then
     local db = VE.InitDB()
     if db.bank and db.bank.updatedAt then
       VE.Print("Bank cache last updated: " .. VE.Timestamp(db.bank.updatedAt))
     else
       VE.Print("Bank has not been cached yet. Open the bank once.")
+    end
+  elseif msg == "save" then
+    local ok, result = false, "file export unavailable"
+    if VE.FileExport then ok, result = VE.FileExport.Save("manual") end
+    if ok then
+      VE.Print("Full export prepared for WTF/Account/<ACCOUNT>/SavedVariables/VibeExport.lua. WoW writes the file to disk on logout to character select, game exit, or /reload.")
+    else
+      VE.Print("Could not save export to file: " .. tostring(result))
     end
   elseif msg == "recipes" then
     local db = VE.InitDB()

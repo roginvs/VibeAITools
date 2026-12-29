@@ -126,9 +126,16 @@ end
 
 function UI.Refresh()
   if not UI.frame then return end
-  local ok, text = pcall(VE.Formatter.Generate)
+  local ok, text, errors = pcall(VE.Formatter.Generate)
   if not ok then
     text = "VibeExport error while generating export:\n" .. tostring(text)
+  elseif VE.FileExport then
+    local saved, result, value = pcall(VE.FileExport.Store, text, errors, "window")
+    if saved and result then
+      text = value
+    else
+      VE.Print("Could not save export to file: " .. tostring(saved and value or result))
+    end
   end
   UI.frame.editBox:SetText(text or "")
   UI.frame.editBox:SetCursorPosition(0)

@@ -455,6 +455,7 @@ function F.Format(data)
 end
 
 function F.Generate()
+  if VE.FileExport then VE.FileExport.RefreshCaches() end
   local data = VE.Collectors.CollectAll()
-  return F.Format(data)
+  return F.Format(data), data.errors
 end
