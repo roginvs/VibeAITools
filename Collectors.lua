@@ -54,6 +54,11 @@ local function scanTooltip(mode, a, b)
   if not tip then return {} end
   pcall(tip.SetOwner, tip, WorldFrame or UIParent, "ANCHOR_NONE")
   pcall(tip.ClearLines, tip)
+  -- 3.3.5 stores gem and socket icons in separate tooltip textures.
+  for i = 1, 10 do
+    local tex = _G["VibeExportScanTooltipTexture" .. i]
+    if tex and tex.SetTexture then pcall(tex.SetTexture, tex, "") end
+  end
   local ok
   if mode == "inventory" then
     ok = pcall(tip.SetInventoryItem, tip, "player", a)
@@ -63,29 +68,69 @@ local function scanTooltip(mode, a, b)
     ok = pcall(tip.SetHyperlink, tip, a)
   end
   if not ok then return {} end
-  return readTipLines()
+  local lines = readTipLines()
+  lines.socketTextures = {}
+  for i = 1, 10 do
+    local tex = _G["VibeExportScanTooltipTexture" .. i]
+    if tex and tex.GetTexture then
+      local texture = Safe(tex.GetTexture, tex)
+      if type(texture) == "string" and texture ~= "" then
+        table.insert(lines.socketTextures, texture)
+      end
+    end
+  end
+  return lines
 end
 C.ScanTooltip = scanTooltip
 
 -- Socket / enchant helpers ------------------------------------------------------
 
-local SOCKET_PATTERNS = {
-  { key = "meta", pats = { "^Meta Socket", "^Особое гнездо", "^Мета%-гнездо" } },
-  { key = "red", pats = { "^Red Socket", "^Красное гнездо" } },
-  { key = "yellow", pats = { "^Yellow Socket", "^Желтое гнездо", "^Жёлтое гнездо" } },
-  { key = "blue", pats = { "^Blue Socket", "^Синее гнездо" } },
-  { key = "prismatic", pats = { "^Prismatic Socket", "^Бесцветное гнездо", "^Радужное гнездо" } },
+local SOCKET_ORDER = { "meta", "red", "yellow", "blue", "prismatic", "unknown" }
+
+local SOCKET_TYPES = {
+  meta = { names = { "Meta Socket", "Особое гнездо", "Мета-гнездо" }, globals = { "EMPTY_SOCKET_META" } },
+  red = { names = { "Red Socket", "Красное гнездо" }, globals = { "EMPTY_SOCKET_RED" } },
+  yellow = { names = { "Yellow Socket", "Желтое гнездо", "Жёлтое гнездо" }, globals = { "EMPTY_SOCKET_YELLOW" } },
+  blue = { names = { "Blue Socket", "Синее гнездо" }, globals = { "EMPTY_SOCKET_BLUE" } },
+  prismatic = { names = { "Prismatic Socket", "Бесцветное гнездо", "Радужное гнездо", "Призматическое гнездо", "Универсальное гнездо" },
+    globals = { "EMPTY_SOCKET_PRISMATIC", "EMPTY_SOCKET_NO_COLOR" } },
+  unknown = { names = {}, globals = {} },
 }
 
+local function trim(t)
+  return (tostring(t or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function textureSocket(texture)
+  if type(texture) ~= "string" then return nil end
+  local color = texture:lower():match("ui%-emptysocket%-(%a+)")
+  if not color then return nil end
+  if color == "white" or color == "nocolor" then return "prismatic" end
+  if SOCKET_TYPES[color] then return color end
+  return "unknown"
+end
+
 local function emptySocketTypeFromLine(line)
-  if not line.hasTexture then return nil end
-  local t = line.text or ""
-  for _, s in ipairs(SOCKET_PATTERNS) do
-    for _, p in ipairs(s.pats) do
-      if t:find(p) then return s.key end
+  if (line.index or 2) == 1 then return nil end
+  local t = trim(VE.StripEscapes(line.text or ""))
+  local tex = textureSocket(line.left)
+  if tex and tex ~= "unknown" then return tex end
+  for _, key in ipairs(SOCKET_ORDER) do
+    local def = SOCKET_TYPES[key]
+    local function matches(name)
+      if type(name) ~= "string" or name == "" then return false end
+      if t:lower() == name:lower() then return true end
+      return t:sub(1, #name) == name and t:sub(#name + 1):match("^%s*%(") ~= nil
+    end
+    for _, name in ipairs(def.names) do
+      if matches(name) then return key end
+    end
+    for _, global in ipairs(def.globals) do
+      local localized = _G[global]
+      if type(localized) == "string" and matches(trim(VE.StripEscapes(localized))) then return key end
     end
   end
-  return nil
+  return tex
 end
 
 local function isGreen(line)
@@ -102,46 +147,87 @@ local function startsWithAny(t, list)
   return false
 end
 
+local function isSocketBonus(t)
+  return t:find("^Socket Bonus:") or t:find("^При соответствии цвета:") or t:find("^Бонус гнезда:")
+    or t:find("^Бонус за соответствие цвета:") or t:find("^Бонус соответствия цвета:")
+end
+
 -- Analyze tooltip lines of an item: enchant lines, empty sockets, socket bonus, set name.
 local function analyzeItemLines(lines, parsed)
   local res = { enchantLines = {}, emptySockets = {}, gems = {} }
   for _, line in ipairs(lines) do
-    local t = line.text or ""
+    local t = trim(VE.RemoveSocketHint(line.text or ""))
     local sock = emptySocketTypeFromLine(line)
     if sock then
       table.insert(res.emptySockets, sock)
+    elseif t == "" then
+      -- Socketing instructions carry no item data.
+    elseif isSocketBonus(t) then
+      res.socketBonus = t
     elseif line.hasTexture then
-      -- socketed gem line: texture + gem name (+ gem stats)
-      local gemName = t:gsub("^%s+", ""):gsub("%s+$", "")
-      if gemName ~= "" then
-        table.insert(res.gems, gemName)
-      end
-    elseif isGreen(line) and line.index > 1 and not startsWithAny(t, USE_PREFIXES) then
-      if t:find("^Socket Bonus:") or t:find("^При соответствии цвета:") or t:find("^Бонус гнезда:") then
-        res.socketBonus = t
-      elseif parsed and parsed.enchantID and parsed.enchantID ~= 0 then
-        table.insert(res.enchantLines, t)
-      else
-        -- green line but no permanent enchant id: could be a temporary weapon enchant or a use effect
-        table.insert(res.enchantLines, t)
-      end
+      table.insert(res.gems, t)
+    elseif isGreen(line) and (line.index or 1) > 1 and not startsWithAny(t, USE_PREFIXES) then
+      table.insert(res.enchantLines, t)
     end
     if not res.itemLevel then
       local il = t:match("^Item Level (%d+)") or t:match("^Уровень предмета: (%d+)")
       if il then res.itemLevel = tonumber(il) end
     end
   end
+
+  -- Separate socket textures supplement text detection without duplicating it.
+  local textureCounts, textCounts = {}, {}
+  for _, texture in ipairs(lines.socketTextures or {}) do
+    local color = textureSocket(texture)
+    if color then textureCounts[color] = (textureCounts[color] or 0) + 1 end
+  end
+  for _, color in ipairs(res.emptySockets) do textCounts[color] = (textCounts[color] or 0) + 1 end
+  for _, color in ipairs(SOCKET_ORDER) do
+    for _ = (textCounts[color] or 0) + 1, textureCounts[color] or 0 do
+      table.insert(res.emptySockets, color)
+    end
+  end
   return res
 end
 
 local EMPTY_SOCKET_STATS = {
-  EMPTY_SOCKET_RED = "red",
-  EMPTY_SOCKET_YELLOW = "yellow",
-  EMPTY_SOCKET_BLUE = "blue",
-  EMPTY_SOCKET_META = "meta",
-  EMPTY_SOCKET_PRISMATIC = "prismatic",
-  EMPTY_SOCKET_NO_COLOR = "prismatic",
+  { "EMPTY_SOCKET_META", "meta" },
+  { "EMPTY_SOCKET_RED", "red" },
+  { "EMPTY_SOCKET_YELLOW", "yellow" },
+  { "EMPTY_SOCKET_BLUE", "blue" },
+  { "EMPTY_SOCKET_PRISMATIC", "prismatic" },
+  { "EMPTY_SOCKET_NO_COLOR", "prismatic" },
 }
+
+local function statsSockets(link)
+  local out = {}
+  if not link or not GetItemStats then return out end
+  local stats = Safe(GetItemStats, link)
+  if type(stats) ~= "table" then return out end
+  for _, def in ipairs(EMPTY_SOCKET_STATS) do
+    local count = tonumber(stats[def[1]]) or 0
+    for _ = 1, math.min(math.floor(count), 10) do table.insert(out, def[2]) end
+  end
+  return out
+end
+
+-- Remove enchantments and gems while preserving the random suffix and link wrapper.
+local function baseItemLink(link, parsed)
+  if not parsed.itemID then return nil end
+  local first, last = link:find("item:[^|]+")
+  if not first then return nil end
+  local data = link:sub(first + 5, last)
+  local fields = {}
+  for field in (data .. ":"):gmatch("([^:]*):") do table.insert(fields, field) end
+  for i = 2, 6 do fields[i] = "0" end
+  return link:sub(1, first - 1) .. "item:" .. table.concat(fields, ":") .. link:sub(last + 1)
+end
+
+local function copyList(list)
+  local out = {}
+  for i, v in ipairs(list or {}) do out[i] = v end
+  return out
+end
 
 -- Build a detailed record for an item link.
 -- tipMode/tipA/tipB select how to fill the scanning tooltip.
@@ -170,45 +256,117 @@ function C.ItemDetails(link, tipMode, tipA, tipB)
   end
   if #lines == 0 then
     lines = scanTooltip("link", link)
+    tipMode = "link"
   end
   local an = analyzeItemLines(lines, parsed)
-  if not d.ilvl and an.itemLevel then d.ilvl = an.itemLevel end
-  d.socketBonus = an.socketBonus
 
-  -- Gems via GetItemGem (returns gem name and gem link with gem itemID)
+  local base = baseItemLink(link, parsed)
+  local unmodified = d.enchantID == 0
+  for i = 1, 4 do
+    if parsed.gemEnchants and (parsed.gemEnchants[i] or 0) ~= 0 then unmodified = false end
+  end
+  local baseAn = { enchantLines = {}, emptySockets = {}, gems = {} }
+  if unmodified and tipMode == "link" then
+    baseAn = an
+  elseif base then
+    baseAn = analyzeItemLines(scanTooltip("link", base), parsed)
+  end
+
+  -- Cross-check an inventory/bag tooltip against the same item's hyperlink.
+  local linkAn
+  if tipMode ~= "link" then
+    linkAn = analyzeItemLines(scanTooltip("link", link), parsed)
+    if #an.enchantLines == 0 then an.enchantLines = linkAn.enchantLines end
+    if #an.gems == 0 then an.gems = linkAn.gems end
+    if not an.socketBonus then an.socketBonus = linkAn.socketBonus end
+  end
+
+  if not d.ilvl then d.ilvl = an.itemLevel or baseAn.itemLevel end
+  d.socketBonus = an.socketBonus or baseAn.socketBonus
+
+  -- Gems via GetItemGem (returns gem name and gem link with gem itemID).
+  -- Retain encoded gems even if the client has not cached the gem name.
   d.gems = {}
+  local occupied = {}
   for i = 1, 4 do
     local gemName, gemLink = Safe(GetItemGem, link, i)
-    if gemName or gemLink then
+    local gemEnchant = parsed.gemEnchants and parsed.gemEnchants[i] or 0
+    if gemName or gemLink or gemEnchant ~= 0 then
       local gid = gemLink and VE.ItemIDFromLink(gemLink) or nil
-      table.insert(d.gems, { index = i, name = gemName or (an.gems[#d.gems + 1]) or "?", gemID = gid, link = gemLink })
+      if not gemName and gid then
+        local gi = VE.GetItemInfoSafe(gemLink)
+        gemName = gi and gi.name or nil
+      end
+      table.insert(d.gems, {
+        index = i,
+        name = gemName or an.gems[#d.gems + 1] or "(name unavailable)",
+        gemID = gid,
+        gemEnchantID = (not gid and gemEnchant ~= 0) and gemEnchant or nil,
+        link = gemLink,
+      })
+      occupied[i] = true
     end
   end
-  -- Fallback: tooltip gem names if GetItemGem returned nothing
+  -- Fallback: tooltip gem names if neither the link nor GetItemGem returned anything.
   if #d.gems == 0 and #an.gems > 0 then
     for i, gn in ipairs(an.gems) do
       table.insert(d.gems, { index = i, name = gn })
+      occupied[i] = true
     end
   end
 
-  -- Enchant
   if d.enchantID ~= 0 or #an.enchantLines > 0 then
     d.enchantLines = an.enchantLines
   end
 
-  -- Empty sockets: prefer tooltip (shows only unfilled sockets), fall back to GetItemStats
-  d.emptySockets = an.emptySockets
-  if #d.emptySockets == 0 and #lines == 0 and GetItemStats then
-    local stats = Safe(GetItemStats, link)
-    if type(stats) == "table" then
-      for k, v in pairs(stats) do
-        local color = EMPTY_SOCKET_STATS[k]
-        if color then
-          for _ = 1, tonumber(v) or 0 do table.insert(d.emptySockets, color) end
+  -- Current tooltip lists only unfilled sockets, including profession-added sockets.
+  local empty = copyList(an.emptySockets)
+  if linkAn and #linkAn.emptySockets > #empty then
+    empty = copyList(linkAn.emptySockets)
+  end
+
+  -- Base item gives the total number of built-in sockets.
+  local baseStats = statsSockets(base)
+  local total = copyList(baseAn.emptySockets)
+  local ordered = #total > 0
+  if #baseStats > #total then
+    total = copyList(baseStats)
+    ordered = false
+  end
+  if #total == 0 then
+    -- If the base data is unavailable, subtract filled gems from available stats.
+    total = statsSockets(link)
+  end
+
+  local expected = math.max(0, #total - #d.gems)
+  if expected > #empty then
+    local candidates = {}
+    if ordered then
+      for i, color in ipairs(total) do
+        if not occupied[i] then table.insert(candidates, color) end
+      end
+      -- Extra sockets or differing client ordering: keep remaining colors as fallback.
+      for i, color in ipairs(total) do
+        if occupied[i] then table.insert(candidates, color) end
+      end
+    else
+      candidates = copyList(total)
+    end
+    -- Preserve colors already observed in the current tooltip.
+    for _, color in ipairs(empty) do
+      for i, candidate in ipairs(candidates) do
+        if candidate == color then
+          table.remove(candidates, i)
+          break
         end
       end
     end
+    while #empty < expected do
+      table.insert(empty, table.remove(candidates, 1) or "unknown")
+    end
   end
+
+  d.emptySockets = empty
   return d
 end
 
@@ -734,19 +892,64 @@ end
 
 -- 8/9. Bags & bank aggregation --------------------------------------------------------
 
--- Aggregate a list of {link, itemID, count} into grouped entries sorted by name.
-function C.AggregateItems(entries)
+local function isGear(info, parsed)
+  local loc = info and info.equipLoc
+  if loc == "INVTYPE_AMMO" or loc == "INVTYPE_NON_EQUIP_IGNORE" then return false end
+  if loc and loc ~= "" then return true end
+  -- Preserve details if item metadata is temporarily unavailable but the link is modified.
+  if not loc and parsed.itemID then
+    if (parsed.enchantID or 0) ~= 0 then return true end
+    for i = 1, 4 do
+      if parsed.gemEnchants and (parsed.gemEnchants[i] or 0) ~= 0 then return true end
+    end
+  end
+  return false
+end
+
+local function gearKey(id, parsed, details)
+  local parts = { "gear", tostring(id), tostring(parsed.enchantID or 0) }
+  for i = 1, 4 do
+    table.insert(parts, tostring(parsed.gemEnchants and parsed.gemEnchants[i] or 0))
+  end
+  table.insert(parts, tostring(parsed.suffixID or 0))
+  if details then
+    for _, gem in ipairs(details.gems or {}) do
+      table.insert(parts, "gem=" .. tostring(gem.gemID or gem.name))
+    end
+    table.insert(parts, "empty=" .. table.concat(details.emptySockets or {}, ","))
+    table.insert(parts, "bonus=" .. tostring(details.socketBonus or ""))
+    table.insert(parts, "enchant=" .. table.concat(details.enchantLines or {}, ";"))
+  end
+  return table.concat(parts, "|")
+end
+
+-- Aggregate items sorted by equipment level and name.
+-- Gear is grouped only when enchantments, gems and sockets are identical.
+-- Bags use live container tooltips; the bank always uses its cached links.
+function C.AggregateItems(entries, useBagTooltips)
   local byKey = {}
   local order = {}
   for _, e in ipairs(entries) do
-    local key = e.itemID or e.link
+    local id = e.itemID
+    local parsed = VE.ParseItemLink(e.link) or {}
+    id = id or parsed.itemID
+    local info = VE.GetItemInfoSafe(e.link) or {}
+    local gear = e.link and isGear(info, parsed)
+    local details
+    local key = id or e.link
+    if gear then
+      if useBagTooltips and e.bag ~= nil and e.slot ~= nil then
+        details = VE.Try("Bag item details", C.ItemDetails, nil, e.link, "bag", e.bag, e.slot)
+      else
+        details = VE.Try("Stored item details", C.ItemDetails, nil, e.link, "link", e.link)
+      end
+      key = gearKey(id or e.link, parsed, details)
+    end
     local g = byKey[key]
     if not g then
-      local info = VE.GetItemInfoSafe(e.link) or {}
-      local p = VE.ParseItemLink(e.link) or {}
       g = {
-        itemID = e.itemID or p.itemID,
-        name = info.name or p.name or "?",
+        itemID = id,
+        name = info.name or parsed.name or "?",
         count = 0,
         ilvl = info.ilvl,
         quality = info.quality,
@@ -755,6 +958,8 @@ function C.AggregateItems(entries)
         itemType = info.itemType,
         subType = info.subType,
         link = e.link,
+        details = details,
+        orderIndex = #order + 1,
         stacks = 0,
       }
       byKey[key] = g
@@ -768,7 +973,8 @@ function C.AggregateItems(entries)
     local be = (b.equipLoc and b.equipLoc ~= "") and 1 or 0
     if ae ~= be then return ae > be end
     if ae == 1 and (a.ilvl or 0) ~= (b.ilvl or 0) then return (a.ilvl or 0) > (b.ilvl or 0) end
-    return tostring(a.name) < tostring(b.name)
+    if tostring(a.name) ~= tostring(b.name) then return tostring(a.name) < tostring(b.name) end
+    return a.orderIndex < b.orderIndex
   end)
   return order
 end
@@ -808,7 +1014,7 @@ end
 
 function C.Bags()
   local entries, bags, free, total = scanBagsRange(0, NUM_BAG_SLOTS or 4)
-  local out = { items = C.AggregateItems(entries), bags = bags, free = free, total = total, rawCount = #entries }
+  local out = { items = C.AggregateItems(entries, true), bags = bags, free = free, total = total, rawCount = #entries }
   -- Keyring
   local keyring = KEYRING_CONTAINER or -2
   local kslots = Safe(GetContainerNumSlots, keyring) or 0
@@ -818,10 +1024,10 @@ function C.Bags()
     if link then
       local _, count = Safe(GetContainerItemInfo, keyring, slot)
       local p = VE.ParseItemLink(link)
-      table.insert(kentries, { link = link, itemID = p and p.itemID, count = tonumber(count) or 1 })
+      table.insert(kentries, { link = link, itemID = p and p.itemID, count = tonumber(count) or 1, bag = keyring, slot = slot })
     end
   end
-  out.keyring = C.AggregateItems(kentries)
+  out.keyring = C.AggregateItems(kentries, true)
   return out
 end
 

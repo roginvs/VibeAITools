@@ -7,7 +7,7 @@ local VE = {}
 _G.VibeExport = VE
 
 VE.name = ADDON_NAME
-VE.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.3.0"
+VE.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.4.0"
 VE.modules = {}
 
 local PREFIX = "|cff7fd4ffVibeExport|r: "
@@ -68,6 +68,29 @@ function VE.StripEscapes(s)
   s = s:gsub("|T.-|t", "")
   s = s:gsub("|4(.-):(.-);", "%1")
   return s
+end
+
+-- Remove the game's socketing instruction from exported item details.
+function VE.RemoveSocketHint(text)
+  if type(text) ~= "string" then return text end
+  local changed = false
+  local result = text:gsub("<[^<>]*>", function(hint)
+    local lower = hint:lower()
+    if lower:find("shift", 1, true) and (hint:find("инкруст", 1, true) or lower:find("socket", 1, true)) then
+      changed = true
+      return ""
+    end
+    return hint
+  end)
+  if not changed then return text end
+
+  -- Collapse separators left behind if several tooltip parts shared one line.
+  local parts = {}
+  for part in (result .. ";"):gmatch("(.-);") do
+    part = part:gsub("^%s+", ""):gsub("%s+$", "")
+    if part ~= "" then table.insert(parts, part) end
+  end
+  return table.concat(parts, "; ")
 end
 
 -- Parse an item link or item string.

@@ -51,8 +51,8 @@ WoW 3.3.5a writes this file to disk **only when logging out to character select,
 5. **Glyphs** — большие и малые символы для обеих специализаций, с spellID.
 6. **Professions & Skills** — основные и вторичные профессии, верховая езда, оружейные навыки, владение бронёй. Известные рецепты профессий (включая наложение чар и кулинарию) сохраняются, когда вы открываете окно профессии, и выводятся в подразделе **Known Recipes (Cached)** с spellID и itemID. Рецепты, открытые по ссылке из чата, не сохраняются.
 7. **Currencies** — золото, честь, очки арены и все ненулевые валюты из вкладки валют с itemID.
-8. **Bags** — все предметы в сумках (и связке ключей), сгруппированные по itemID с количеством; для экипировки указан ilvl.
-9. **Bank (Cached)** — содержимое банка и сумок в банке. Клиент показывает банк только когда он открыт, поэтому аддон автоматически сохраняет снимок банка при каждом открытии, изменении и закрытии банка и указывает время снимка. Если банк ещё ни разу не открывали, в экспорте будет подсказка открыть его один раз.
+8. **Bags** — все предметы в сумках (и связке ключей) с количеством. Для экипировки выводятся те же подробности, что и для надетых вещей: чары (название + enchantID), камни (название + gemID), пустые гнёзда с цветами и бонус за соответствие цветов. Одинаковые вещи с разными чарами или камнями выводятся отдельно; остальные предметы группируются по itemID.
+9. **Bank (Cached)** — содержимое банка и сумок в банке. Клиент показывает банк только когда он открыт, поэтому аддон автоматически сохраняет снимок банка при каждом открытии, изменении и закрытии банка и указывает время снимка. Если банк ещё ни разу не открывали, в экспорте будет подсказка открыть его один раз. Для экипировки в банке чары, камни и пустые гнёзда восстанавливаются из сохранённых ссылок, поэтому предыдущий кэш работает сразу.
 10. **Reputations** — все известные фракции по категориям, уровень отношения и прогресс.
 11. **Raid & Dungeon Lockouts** — сохранённые подземелья и рейды с instanceID, сложностью, временем до сброса и статусом.
 
@@ -70,3 +70,11 @@ WoW 3.3.5a writes this file to disk **only when logging out to character select,
 | `UI.lua` | Кнопка и окно экспорта |
 
 Настройки и кэш банка хранятся отдельно для каждого персонажа (`WTF/Account/<аккаунт>/<реалм>/<персонаж>/SavedVariables/VibeExport.lua`).
+
+## Equipped, bag and bank gear
+
+VibeExport 0.4.0 exports enchantments, socketed gems, empty socket counts and colors, and socket bonuses for equipped gear and for equippable items in bags and the cached bank. Gear with different enchantments or gems is listed separately. Other items remain aggregated by item ID. Existing bank cache entries are supported without needing to reopen the bank.
+
+## Tests
+
+Run `luac5.1 -p *.lua` to check Lua 5.1 syntax. Run `lua5.1 tests/items.lua` from the repository root to run the simulated-client tests for item details.

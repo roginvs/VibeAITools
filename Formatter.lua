@@ -34,6 +34,15 @@ local function specLabel(group, active)
   return s
 end
 
+local SOCKET_LABELS = {
+  red = "Красное гнездо / Red",
+  yellow = "Желтое гнездо / Yellow",
+  blue = "Синее гнездо / Blue",
+  meta = "Особое гнездо / Meta",
+  prismatic = "Бесцветное гнездо / Prismatic",
+  unknown = "unknown",
+}
+
 -- Equipped item line details
 local function formatItemDetails(lines, it, indent)
   indent = indent or "  "
@@ -43,22 +52,32 @@ local function formatItemDetails(lines, it, indent)
   if it.subType then table.insert(parts, tostring(it.subType)) end
   if #parts > 0 then add(lines, indent .. "- " .. table.concat(parts, ", ")) end
 
+  local enchantLines = {}
+  for _, text in ipairs(it.enchantLines or {}) do
+    local clean = VE.RemoveSocketHint(text)
+    if clean and clean ~= "" then table.insert(enchantLines, clean) end
+  end
   if it.enchantID and it.enchantID ~= 0 then
-    local names = it.enchantLines and #it.enchantLines > 0 and table.concat(it.enchantLines, "; ") or nil
+    local names = #enchantLines > 0 and table.concat(enchantLines, "; ") or nil
     add(lines, indent .. "- Enchant: " .. (names or "(name unavailable)") .. idTag("enchantID", it.enchantID))
-  elseif it.enchantLines and #it.enchantLines > 0 then
-    add(lines, indent .. "- Enchant/Effect: " .. table.concat(it.enchantLines, "; "))
+  elseif #enchantLines > 0 then
+    add(lines, indent .. "- Enchant/Effect: " .. table.concat(enchantLines, "; "))
   end
 
   if it.gems and #it.gems > 0 then
     local g = {}
     for _, gem in ipairs(it.gems) do
-      table.insert(g, tostring(gem.name) .. idTag("gemID", gem.gemID))
+      local id = gem.gemID ~= nil and idTag("gemID", gem.gemID) or idTag("gemEnchantID", gem.gemEnchantID)
+      table.insert(g, tostring(gem.name) .. id)
     end
     add(lines, indent .. "- Gems: " .. table.concat(g, "; "))
   end
   if it.emptySockets and #it.emptySockets > 0 then
-    add(lines, indent .. "- Empty sockets (" .. #it.emptySockets .. "): " .. table.concat(it.emptySockets, ", "))
+    local sockets = {}
+    for _, color in ipairs(it.emptySockets) do
+      table.insert(sockets, SOCKET_LABELS[color] or tostring(color))
+    end
+    add(lines, indent .. "- Empty sockets: " .. #it.emptySockets .. " (" .. table.concat(sockets, ", ") .. ")")
   end
   if it.socketBonus then
     add(lines, indent .. "- " .. it.socketBonus)
@@ -80,6 +99,7 @@ local function formatItemList(lines, items)
     if it.itemType and not (it.equipLoc and it.equipLoc ~= "") then table.insert(extra, tostring(it.itemType)) end
     if #extra > 0 then s = s .. " (" .. table.concat(extra, ", ") .. ")" end
     add(lines, s)
+    if it.details then formatItemDetails(lines, it.details, "  ") end
   end
 end
 
