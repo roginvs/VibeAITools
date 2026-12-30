@@ -236,6 +236,250 @@ function UI.Perform(d)
   VP.RequestUpdate()
 end
 
+-- Action label: word-wrapped, at most 3 lines.
+local LABEL_MAX_WIDTH = 220
+local LABEL_PAD_X = 6
+local LABEL_PAD_Y = 4
+local LABEL_MAX_LINES = 3
+local LABEL_TEXT_WIDTH = LABEL_MAX_WIDTH - LABEL_PAD_X * 2
+
+local function utf8chars(s)
+  local out = {}
+  for c in s:gmatch("[%z\1-\127\194-\244][\128-\191]*") do out[#out + 1] = c end
+  return out
+end
+
+function UI.LabelSegments(text)
+  text = tostring(text or "")
+  -- Shorten the long trainer location in the compact label; full text is in the tooltip.
+  text = text:gsub("Иди к тренеру ювелиров %(Даларан, Тимоти Джонс%)", "К тренеру ювелиров (Даларан)")
+  local segs = {}
+  if text:find("\n", 1, true) then
+    for line in (text .. "\n"):gmatch("(.-)\n") do segs[#segs + 1] = line end
+    return segs
+  end
+  for line in (text .. "\n"):gmatch("(.-)\n") do
+    local action = line:match("^ЛКМ: (.*)$")
+    if action then
+      local main, rest = action:match("^(.-), (за раз до .*)$")
+      local cmd, tail = action:match("^(купить %d+ шт%. за .- %d+[%S]*) (.*)$")
+      if main then
+        segs[#segs + 1] = "ЛКМ: " .. main
+        segs[#segs + 1] = rest
+      elseif cmd and tail:sub(1, 1) == "(" then
+        segs[#segs + 1] = "ЛКМ: " .. cmd
+        segs[#segs + 1] = tail
+      else
+        segs[#segs + 1] = line
+      end
+    else
+      local a, b = line:match("^(.-): (.+)$")
+      if a and b then
+        segs[#segs + 1] = a
+        segs[#segs + 1] = b
+      else
+        segs[#segs + 1] = line
+      end
+    end
+  end
+  return segs
+end
+
+function UI.WrapLabel(text, measure, maxWidth, maxLines)
+  maxWidth = maxWidth or LABEL_TEXT_WIDTH
+  maxLines = maxLines or LABEL_MAX_LINES
+  local lines = {}
+  for _, seg in ipairs(UI.LabelSegments(text)) do
+    local cur = ""
+    for word in seg:gmatch("%S+") do
+      local candidate = cur == "" and word or (cur .. " " .. word)
+      if measure(candidate) <= maxWidth then
+        cur = candidate
+      else
+        if cur ~= "" then lines[#lines + 1] = cur; cur = "" end
+        if measure(word) > maxWidth then
+          local piece = ""
+          for _, c in ipairs(utf8chars(word)) do
+            if piece ~= "" and measure(piece .. c) > maxWidth then
+              lines[#lines + 1] = piece
+              piece = c
+            else
+              piece = piece .. c
+            end
+          end
+          cur = piece
+        else
+          cur = word
+        end
+      end
+    end
+    if cur ~= "" then lines[#lines + 1] = cur end
+  end
+  if #lines > maxLines then
+    local cs = utf8chars(lines[maxLines])
+    while #cs > 0 and measure(table.concat(cs) .. "...") > maxWidth do cs[#cs] = nil end
+    local trimmed = table.concat(cs):gsub("%s+$", "")
+    for i = #lines, maxLines + 1, -1 do lines[i] = nil end
+    lines[maxLines] = trimmed .. "..."
+  end
+  if #lines == 0 then lines[1] = "" end
+  return lines
+end
+
+-- Shared details for the launcher tooltip and the main window.
+function UI.ContextLines(d, plan)
+  local out = {}
+  if not plan then return out end
+  local A = VP.Auction
+  if A.IsOpen() then
+    local buy = UI.NextBuy(plan)
+    if buy then
+      local name = VP.Planner.ItemName(plan.prof, buy.id)
+      out[#out + 1] = "Аукцион: " .. name .. ", ещё нужно " .. buy.count .. " шт."
+      if A.itemID == buy.id and A.results and A.results[1] then
+        local lot = A.results[1]
+        out[#out + 1] = "Текущий лот: " .. lot.count .. " шт. за " .. VP.Money(lot.buyout) .. " (" .. VP.Money(lot.unit) .. "/шт)"
+      end
+      local cap = A.Cap(plan.prof, buy.id)
+      local pct = VP.InitDB().capPercent or 130
+      if cap then
+        out[#out + 1] = "Потолок цены (" .. pct .. "%): " .. VP.Money(cap) .. "/шт"
+      else
+        out[#out + 1] = "Потолок цены: нет цены Аукционатора, покупка с подтверждением"
+      end
+    else
+      out[#out + 1] = "Аукцион: для этого шага докупать ничего не нужно"
+    end
+    if A.status then out[#out + 1] = A.status end
+    out[#out + 1] = "Потрачено на аукционе за сессию: " .. VP.Money(A.spent)
+  end
+  return out
+end
+
+-- Re-anchor the label relative to the button, keeping it inside the screen.
+function UI.AnchorLabel()
+  local btn = UI.button
+  if not btn or not btn.label then return end
+  local lab = btn.label
+
+  local right = true -- default position is the bottom-right corner
+  local cx, cy = btn:GetCenter()
+  local screenW = UIParent:GetWidth() or 0
+  local screenH = UIParent:GetHeight() or 0
+  local bs = btn:GetEffectiveScale() or 1
+  local us = UIParent:GetEffectiveScale() or 1
+  local ratio = (us > 0) and (bs / us) or 1
+
+  if type(cx) == "number" and type(cy) == "number" and screenW > 0 then
+    cx, cy = cx * ratio, cy * ratio
+    right = cx >= screenW / 2
+  else
+    cx, cy = nil, nil
+    local p = VP.InitDB().button
+    if type(p) == "table" and type(p.point) == "string" and p.point:find("LEFT", 1, true) then
+      right = false
+    end
+  end
+
+  local lw = lab.layoutWidth or LABEL_MAX_WIDTH
+  local lh = lab.layoutHeight or 20
+  local below = false
+  local dx = 0
+  if cx then
+    local halfW = ((btn:GetWidth() or BUTTON_SIZE) * ratio) / 2
+    local halfH = ((btn:GetHeight() or BUTTON_SIZE) * ratio) / 2
+    local top, bottom = cy + halfH, cy - halfH
+    if screenH > 0 and top + 4 + lh > screenH and bottom - 4 - lh >= 0 then below = true end
+    local left = right and (cx + halfW - lw) or (cx - halfW)
+    local fixedLeft = math.max(2, math.min(left, math.max(2, screenW - lw - 2)))
+    dx = (fixedLeft - left) / ratio
+  end
+
+  lab:ClearAllPoints()
+  if below then
+    if right then lab:SetPoint("TOPRIGHT", btn, "BOTTOMRIGHT", dx, -4)
+    else lab:SetPoint("TOPLEFT", btn, "BOTTOMLEFT", dx, -4) end
+  else
+    if right then lab:SetPoint("BOTTOMRIGHT", btn, "TOPRIGHT", dx, 4)
+    else lab:SetPoint("BOTTOMLEFT", btn, "TOPLEFT", dx, 4) end
+  end
+  lab.text:SetJustifyH(right and "RIGHT" or "LEFT")
+  lab.side = right and "RIGHT" or "LEFT"
+end
+
+function UI.SetLauncherText(text)
+  local btn = UI.button
+  if not btn or not btn.label then return end
+  local lab = btn.label
+  local function measure(s)
+    lab.measure:SetText(s)
+    local w = lab.measure:GetStringWidth()
+    if type(w) ~= "number" then w = #utf8chars(s) * 6 end
+    return w
+  end
+  local lines = UI.WrapLabel(text, measure)
+  local w = 0
+  for _, l in ipairs(lines) do w = math.max(w, measure(l)) end
+  local tw = math.min(LABEL_TEXT_WIDTH, math.max(28, math.ceil(w) + 2))
+  lab.text:SetWidth(LABEL_TEXT_WIDTH)
+  lab.text:SetText(table.concat(lines, "\n"))
+  lab.text:SetWidth(tw + 2 > LABEL_TEXT_WIDTH and LABEL_TEXT_WIDTH or tw)
+  local _, size = lab.text:GetFont()
+  local lineH = (type(size) == "number" and size > 0) and (size + 2) or 12
+  lab.layoutWidth = math.min(LABEL_MAX_WIDTH, tw + LABEL_PAD_X * 2)
+  lab.layoutHeight = #lines * lineH + LABEL_PAD_Y * 2
+  lab:SetSize(lab.layoutWidth, lab.layoutHeight)
+  UI.AnchorLabel()
+end
+
+-- Fill the launcher tooltip. Called on hover and refreshed while hovering.
+function UI.ShowLauncherTooltip(self)
+  if not VP.IsActive() then return end
+  self = self or UI.button
+  if not self then return end
+  if UI.button and UI.button.label and UI.button.label.side == "LEFT" then
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+  else
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+  end
+  GameTooltip:AddLine("VibeProf", 1, 0.7, 0.28)
+  local plan, d = VP.plan, VP.decision
+  if plan then
+    if plan.learned then
+      GameTooltip:AddLine(plan.prof.name .. ": " .. plan.skill .. "/" .. plan.maxRank, 1, 1, 1)
+    else
+      GameTooltip:AddLine(plan.prof.name .. " не изучено", 1, 1, 1)
+    end
+    if d and d.label then GameTooltip:AddLine(d.label, 1, 0.82, 0, true) end
+    if d and d.todo and d.todo ~= "" then GameTooltip:AddLine(d.todo, 1, 1, 1, true) end
+    local ctx = UI.ContextLines(d, plan)
+    for _, l in ipairs(ctx) do GameTooltip:AddLine(l, 1, 1, 1, true) end
+    if not VP.Auction.IsOpen() then
+      if VP.Auction.status and d and (d.click == "search" or d.click == "buy") then
+        GameTooltip:AddLine(VP.Auction.status, 1, 0.82, 0, true)
+      end
+      if VP.Auction.spent > 0 then
+        GameTooltip:AddLine("Потрачено на аукционе за сессию: " .. VP.Money(VP.Auction.spent), 1, 1, 1)
+      end
+    end
+    if VP.Sell and (VP.Sell.IsOpen() or (plan.sellList and #plan.sellList > 0)) then
+      GameTooltip:AddLine("Продажа торговцу:", 1, 0.7, 0.28)
+      if plan.sellList and #plan.sellList > 0 then
+        for _, e in ipairs(plan.sellList) do
+          GameTooltip:AddLine("  " .. e.name .. " ×" .. e.count .. " — " .. VP.Money(e.total), 1, 1, 1)
+        end
+        GameTooltip:AddLine("Всего: " .. plan.sellItems .. " шт., ~" .. VP.Money(plan.sellValue), 1, 1, 1)
+      else
+        GameTooltip:AddLine("Нечего продавать из вещей от прокачки.", 1, 1, 1)
+      end
+    end
+  end
+  GameTooltip:AddLine("ПКМ: открыть окно. Перетащить: переместить.", 0.7, 0.7, 0.7)
+  GameTooltip:Show()
+end
+
+-- Launcher created below.
+
 -- Launcher ------------------------------------------------------------------
 
 function UI.CreateButton()
@@ -265,12 +509,24 @@ function UI.CreateButton()
   -- Action label above the button
   local lab = CreateFrame("Frame", "VibeProfLabel", btn)
   lab:SetFrameStrata("MEDIUM")
-  lab:SetSize(60, 18)
-  lab:SetPoint("BOTTOM", btn, "TOP", 0, 2)
-  backdrop(lab, 0.75)
+  lab:SetClampedToScreen(true)
+  lab:SetSize(60, 20)
+  lab:EnableMouse(false)
+  local bg = lab:CreateTexture(nil, "BACKGROUND")
+  bg:SetAllPoints(lab)
+  bg:SetTexture(0, 0, 0, 0.65)
+  lab.bg = bg
+  local measure = lab:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  measure:SetPoint("TOPLEFT", lab, "TOPLEFT", 0, 0)
+  measure:SetAlpha(0)
+  measure:SetText("")
+  lab.measure = measure
   local fs = lab:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   fs:SetPoint("CENTER", lab, "CENTER", 0, 0)
-  fs:SetText("")
+  fs:SetWidth(LABEL_TEXT_WIDTH)
+  if fs.SetNonSpaceWrap then fs:SetNonSpaceWrap(false) end
+  fs:SetJustifyV("MIDDLE")
+  fs:SetText("VibeProf")
   lab.text = fs
   btn.label = lab
 
@@ -278,6 +534,7 @@ function UI.CreateButton()
   btn:SetScript("OnDragStop", function(self)
     self:StopMovingOrSizing()
     savePos(self, "button")
+    UI.AnchorLabel()
     self.justDragged = true
   end)
   btn:SetScript("OnClick", function(self, mouseButton)
@@ -289,35 +546,62 @@ function UI.CreateButton()
     end
   end)
   btn:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-    GameTooltip:AddLine("VibeProf", 1, 0.7, 0.28)
-    local plan, d = VP.plan, VP.decision
-    if plan then
-      if plan.learned then
-        GameTooltip:AddLine(plan.prof.name .. ": " .. plan.skill .. "/" .. plan.maxRank, 1, 1, 1)
-      else
-        GameTooltip:AddLine(plan.prof.name .. " не изучено", 1, 1, 1)
-      end
-      if d and d.todo and d.todo ~= "" then GameTooltip:AddLine(d.todo, 1, 1, 1, true) end
-      if VP.Auction.status then GameTooltip:AddLine(VP.Auction.status, 1, 0.82, 0) end
-    end
-    GameTooltip:AddLine("ПКМ: открыть окно. Перетащить: переместить.", 0.7, 0.7, 0.7)
-    GameTooltip:Show()
+    self.hovered = true
+    UI.ShowLauncherTooltip(self)
   end)
-  btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  btn:SetScript("OnLeave", function(self)
+    self.hovered = false
+    GameTooltip:Hide()
+  end)
 
   applyPos(btn, db.button, DEFAULT_BUTTON)
   UI.button = btn
+  UI.SetLauncherText("VibeProf")
   return btn
+end
+
+function UI.LauncherText(d, plan)
+  local text = d and d.label or "VibeProf"
+  local trainer, rest = text:match("^(Иди к тренеру ювелиров) %(Даларан, Тимоти Джонс%): (.+)$")
+  if trainer then return trainer .. " (Даларан)\n" .. rest end
+  local A = VP.Auction
+  if not plan then return text end
+  if d and (d.click == "search" or d.click == "buy") and A.IsOpen() then
+    local buy = UI.NextBuy(plan)
+    if buy and A.itemID == buy.id then
+      local info = A.scanInfo
+      local o = info and info.over
+      if not (A.results and #A.results > 0) and o then
+        local cmd = o.needPercent <= 1000 and ("/vibeprof cap " .. o.needPercent) or "выше максимума /vibeprof cap 1000"
+        return "Дешевле всего: " .. VP.Money(o.unit) .. "/шт\nНа " .. VP.Money(o.excess) .. " выше потолка (+" .. o.excessPercent .. "%)\n" .. cmd
+      end
+      if d.click == "buy" and A.results and A.results[1] then
+        local lot = A.results[1]
+        local prefix = A.confirm and "ЛКМ: подтвердить " or "ЛКМ: купить "
+        return prefix .. lot.count .. " шт. за " .. VP.Money(lot.buyout) .. "\n" .. lot.name .. ", " .. VP.Money(lot.unit) .. "/шт\nЕщё нужно " .. buy.count .. " шт."
+      end
+      if A.status and not A.waiting and not A.lastSearchOK then
+        return text .. "\n" .. A.status
+      end
+    end
+    if VP.Auction.spent > 0 and d.click == "search" then
+      return text .. "\nПотрачено: " .. VP.Money(A.spent)
+    end
+  end
+  if d and d.click == "sell" and plan.sellList and #plan.sellList > 0 then
+    local first = plan.sellList[1]
+    local second = first.name .. " ×" .. first.count
+    if #plan.sellList > 1 then second = second .. " и ещё " .. (#plan.sellList - 1) end
+    return "ЛКМ: продать " .. plan.sellItems .. " вещей от прокачки\n~" .. VP.Money(plan.sellValue) .. ": " .. second
+  end
+  return text
 end
 
 function UI.UpdateLauncher(d, plan)
   local btn = UI.button
   if not btn then return end
-  local text = d and d.label or "VibeProf"
-  btn.label.text:SetText(text)
-  local w = btn.label.text:GetStringWidth() or 60
-  btn.label:SetWidth(math.max(40, w + 14))
+  UI.SetLauncherText(UI.LauncherText(d, plan))
+  if btn.hovered then UI.ShowLauncherTooltip(btn) end
 end
 
 -- Main window ---------------------------------------------------------------
@@ -429,7 +713,17 @@ function UI.UpdateWindow(d, plan)
     s = s .. "\n"
   end
   s = s .. "\n|cffffd100Сейчас:|r " .. (d.todo or "") .. "\n"
-  if VP.Auction.status then s = s .. "|cffffd100Аукцион:|r " .. VP.Auction.status .. "\n" end
+  if VP.Auction.IsOpen() then
+    local ctx = UI.ContextLines(d, plan)
+    for i, l in ipairs(ctx) do
+      s = s .. (i == 1 and "|cffffd100" .. l .. "|r" or "  " .. l) .. "\n"
+    end
+    if d and d.click == "search" and VP.Auction.scanInfo and VP.Auction.scanInfo.over then
+      s = s .. "  " .. UI.LauncherText(d, plan):gsub("\n", "\n  ") .. "\n"
+    end
+  elseif VP.Auction.status then
+    s = s .. "|cffffd100Аукцион:|r " .. VP.Auction.status .. "\n"
+  end
   s = s .. "\n" .. listText(plan, plan.buyNow, "|cffffd100Купить для этого шага|r ")
   s = s .. "\n" .. listText(plan, plan.buyTotal, "|cffffd100Купить до " .. prof.target .. "|r")
   if plan.extraCrafts then
@@ -503,21 +797,6 @@ local function makePanel(name, anchor, title)
 end
 
 function UI.UpdatePanels(d, plan)
-  if VP.Auction.IsOpen() and AuctionFrame then
-    if not UI.ahPanel then UI.ahPanel = makePanel("VibeProfAHPanel", AuctionFrame, "|cffffb347VibeProf|r - аукцион") end
-    local p = UI.ahPanel
-    local txt = d.label or ""
-    if VP.Auction.status then txt = txt .. "\n" .. VP.Auction.status end
-    txt = txt .. "\nПотрачено: " .. VP.Money(VP.Auction.spent)
-    p.info:SetText(txt)
-    if d.click == "search" then p.btn:SetText("Найти")
-    elseif d.click == "buy" then p.btn:SetText(VP.Auction.confirm and "Подтвердить" or "Купить")
-    else p.btn:SetText("Окно") end
-    p:Show()
-  elseif UI.ahPanel then
-    UI.ahPanel:Hide()
-  end
-
   if VP.Craft.TradeSkillOpen(plan.prof) and TradeSkillFrame then
     if not UI.tsPanel then UI.tsPanel = makePanel("VibeProfTSPanel", TradeSkillFrame, "|cffffb347VibeProf|r - профессия") end
     local p = UI.tsPanel
@@ -538,25 +817,6 @@ function UI.UpdatePanels(d, plan)
     UI.trPanel:Hide()
   end
 
-  if VP.Sell.IsOpen() and MerchantFrame then
-    if not UI.mPanel then UI.mPanel = makePanel("VibeProfMerchantPanel", MerchantFrame, "|cffffb347VibeProf|r - торговец") end
-    local p = UI.mPanel
-    local txt = ""
-    if plan.sellList and #plan.sellList > 0 then
-      for i, e in ipairs(plan.sellList) do
-        if i <= 4 then txt = txt .. e.name .. " ×" .. e.count .. "\n" end
-      end
-      if #plan.sellList > 4 then txt = txt .. "…\n" end
-      txt = txt .. "Всего " .. plan.sellItems .. " шт., ~" .. VP.Money(plan.sellValue)
-    else
-      txt = "Нечего продавать из вещей от прокачки."
-    end
-    p.info:SetText(txt)
-    p.btn:SetText(d.click == "sell" and "Продать" or "Окно")
-    p:Show()
-  elseif UI.mPanel then
-    UI.mPanel:Hide()
-  end
 end
 
 -- State ---------------------------------------------------------------------
@@ -565,12 +825,10 @@ function UI.ApplyState()
   local db = VP.InitDB()
   local active = VP.IsActive()
   if not active then
-    if UI.button then UI.button:Hide() end
+    if UI.button then UI.button.hovered = false; UI.button:Hide() end
     if UI.window then UI.window:Hide() end
-    if UI.ahPanel then UI.ahPanel:Hide() end
     if UI.tsPanel then UI.tsPanel:Hide() end
     if UI.trPanel then UI.trPanel:Hide() end
-    if UI.mPanel then UI.mPanel:Hide() end
     return
   end
   if not UI.button then
@@ -586,7 +844,7 @@ function UI.ResetPositions()
   db.button = nil
   db.window = nil
   db.hidden = false
-  if UI.button then applyPos(UI.button, nil, DEFAULT_BUTTON) end
+  if UI.button then applyPos(UI.button, nil, DEFAULT_BUTTON); UI.AnchorLabel() end
   if UI.window then applyPos(UI.window, nil, { point = "CENTER", relPoint = "CENTER", x = 0, y = 40 }) end
 end
 

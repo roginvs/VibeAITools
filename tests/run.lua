@@ -107,6 +107,8 @@ MOCK.auctions = {
   { id = 818, name = "Тигровый глаз", count = 5, buyout = 100 },        -- other item
   { id = 2840, name = "Медный слиток", count = 20, buyout = 1000000 },  -- 50000/unit
 }
+eq(VP.db.capPercent, 200, "default cap is 200%")
+VP.db.capPercent = 130
 local lots, info = A.Scan(prof, 2840, 110)
 eq(#lots, 3, "three valid lots")
 eq(lots[1].index, 4, "cheapest per unit first")

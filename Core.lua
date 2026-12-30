@@ -7,7 +7,7 @@ local VP = {}
 _G.VibeProf = VP
 
 VP.name = ADDON_NAME
-VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.1.0"
+VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.2.1"
 VP.professions = {}   -- data modules register here (Data_JC.lua, later others)
 VP.profOrder = {}
 
@@ -32,7 +32,7 @@ function VP.RegisterProfession(data)
 end
 
 local defaults = {
-  capPercent = 130,
+  capPercent = 200,
   prof = "jc",
   choices = {},   -- [profKey] = { [stepId] = optionId }
   bank = nil,     -- { updatedAt = , items = { [itemID] = count } }
@@ -48,6 +48,11 @@ function VP.InitDB()
     if VibeProfDB[k] == nil then
       if type(v) == "table" then VibeProfDB[k] = {} else VibeProfDB[k] = v end
     end
+  end
+  -- One-time migration of the old default cap (130%) to the new default (200%).
+  if not VibeProfDB.capMigrated200 then
+    if VibeProfDB.capPercent == 130 then VibeProfDB.capPercent = 200 end
+    VibeProfDB.capMigrated200 = true
   end
   VP.db = VibeProfDB
   return VP.db
@@ -220,13 +225,23 @@ SlashCmdList["VIBEPROF"] = function(msg)
     local n = tonumber(arg)
     if n and n >= 100 and n <= 1000 then
       db.capPercent = math.floor(n)
+      -- Re-evaluate the auction list already on screen (no new query, no purchase).
+      local A = VP.Auction
+      local plan = VP.plan
+      if A and plan and VP.IsActive() and A.IsOpen() and A.itemID and (A.results or A.scanInfo) and not A.waiting then
+        local buy = VP.UI and VP.UI.NextBuy(plan)
+        if buy and buy.id == A.itemID then
+          A.resultsReady = true
+          A.confirm = nil
+        end
+      end
       VP.Print("Потолок цены: " .. db.capPercent .. "% от цены Аукционатора.")
       VP.RequestUpdate()
     else
-      VP.Print("Сейчас потолок цены: " .. tostring(db.capPercent) .. "%. Изменить: /vibeprof cap 130 (от 100 до 1000).")
+      VP.Print("Сейчас потолок цены: " .. tostring(db.capPercent) .. "%. Изменить: /vibeprof cap 200 (от 100 до 1000).")
     end
   elseif cmd == "help" then
-    VP.Print("/vibeprof - показать/скрыть окно; /vibeprof reset - вернуть кнопку и окно на место; /vibeprof cap <процент> - потолок цены от цены Аукционатора (по умолчанию 130); /vibeprof button - показать/скрыть кнопку; /vibeprof help - эта справка.")
+    VP.Print("/vibeprof - показать/скрыть окно; /vibeprof reset - вернуть кнопку и окно на место; /vibeprof cap <процент> - потолок цены от цены Аукционатора (по умолчанию 200); /vibeprof button - показать/скрыть кнопку; /vibeprof help - эта справка.")
   elseif cmd == "button" then
     db.hidden = not db.hidden
     VP.ApplyState()

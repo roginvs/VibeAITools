@@ -30,7 +30,7 @@ end
 function A.Cap(prof, itemID)
   local ref = VP.Planner.Price(prof, itemID)
   if not ref then return nil, nil end
-  local pct = VP.InitDB().capPercent or 130
+  local pct = VP.InitDB().capPercent or 200
   return ref * pct / 100, ref
 end
 
@@ -39,6 +39,7 @@ function A.Scan(prof, itemID, needed)
   local name = VP.Planner.ItemName(prof, itemID)
   local cap = A.Cap(prof, itemID)
   local lots, skippedExpensive, skippedNoBuyout = {}, 0, 0
+  local cheapestOver = nil
   local n = VP.Safe(GetNumAuctionItems, "list") or 0
   for i = 1, n do
     local lot = lotFromIndex(i)
@@ -48,6 +49,7 @@ function A.Scan(prof, itemID, needed)
         skippedNoBuyout = skippedNoBuyout + 1
       elseif cap and lot.unit > cap then
         skippedExpensive = skippedExpensive + 1
+        if not cheapestOver or lot.unit < cheapestOver.unit then cheapestOver = lot end
       else
         table.insert(lots, lot)
       end
@@ -62,7 +64,18 @@ function A.Scan(prof, itemID, needed)
     end
     return a.count < b.count
   end)
-  return lots, { expensive = skippedExpensive, noBuyout = skippedNoBuyout, cap = cap }
+  local over = nil
+  if #lots == 0 and cheapestOver and cap and cap > 0 then
+    local _, ref = A.Cap(prof, itemID)
+    over = {
+      lot = cheapestOver,
+      unit = cheapestOver.unit,
+      excess = cheapestOver.unit - cap,
+      excessPercent = math.max(1, math.ceil((cheapestOver.unit / cap - 1) * 100 - 1e-6)),
+      needPercent = ref and math.max(100, math.ceil(cheapestOver.unit / ref * 100 - 1e-6)) or 1000,
+    }
+  end
+  return lots, { expensive = skippedExpensive, noBuyout = skippedNoBuyout, cap = cap, over = over }
 end
 
 -- Start a search for itemID (call only from a click handler).
@@ -115,12 +128,16 @@ function A.CollectResults(prof, needed)
     A.results = lots
     A.scanInfo = info
     if #lots == 0 then
-      if info.expensive > 0 then
-        A.status = "Есть только лоты дороже потолка (" .. info.expensive .. " шт.), не покупаю."
+      A.lastSearchOK = false
+      if info.over then
+        local o = info.over
+        A.status = "Все лоты дороже потолка (" .. info.expensive .. " шт.), не покупаю. Дешевле всего: "
+          .. VP.Money(o.unit) .. "/шт, на " .. VP.Money(o.excess) .. " выше потолка. Поднять потолок: /vibeprof cap " .. math.min(o.needPercent, 1000)
       else
         A.status = "Лотов с выкупом не найдено: " .. tostring(A.itemName)
       end
     else
+      A.lastSearchOK = true
       A.status = nil
     end
   end
