@@ -1,5 +1,5 @@
 -- VibeProf - UI
--- Draggable launcher button with an action label, compact main window.
+-- Draggable launcher button, compact main window.
 -- Purchases, crafts and learning only happen from hardware clicks.
 
 local VP = _G.VibeProf
@@ -350,94 +350,10 @@ function UI.Perform(d)
   VP.RequestUpdate()
 end
 
--- Action label: word-wrapped, at most 3 lines.
-local LABEL_MAX_WIDTH = 220
-local LABEL_PAD_X = 6
-local LABEL_PAD_Y = 4
-local LABEL_MAX_LINES = 3
-local LABEL_TEXT_WIDTH = LABEL_MAX_WIDTH - LABEL_PAD_X * 2
-
 local function utf8chars(s)
   local out = {}
   for c in s:gmatch("[%z\1-\127\194-\244][\128-\191]*") do out[#out + 1] = c end
   return out
-end
-
-function UI.LabelSegments(text)
-  text = tostring(text or "")
-  -- Shorten the long trainer location in the compact label; full text is in the tooltip.
-  text = text:gsub("Иди к тренеру ювелиров %(Даларан, Тимоти Джонс%)", "К тренеру ювелиров (Даларан)")
-  local segs = {}
-  if text:find("\n", 1, true) then
-    for line in (text .. "\n"):gmatch("(.-)\n") do segs[#segs + 1] = line end
-    return segs
-  end
-  for line in (text .. "\n"):gmatch("(.-)\n") do
-    local action = line:match("^ЛКМ: (.*)$")
-    if action then
-      local main, rest = action:match("^(.-), (за раз до .*)$")
-      local cmd, tail = action:match("^(купить %d+ шт%. за .- %d+[%S]*) (.*)$")
-      if main then
-        segs[#segs + 1] = "ЛКМ: " .. main
-        segs[#segs + 1] = rest
-      elseif cmd and tail:sub(1, 1) == "(" then
-        segs[#segs + 1] = "ЛКМ: " .. cmd
-        segs[#segs + 1] = tail
-      else
-        segs[#segs + 1] = line
-      end
-    else
-      local a, b = line:match("^(.-): (.+)$")
-      if a and b then
-        segs[#segs + 1] = a
-        segs[#segs + 1] = b
-      else
-        segs[#segs + 1] = line
-      end
-    end
-  end
-  return segs
-end
-
-function UI.WrapLabel(text, measure, maxWidth, maxLines)
-  maxWidth = maxWidth or LABEL_TEXT_WIDTH
-  maxLines = maxLines or LABEL_MAX_LINES
-  local lines = {}
-  for _, seg in ipairs(UI.LabelSegments(text)) do
-    local cur = ""
-    for word in seg:gmatch("%S+") do
-      local candidate = cur == "" and word or (cur .. " " .. word)
-      if measure(candidate) <= maxWidth then
-        cur = candidate
-      else
-        if cur ~= "" then lines[#lines + 1] = cur; cur = "" end
-        if measure(word) > maxWidth then
-          local piece = ""
-          for _, c in ipairs(utf8chars(word)) do
-            if piece ~= "" and measure(piece .. c) > maxWidth then
-              lines[#lines + 1] = piece
-              piece = c
-            else
-              piece = piece .. c
-            end
-          end
-          cur = piece
-        else
-          cur = word
-        end
-      end
-    end
-    if cur ~= "" then lines[#lines + 1] = cur end
-  end
-  if #lines > maxLines then
-    local cs = utf8chars(lines[maxLines])
-    while #cs > 0 and measure(table.concat(cs) .. "...") > maxWidth do cs[#cs] = nil end
-    local trimmed = table.concat(cs):gsub("%s+$", "")
-    for i = #lines, maxLines + 1, -1 do lines[i] = nil end
-    lines[maxLines] = trimmed .. "..."
-  end
-  if #lines == 0 then lines[1] = "" end
-  return lines
 end
 
 -- Shared details for the launcher tooltip and the main window.
@@ -470,86 +386,6 @@ function UI.ContextLines(d, plan)
   return out
 end
 
--- Re-anchor the label relative to the button, keeping it inside the screen.
-function UI.AnchorLabel()
-  local btn = UI.button
-  if not btn or not btn.label then return end
-  local lab = btn.label
-
-  local right = true -- default position is the bottom-right corner
-  local cx, cy = btn:GetCenter()
-  local screenW = UIParent:GetWidth() or 0
-  local screenH = UIParent:GetHeight() or 0
-  local bs = btn:GetEffectiveScale() or 1
-  local us = UIParent:GetEffectiveScale() or 1
-  local ratio = (us > 0) and (bs / us) or 1
-
-  if type(cx) == "number" and type(cy) == "number" and screenW > 0 then
-    cx, cy = cx * ratio, cy * ratio
-    right = cx >= screenW / 2
-  else
-    cx, cy = nil, nil
-    local p = VP.InitDB().button
-    if type(p) == "table" and type(p.point) == "string" and p.point:find("LEFT", 1, true) then
-      right = false
-    end
-  end
-
-  local lw = lab.layoutWidth or LABEL_MAX_WIDTH
-  local lh = lab.layoutHeight or 20
-  local below = false
-  local dx = 0
-  if cx then
-    local halfW = ((btn:GetWidth() or BUTTON_SIZE) * ratio) / 2
-    local halfH = ((btn:GetHeight() or BUTTON_SIZE) * ratio) / 2
-    local top, bottom = cy + halfH, cy - halfH
-    if screenH > 0 and top + 4 + lh > screenH and bottom - 4 - lh >= 0 then below = true end
-    local left = right and (cx + halfW - lw) or (cx - halfW)
-    local fixedLeft = math.max(2, math.min(left, math.max(2, screenW - lw - 2)))
-    dx = (fixedLeft - left) / ratio
-  end
-
-  lab:ClearAllPoints()
-  if below then
-    if right then lab:SetPoint("TOPRIGHT", btn, "BOTTOMRIGHT", dx, -4)
-    else lab:SetPoint("TOPLEFT", btn, "BOTTOMLEFT", dx, -4) end
-  else
-    if right then lab:SetPoint("BOTTOMRIGHT", btn, "TOPRIGHT", dx, 4)
-    else lab:SetPoint("BOTTOMLEFT", btn, "TOPLEFT", dx, 4) end
-  end
-  lab.text:SetJustifyH(right and "RIGHT" or "LEFT")
-  lab.side = right and "RIGHT" or "LEFT"
-end
-
-function UI.SetLauncherText(text)
-  local btn = UI.button
-  if not btn or not btn.label then return end
-  local lab = btn.label
-  local function measure(s)
-    lab.measure:SetText(s)
-    local w = lab.measure:GetStringWidth()
-    if type(w) ~= "number" then w = #utf8chars(s) * 6 end
-    return w
-  end
-  local lines = UI.WrapLabel(text, measure)
-  local w = 0
-  for _, l in ipairs(lines) do w = math.max(w, measure(l)) end
-  local tw = math.min(LABEL_TEXT_WIDTH, math.max(28, math.ceil(w) + 2))
-  lab.text:SetWidth(LABEL_TEXT_WIDTH)
-  lab.text:SetText(table.concat(lines, "\n"))
-  lab.text:SetWidth(tw + 2 > LABEL_TEXT_WIDTH and LABEL_TEXT_WIDTH or tw)
-  local _, size = lab.text:GetFont()
-  local lineH = (type(size) == "number" and size > 0) and (size + 2) or 12
-  lab.layoutWidth = math.min(LABEL_MAX_WIDTH, tw + LABEL_PAD_X * 2)
-  lab.layoutHeight = #lines * lineH + LABEL_PAD_Y * 2
-  lab:SetSize(lab.layoutWidth, lab.layoutHeight)
-  UI.AnchorLabel()
-end
-
--- Tooltip is implemented in Tooltip.lua.
-
--- Launcher created below.
-
 -- Launcher ------------------------------------------------------------------
 
 function UI.CreateButton()
@@ -576,35 +412,13 @@ function UI.CreateButton()
   border:SetPoint("TOPLEFT", btn, "TOPLEFT", 0, 0)
   btn:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
 
-  -- Action label above the button
-  local lab = CreateFrame("Frame", "VibeProfLabel", btn)
-  lab:SetFrameStrata("MEDIUM")
-  lab:SetClampedToScreen(true)
-  lab:SetSize(60, 20)
-  lab:EnableMouse(false)
-  local bg = lab:CreateTexture(nil, "BACKGROUND")
-  bg:SetAllPoints(lab)
-  bg:SetTexture(0, 0, 0, 0.65)
-  lab.bg = bg
-  local measure = lab:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  measure:SetPoint("TOPLEFT", lab, "TOPLEFT", 0, 0)
-  measure:SetAlpha(0)
-  measure:SetText("")
-  lab.measure = measure
-  local fs = lab:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  fs:SetPoint("CENTER", lab, "CENTER", 0, 0)
-  fs:SetWidth(LABEL_TEXT_WIDTH)
-  if fs.SetNonSpaceWrap then fs:SetNonSpaceWrap(false) end
-  fs:SetJustifyV("MIDDLE")
-  fs:SetText("VibeProf")
-  lab.text = fs
-  btn.label = lab
+  btn.icon = icon
+  btn.border = border
 
   btn:SetScript("OnDragStart", function(self) self:StartMoving() end)
   btn:SetScript("OnDragStop", function(self)
     self:StopMovingOrSizing()
     savePos(self, "button")
-    UI.AnchorLabel()
     self.justDragged = true
   end)
   btn:SetScript("OnClick", function(self, mouseButton)
@@ -632,7 +446,7 @@ function UI.CreateButton()
 
   applyPos(btn, db.button, DEFAULT_BUTTON)
   UI.button = btn
-  UI.SetLauncherText("VibeProf")
+  UI.UpdateLauncher(VP.decision, VP.plan)
   return btn
 end
 
@@ -673,10 +487,27 @@ function UI.LauncherText(d, plan)
   return text
 end
 
+function UI.HasAction(d)
+  local c = d and d.click
+  return c == "search" or c == "buy" or c == "craft" or c == "learn" or c == "sell" or c == "mail"
+end
+
 function UI.UpdateLauncher(d, plan)
   local btn = UI.button
   if not btn then return end
-  UI.SetLauncherText(VP.Clean(UI.LauncherText(d, plan)))
+  local available = UI.HasAction(d)
+  btn.actionAvailable = available
+  if available then
+    btn.icon:SetAlpha(1)
+    if btn.icon.SetDesaturated then btn.icon:SetDesaturated(false) end
+    btn.border:SetAlpha(1)
+    btn.border:SetVertexColor(1, 0.88, 0.4)
+  else
+    btn.icon:SetAlpha(0.55)
+    if btn.icon.SetDesaturated then btn.icon:SetDesaturated(true) end
+    btn.border:SetAlpha(0.65)
+    btn.border:SetVertexColor(0.65, 0.65, 0.65)
+  end
 end
 
 -- Main window ---------------------------------------------------------------
@@ -1031,7 +862,7 @@ function UI.ResetPositions()
   db.button = nil
   db.window = nil
   db.hidden = false
-  if UI.button then applyPos(UI.button, nil, DEFAULT_BUTTON); UI.AnchorLabel() end
+  if UI.button then applyPos(UI.button, nil, DEFAULT_BUTTON) end
   if UI.window then applyPos(UI.window, nil, { point = "CENTER", relPoint = "CENTER", x = 0, y = 40 }) end
 end
 

@@ -20,8 +20,7 @@ VibeProfDB = saved
 VP.InitDB()
 
 local btn = UI.button
-local lab = btn.label
-check(lab.side == "RIGHT" and lab._points[1][1] == "BOTTOMRIGHT", "default label anchored on load to right")
+check(btn.label == nil and VibeProfLabel == nil, "no label above launcher")
 
 local bx, by = 1800, 60
 btn.GetCenter = function() return bx, by end
@@ -30,47 +29,29 @@ btn.GetHeight = function() return 32 end
 UIParent.GetWidth = function() return 1920 end
 UIParent.GetHeight = function() return 1080 end
 
--- realistic-ish widths: cyrillic chars are 2 bytes
-lab.measure.GetStringWidth = function(self)
-  local n = 0
-  for _ in (self._text or ""):gmatch("[%z\1-\127\194-\244][\128-\191]*") do n = n + 1 end
-  return n * 6
+local function plain(s)
+  return (s or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
 end
-local function lines()
-  local t = {}
-  for l in ((lab.text._text or "") .. "\n"):gmatch("(.-)\n") do t[#t + 1] = l end
-  return t
-end
-local function validate(tag)
-  local ls = lines()
-  check(#ls <= 3, tag .. ": at most 3 lines")
-  check((lab.layoutWidth or 999) <= 220, tag .. ": width <= 220")
-  for _, l in ipairs(ls) do
-    lab.measure:SetText(l)
-    check(lab.measure:GetStringWidth() <= 208, tag .. ": line fits: " .. l)
-  end
-  print(tag .. " | " .. table.concat(ls, " / "))
+local function firstLine()
+  return plain(VP.Tooltip.Build(VP.decision, VP.plan)[1])
 end
 
 VP.Refresh()
-validate("outside AH")
-local ls = lines()
-check(ls[1] == "Иди к аукционеру" and ls[2] == "купить Камень теней x36", "split into where and what")
+check(btn.actionAvailable == false, "button dim when no action available")
+check(firstLine() == "ЛКМ: показать подсказку - Иди к аукционеру: купить Камень теней x36", "first tooltip line without action: " .. firstLine())
+UI.Perform(VP.decision)
+check(UI.hint and plain(UI.hint.text:GetText()):find("Иди к аукционеру: купить Камень теней x36", 1, true) ~= nil, "left click shows where to go")
 
+local anchor
+GameTooltip.SetOwner = function(_, _, a) anchor = a end
+UI.RenderLauncherTooltip(true)
+check(anchor == "ANCHOR_LEFT", "tooltip left of button on right side")
 bx = 100
 btn._scripts.OnDragStop(btn)
-check(lab.side == "LEFT" and lab._points[1][1] == "BOTTOMLEFT", "left half after drag")
+UI.RenderLauncherTooltip(true)
+check(anchor == "ANCHOR_RIGHT", "tooltip right of button after dragging left")
 btn.justDragged = nil
-bx = 1910; by = 1070
-UI.AnchorLabel()
-check(lab.side == "RIGHT" and lab._points[1][1] == "TOPRIGHT", "top right: label below button")
-check(lab._points[1][4] < 0, "near right edge: shifted left")
-bx = 1800; by = 60
-
-UI.SetLauncherText("Иди к тренеру ювелиров (Даларан, Тимоти Джонс): выучить Кольцо сумеречных призраков")
-validate("trainer")
-UI.SetLauncherText(string.rep("оченьдлинноеслово", 10))
-validate("long word")
+bx = 1800
 
 local tip = {}
 GameTooltip.AddLine = function(_, t) tip[#tip + 1] = t end
@@ -92,18 +73,18 @@ UI.Perform(VP.decision)
 MOCK.fire("AUCTION_ITEM_LIST_UPDATE")
 VP.Refresh()
 check(UI.ahPanel == nil and VibeProfAHPanel == nil, "no AH side panel")
-validate("above cap")
-ls = lines()
-check(ls[1]:find("5з/шт", 1, true) ~= nil, "cheapest unit price shown")
-check(ls[2]:find("1з выше потолка", 1, true) ~= nil, "excess over cap shown")
-check(ls[3] == "/vibeprof cap 250", "suggested cap shown: " .. tostring(ls[3]))
+local above = tipText()
+check(above:find("5з/шт", 1, true) ~= nil, "cheapest unit price shown")
+check(above:find("1з выше потолка", 1, true) ~= nil, "excess over cap shown")
+check(above:find("/vibeprof cap 250", 1, true) ~= nil, "suggested cap shown")
 check(#MOCK.bids == 0, "nothing bought above cap")
 check(tipText():find("потолка", 1, true) ~= nil, "tooltip shows cap info")
 
 SlashCmdList.VIBEPROF("cap 250")
 VP.Refresh()
 check(VP.decision.click == "buy", "raising cap makes lot available")
-validate("buy")
+check(btn.actionAvailable == true, "button highlighted when action available")
+check(firstLine():find("ЛКМ: купить Камень теней x10", 1, true) == 1, "first tooltip line shows buy action: " .. firstLine())
 local t = tipText()
 check(t:find("Самый дешёвый лот: 10 шт.", 1, true) ~= nil, "tooltip current lot")
 check(t:find("осталось 36", 1, true) ~= nil, "tooltip remaining")
@@ -121,8 +102,9 @@ MerchantFrame = MOCK.newRegion("frame", "MerchantFrame")
 VP.Refresh()
 check(VP.decision.click == "sell", "vendor sell decision")
 check(UI.mPanel == nil and VibeProfMerchantPanel == nil, "no vendor side panel")
-validate("vendor")
 check(tipText():find("Кольцо с тигровым глазом x4", 1, true) ~= nil, "tooltip sell list")
+check(firstLine():find("ЛКМ: продать", 1, true) == 1, "first tooltip line shows sell action")
+check(btn.actionAvailable == true, "button highlighted at vendor")
 
 print(string.format("%d checks, %d failures", count, fails))
 if fails > 0 then os.exit(1) end

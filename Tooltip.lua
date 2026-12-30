@@ -129,11 +129,23 @@ end
 function T.Build(d, plan)
   local lines = {}
   local function add(s) lines[#lines + 1] = s end
-  add(col(HEAD, "VibeProf"))
   if not plan then
-    add(col(GREY, "ЛКМ: окно / ПКМ: окно"))
+    add(col(YELLOW, "ЛКМ: показать подсказку"))
     return lines
   end
+  local summary = d and d.label or "VibeProf"
+  summary = summary:gsub("%s*\n%s*", ", ")
+  if UI.HasAction(d) then
+    if d.click == "buy" and VP.Auction.results and VP.Auction.results[1] then
+      local lot = VP.Auction.results[1]
+      local prefix = VP.Auction.confirm and "ЛКМ: подтвердить покупку " or "ЛКМ: купить "
+      summary = prefix .. tostring(lot.name) .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
+    end
+    add(col(GREEN, summary))
+  else
+    add(col(YELLOW, "ЛКМ: показать подсказку - " .. summary:gsub("^ЛКМ: ", "")))
+  end
+  add(col(HEAD, "VibeProf"))
   local prof, P, A, C = plan.prof, VP.Planner, VP.Auction, VP.Craft
   local ctx = T.Context(d, plan)
 
@@ -183,6 +195,7 @@ function T.Build(d, plan)
         local o = A.scanInfo.over
         add(col(RED, string.format("Самый дешёвый лот дороже потолка: %d шт. за %s (%s/шт)",
           o.lot.count, VP.Money(o.lot.buyout), VP.Money(o.unit))))
+        add(col(RED, "На " .. VP.Money(o.excess) .. " выше потолка (+" .. o.excessPercent .. "%)"))
         add(col(YELLOW, "Поднять потолок: /vibeprof cap " .. math.min(o.needPercent, 1000)))
       elseif same and A.waiting then
         add(col(YELLOW, "Идёт поиск..."))
@@ -365,9 +378,6 @@ function T.Build(d, plan)
 
   else
     add(" ")
-    if d and d.label then
-      add(col(HEAD, "Что делать: ") .. col(YELLOW, (d.label:gsub("\n", ", "))))
-    end
     local rows = T.MaterialRows(plan, false)
     add(col(HEAD, "Материалы для текущего шага"))
     if #rows == 0 then add(col(GREEN, "Покупать нечего")) end
@@ -391,19 +401,7 @@ function T.Build(d, plan)
     end
   end
 
-  local left = "показать, что делать"
-  if d and d.click and d.click ~= "window" then
-    if d.click == "buy" then
-      left = A.confirm and "подтвердить покупку" or "купить лот"
-    elseif d.click == "search" then left = "найти на аукционе"
-    elseif d.click == "craft" then left = "сделать"
-    elseif d.click == "learn" then left = "выучить"
-    elseif d.click == "sell" then left = "продать"
-    elseif d.click == "mail" then left = "забрать с почты"
-    elseif d.click == "wait" then left = "ожидание"
-    end
-  end
-  add(col(GREY, "ЛКМ: " .. left .. " / ПКМ: окно"))
+  add(col(GREY, "ПКМ: окно. Перетащить: переместить."))
   return lines
 end
 
@@ -444,7 +442,19 @@ function UI.RenderLauncherTooltip(initial)
   local signature = table.concat(lines, "\n")
   if not initial and signature == btn.tooltipSignature then return end
   btn.tooltipSignature = signature
-  if btn.label and btn.label.side == "LEFT" then
+  local cx = btn:GetCenter()
+  local width = UIParent:GetWidth()
+  local leftSide = false
+  if type(cx) == "number" and type(width) == "number" and width > 0 then
+    local bs = btn:GetEffectiveScale() or 1
+    local us = UIParent:GetEffectiveScale() or 1
+    if us <= 0 then us = 1 end
+    leftSide = cx * bs / us < width / 2
+  else
+    local saved = VP.InitDB().button
+    leftSide = type(saved) == "table" and type(saved.point) == "string" and saved.point:find("LEFT", 1, true) ~= nil
+  end
+  if leftSide then
     GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
   else
     GameTooltip:SetOwner(btn, "ANCHOR_LEFT")
