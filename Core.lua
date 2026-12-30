@@ -7,7 +7,7 @@ local VE = {}
 _G.VibeExport = VE
 
 VE.name = ADDON_NAME
-VE.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.5.1"
+VE.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.5.2"
 VE.modules = {}
 
 local PREFIX = "|cff7fd4ffVibeExport|r: "
@@ -249,13 +249,13 @@ eventFrame:RegisterEvent("PLAYER_LOGIN")
 -- Slash commands ------------------------------------------------------------
 
 SLASH_VIBEEXPORT1 = "/vibeexport"
-SLASH_VIBEEXPORT2 = "/ve"
+
 SlashCmdList["VIBEEXPORT"] = function(msg)
   msg = (msg or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
   if msg == "reset" then
     if VE.UI and VE.UI.ResetButton then VE.UI.ResetButton() end
   elseif msg == "help" then
-    VE.Print("/ve - open export window; /ve reset - reset button position; /ve bank - bank cache status; /ve recipes - cached profession recipes; /ve save - save full export for writing to file (written to disk on logout or /reload)")
+    VE.Print("/vibeexport - open export window; /vibeexport reset - reset button position; /vibeexport bank - bank cache status; /vibeexport recipes - cached profession recipes; /vibeexport save - save full export for writing to file (written to disk on logout or /reload)")
   elseif msg == "bank" then
     local db = VE.InitDB()
     if db.bank and db.bank.updatedAt then

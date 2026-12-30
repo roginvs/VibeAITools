@@ -3,7 +3,7 @@
 ## Notes: Exports full character data (gear, stats, talents, glyphs, bags, bank, reputations, currencies, lockouts) as Markdown for AI/LLM analysis.
 ## Notes-ruRU: Выгружает все данные персонажа (экипировка, характеристики, таланты, символы, сумки, банк, репутации, валюты, сохранения) в Markdown для анализа нейросетью.
 ## Author: roginvs
-## Version: 0.5.1
+## Version: 0.5.2
 ## SavedVariables: VibeExportExports
 ## SavedVariablesPerCharacter: VibeExportDB
 

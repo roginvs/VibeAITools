@@ -17,38 +17,38 @@ A WoW 3.3.5a addon that exports everything the client knows about your character
 - В окне текст уже выделен: нажмите **Ctrl+C**, чтобы скопировать.
 - Кнопки окна: **Select All** (выделить всё), **Refresh** (обновить данные), **Close** (закрыть). Окно можно перетаскивать, **Esc** его закрывает.
 - Команды чата:
-  - `/vibeexport` или `/ve` — открыть/закрыть окно экспорта
-  - `/ve reset` — вернуть кнопку в правый нижний угол
-  - `/ve bank` — показать, когда банк кэшировался последний раз
-  - `/ve recipes` — показать, рецепты каких профессий сохранены и когда
-  - `/ve save` — сохранить полный экспорт для записи в файл
-  - `/ve help` — справка
+  - `/vibeexport` или `/vibeexport` — открыть/закрыть окно экспорта
+  - `/vibeexport reset` — вернуть кнопку в правый нижний угол
+  - `/vibeexport bank` — показать, когда банк кэшировался последний раз
+  - `/vibeexport recipes` — показать, рецепты каких профессий сохранены и когда
+  - `/vibeexport save` — сохранить полный экспорт для записи в файл
+  - `/vibeexport help` — справка
 
 ## Сохранение в файл
 
-Аддон автоматически сохраняет полный текст последнего экспорта каждого персонажа: при открытии окна экспорта, при нажатии **Refresh**, при смене мира и перед выходом из игры. Команда `/ve save` принудительно формирует и сохраняет экспорт прямо сейчас.
+Аддон автоматически сохраняет полный текст последнего экспорта каждого персонажа: при открытии окна экспорта, при нажатии **Refresh**, при смене мира и перед выходом из игры. Команда `/vibeexport save` принудительно формирует и сохраняет экспорт прямо сейчас.
 
 Файл общий для всего аккаунта:
 `World of Warcraft/WTF/Account/<ACCOUNT>/SavedVariables/VibeExport.lua`
 
 Экспорт находится в `VibeExportExports[реалм][персонаж].text`, рядом записаны время экспорта (`exportedAt`, `exportedAtText`), причина сохранения (`saveReason`), класс, уровень и версия аддона. В шапке Markdown есть строка `- Saved to file: YYYY-MM-DD HH:MM:SS (reason: ...)`. Новый экспорт персонажа заменяет только его предыдущий экспорт.
 
-WoW 3.3.5a записывает этот файл на диск **только при выходе в выбор персонажа, полном выходе из игры или `/reload`**. До этого момента `/ve save` сохраняет данные только в памяти игры.
+WoW 3.3.5a записывает этот файл на диск **только при выходе в выбор персонажа, полном выходе из игры или `/reload`**. До этого момента `/vibeexport save` сохраняет данные только в памяти игры.
 
-Начиная с версии 0.5.0 аддон заранее формирует экспорт в памяти, пока данные персонажа доступны: через несколько секунд после входа в мир, а затем не чаще раза в 3 секунды после изменения экипировки, сумок, талантов или символов, а также при открытии окна и `/ve save`. При выходе из игры или `/reload` записывается этот последний корректный снимок, без повторного сбора данных: в этот момент API игры иногда уже возвращают нули, и раньше хороший экспорт мог быть заменён пустым (все характеристики 0, все слоты empty). Пустой или некорректный экспорт (уровень 0, максимум здоровья 0, нет экипировки и характеристик) никогда не заменяет сохранённый ранее. Строка `- Exported:` показывает время, когда снимок был сформирован, а `- Saved to file:` — время и причину записи.
+Начиная с версии 0.5.0 аддон заранее формирует экспорт в памяти, пока данные персонажа доступны: через несколько секунд после входа в мир, а затем не чаще раза в 3 секунды после изменения экипировки, сумок, талантов или символов, а также при открытии окна и `/vibeexport save`. При выходе из игры или `/reload` записывается этот последний корректный снимок, без повторного сбора данных: в этот момент API игры иногда уже возвращают нули, и раньше хороший экспорт мог быть заменён пустым (все характеристики 0, все слоты empty). Пустой или некорректный экспорт (уровень 0, максимум здоровья 0, нет экипировки и характеристик) никогда не заменяет сохранённый ранее. Строка `- Exported:` показывает время, когда снимок был сформирован, а `- Saved to file:` — время и причину записи.
 
-VibeExport 0.5.1: в бою автоматическая пересборка снимка откладывается до окончания боя; `/ve save` и открытие окна по-прежнему формируют новый экспорт. При выходе из игры во время боя записывается последний корректный снимок.
+VibeExport 0.5.1: в бою автоматическая пересборка снимка откладывается до окончания боя; `/vibeexport save` и открытие окна по-прежнему формируют новый экспорт. При выходе из игры во время боя записывается последний корректный снимок.
 
 ## Saving to a file
 
-The addon automatically saves the full latest export of every character when the export window is opened or refreshed, when leaving the world, and before logging out. `/ve save` forces a save immediately. All characters on the account are stored in
+The addon automatically saves the full latest export of every character when the export window is opened or refreshed, when leaving the world, and before logging out. `/vibeexport save` forces a save immediately. All characters on the account are stored in
 `World of Warcraft/WTF/Account/<ACCOUNT>/SavedVariables/VibeExport.lua`, under `VibeExportExports[realm][character].text`, together with `exportedAt`, `exportedAtText`, `saveReason`, class, level and addon version. The Markdown header includes a `- Saved to file: YYYY-MM-DD HH:MM:SS (reason: ...)` line.
 
-WoW 3.3.5a writes this file to disk **only when logging out to character select, exiting the game, or running `/reload`**. Before that, `/ve save` only stores the data in memory.
+WoW 3.3.5a writes this file to disk **only when logging out to character select, exiting the game, or running `/reload`**. Before that, `/vibeexport save` only stores the data in memory.
 
-Since 0.5.0 the addon builds the export in memory ahead of time, while character data is available: a few seconds after entering the world, then at most once every 3 seconds after equipment, bag, talent or glyph changes, and when the export window is opened or `/ve save` is used. On logout or `/reload` that last valid snapshot is written without collecting data again, because at that moment the game APIs can already return zeros, which previously could replace a good export with an empty one (all stats 0, every slot empty). An empty or invalid export (level 0, max health 0, no gear and no stats) never replaces the previously saved one. The `- Exported:` line shows when the snapshot was built, and `- Saved to file:` shows when and why it was written.
+Since 0.5.0 the addon builds the export in memory ahead of time, while character data is available: a few seconds after entering the world, then at most once every 3 seconds after equipment, bag, talent or glyph changes, and when the export window is opened or `/vibeexport save` is used. On logout or `/reload` that last valid snapshot is written without collecting data again, because at that moment the game APIs can already return zeros, which previously could replace a good export with an empty one (all stats 0, every slot empty). An empty or invalid export (level 0, max health 0, no gear and no stats) never replaces the previously saved one. The `- Exported:` line shows when the snapshot was built, and `- Saved to file:` shows when and why it was written.
 
-VibeExport 0.5.1: automatic snapshot rebuilds are deferred during combat until combat ends; `/ve save` and opening the export window can still rebuild during combat. Logging out during combat writes the last valid snapshot.
+VibeExport 0.5.1: automatic snapshot rebuilds are deferred during combat until combat ends; `/vibeexport save` and opening the export window can still rebuild during combat. Logging out during combat writes the last valid snapshot.
 
 ## Что попадает в экспорт
 
@@ -86,3 +86,5 @@ VibeExport 0.4.0 exports enchantments, socketed gems, empty socket counts and co
 ## Tests
 
 Run `luac5.1 -p *.lua` to check Lua 5.1 syntax. Run `lua5.1 tests/items.lua` from the repository root to run the simulated-client tests for item details.
+
+VibeExport 0.5.2: команда `/ve` убрана, осталась только `/vibeexport`.

@@ -244,7 +244,7 @@ function FE.Store(text, errors, reason)
 end
 
 -- Build a fresh snapshot (only if the state is valid) and store the latest valid
--- snapshot. Used by the window, Refresh and /ve save. Never throws.
+-- snapshot. Used by the window, Refresh and /vibeexport save. Never throws.
 function FE.Save(reason)
   local ok, stored, result = pcall(function()
     identity()
