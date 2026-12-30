@@ -24,8 +24,8 @@ local function tipText()
   if not btn.hovered then btn._scripts.OnEnter(btn) end
   return table.concat(tip, "\n")
 end
-local function left() btn._scripts.OnClick(btn, "LeftButton") end
-local function right() btn._scripts.OnClick(btn, "RightButton") end
+local function left() btn._scripts.PostClick(btn, "LeftButton") end
+local function right() btn._scripts.PostClick(btn, "RightButton") end
 local function row(id)
   for _, r in ipairs(VP.Tooltip.MaterialRows(VP.plan, false)) do
     if r.id == id then return r end
@@ -113,7 +113,7 @@ local cells = {}
 for _, c in ipairs(UI.window.grid) do if c:IsShown() then cells[#cells + 1] = c:GetText() or "" end end
 local grid = table.concat(cells, "\n"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
 check(has(grid, "Материал\nнужно\nесть\nна почте\nкупить"), "main window table headers: " .. grid:sub(1, 200))
-check(has(grid, "Камень теней\n36\n4\n32\n0"), "main window material values: " .. grid)
+check(has(grid, "Камень теней\n36\n4\n32 (оценка)\n0"), "main window material values: " .. grid)
 UI.window:Hide()
 
 -- Open mailbox: actual inbox replaces stored estimate. Skip unrelated and COD.
@@ -155,9 +155,10 @@ MOCK.fire("MAIL_CLOSED")
 
 -- Unknown recipe -> ask to open profession
 VP.Refresh()
-check(VP.decision.label == "Открой окно ювелирного дела (проверить рецепты)", "unknown recipe asks to check: " .. tostring(VP.decision.label))
+check(VP.decision.openJC and has(VP.decision.label, "проверить рецепты"), "unknown recipe asks to check: " .. tostring(VP.decision.label))
+check(btn.secureOpen == true and btn.secureSpell ~= nil, "launcher armed to open Jewelcrafting")
 left()
-check(not UI.window:IsShown() and has(UI.hint.text:GetText(), "проверить рецепты"), "unknown recipe left click hints")
+check(not UI.window:IsShown(), "unknown recipe left click does not open main window")
 
 -- Trainer reports known recipe
 ClassTrainerFrame = MOCK.newRegion("frame", "ClassTrainerFrame")

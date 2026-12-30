@@ -186,74 +186,256 @@ local function fmtHave(plan, id)
   return s
 end
 
--- Mail takes priority when the mailbox is open, and reminds the player to collect
--- purchased items instead of buying them again.
+-- Priority of the next action:
+-- 1. Act on the window that is open: mailbox, vendor, trainer, auction house, profession.
+-- 2. Collect mail that is waiting.
+-- 3. Learn a missing rank or recipe.
+-- 4. Buy missing materials.
+-- 5. Open the Jewelcrafting window and craft.
+-- Selling happens only at a vendor. The "go" message names one next place.
+local function mailForStep(plan)
+  local n, estimated = 0, false
+  if plan.current and plan.current.gross then
+    for id, c in pairs(plan.mail or {}) do
+      if (plan.current.gross[id] or 0) > 0 then
+        n = n + c
+        if VP.Mail.IsEstimate(id) then estimated = true end
+      end
+    end
+  end
+  return n, estimated
+end
+
+local function mailCoversStep(plan)
+  if not plan.current or not plan.current.gross then return false end
+  local missingBags = false
+  for id, need in pairs(plan.current.gross) do
+    local have = (plan.bags[id] or 0) + (plan.bank[id] or 0) - ((plan.prof.reserve or {})[id] or 0)
+    if have < need and (plan.mail[id] or 0) > 0 then missingBags = true end
+  end
+  return missingBags and UI.NextBuy(plan) == nil
+end
+
+-- Item whose purchase is hidden only by an unverified mail estimate.
+function UI.EstimateBuy(plan)
+  if not plan or not plan.current or not plan.current.gross then return nil end
+  if UI.NextBuy(plan) then return nil end
+  local best
+  for id, need in pairs(plan.current.gross) do
+    local mail = plan.mail and plan.mail[id] or 0
+    if mail > 0 and VP.Mail.IsEstimate(id) and not plan.prof.crafted[id] then
+      local have = (plan.bags[id] or 0) + (plan.bank[id] or 0) - ((plan.prof.reserve or {})[id] or 0)
+      if have < need and (not best or id < best.id) then
+        best = { id = id, count = math.min(mail, need - have) }
+      end
+    end
+  end
+  return best
+end
+
+local function ahDecision(plan, buy)
+  local prof = plan.prof
+  local A = VP.Auction
+  local name = VP.Planner.ItemName(prof, buy.id)
+  local d = { click = "search", buy = buy }
+  local kind = A.NextClickKind(buy.id)
+  if kind == "buy" then
+    local lot = A.results[1]
+    d.click = "buy"
+    local prefix = A.confirm and "ЛКМ: подтвердить покупку " or "ЛКМ: купить "
+    d.label = prefix .. lot.count .. " шт. за " .. VP.Money(lot.buyout) .. " (" .. VP.Money(lot.unit) .. "/шт)"
+  else
+    d.label = "ЛКМ: найти " .. name .. " x" .. buy.count
+  end
+  d.todo = "Купи " .. name .. " x" .. buy.count .. "."
+  return d
+end
+
 function UI.MailDecision(d, plan)
   local M = VP.Mail
   if not M then return d end
   local A, C = VP.Auction, VP.Craft
-  if A.IsOpen() and M.HasPending() and (d.click == "search" or d.click == "buy") then
-    return { click = "wait", label = "Жду подтверждения покупки", todo = "Жду подтверждения покупки на аукционе." }
-  end
+  local prof = plan.prof
 
-  -- Count only mail that the current step needs.
-  local n = 0
-  if plan.current and plan.current.gross then
-    for id, c in pairs(plan.mail or {}) do
-      if (plan.current.gross[id] or 0) > 0 then n = n + c end
-    end
-  end
+  -- 1. Open contexts.
   if M.IsOpen() then
     local e = M.NextAttachment()
     if e then
-      local total = math.max(n, plan.mailTotal or 0)
       return { click = "mail", label = "ЛКМ: забрать с почты " .. e.name .. " x" .. e.count,
-        todo = "На почте материалов: " .. total .. " шт. Забирай их левым кликом." }
+        todo = "На почте материалов: " .. (plan.mailTotal or 0) .. " шт. Забирай их левым кликом." }
     end
   end
-  if n > 0 then
-    if d.click == "sell" or plan.state == "learn" then return d end
-    if plan.rankNeeded or d.click == "learn" then return d end
-    if C.TrainerOpen() and C.NextTrainerService(plan) then return d end
+  if d.click == "sell" then return d end
+  if C.TrainerOpen() and (d.click == "learn" or plan.state == "learn" or plan.rankNeeded) then return d end
+
+  if A.IsOpen() and plan.state == "level" and not plan.rankNeeded then
+    if M.HasPending() then
+      return { click = "wait", label = "Жду подтверждения покупки", todo = "Жду подтверждения покупки на аукционе." }
+    end
+    local buy = UI.NextBuy(plan)
+    if buy then return d end
+    local est = UI.EstimateBuy(plan)
+    if est then
+      local name = VP.Planner.ItemName(prof, est.id)
+      if M.buyOverride == est.id then
+        local nd = ahDecision(plan, est)
+        nd.estimateOverride = true
+        return nd
+      end
+      return { click = "estimate", buy = est,
+        label = "На почте (оценка): " .. name .. ". Проверь почту. ЛКМ ещё раз: всё равно купить",
+        todo = "По оценке " .. name .. " на почте. Зайди на почту и проверь. Если письма нет, нажми ещё раз, чтобы купить." }
+    end
+    return d
+  end
+
+  -- 2. Mail waiting elsewhere.
+  local n, estimated = mailForStep(plan)
+  if n > 0 and not M.IsOpen() and plan.state ~= "learn" then
     if d.click == "craft" then
       local spell = C.TargetRecipe(plan)
-      local recipe = spell and plan.prof.recipes[spell]
+      local recipe = spell and prof.recipes[spell]
       local can = recipe ~= nil
       if recipe then
         for _, rg in ipairs(recipe.reagents) do
-          local have = (plan.bags[rg[1]] or 0) - ((plan.prof.reserve or {})[rg[1]] or 0)
+          local have = (plan.bags[rg[1]] or 0) - ((prof.reserve or {})[rg[1]] or 0)
           if have < rg[2] then can = false end
         end
       end
       if can then return d end
     end
     local buy = UI.NextBuy(plan)
-    if A.IsOpen() and buy then
-      -- Continue buying what is still missing; tooltip shows the mail.
-      return d
-    end
-    if not buy then
-      if not plan.owned then return d end
-      -- If bags already contain everything needed for the remaining current step,
-      -- mail is likely for later steps or surplus.
-      local missingBags = false
-      for id, need in pairs(plan.current.gross) do
-        local have = (plan.bags[id] or 0) + (plan.bank[id] or 0) - ((plan.prof.reserve or {})[id] or 0)
-        if have < need and (plan.mail[id] or 0) > 0 then missingBags = true end
+    if mailCoversStep(plan) or (not buy and n > 0 and d.click ~= "learn" and not plan.rankNeeded) then
+      if estimated then
+        return { click = "window", label = "На почте (оценка) - проверь почтовый ящик (" .. n .. " шт.)",
+          todo = "По оценке на почте материалов: " .. n .. " шт. Открой почтовый ящик и проверь." }
       end
-      if not missingBags and C.TradeSkillOpen(plan.prof) == false and d.click == "window" then
-        -- Preserve recipe/trainer guidance when there is nothing to collect for this step.
-        return d
-      end
-      if not missingBags then return d end
-      return { click = "window", label = "Всё куплено - забери с почты (" .. n .. " шт.)",
-        todo = "Всё нужное для этого шага есть. Забери с почты материалы: " .. n .. " шт." }
+      return { click = "window", label = "Забери с почты (" .. n .. " шт.)",
+        todo = "Забери с почты материалы: " .. n .. " шт." }
     end
-    local name = VP.Planner.ItemName(plan.prof, buy.id)
-    return { click = "window", label = "Забери с почты (" .. n .. " шт.)\nЕщё купить: " .. name .. " x" .. buy.count,
-      todo = "Забери с почты материалы: " .. n .. " шт. Ещё нужно купить: " .. name .. " x" .. buy.count .. "." }
+    if buy and not plan.rankNeeded and d.click ~= "learn" then
+      local name = VP.Planner.ItemName(prof, buy.id)
+      return { click = "window", label = "Забери с почты (" .. n .. " шт.)",
+        todo = "Забери с почты материалы: " .. n .. " шт. Потом купи " .. name .. " x" .. buy.count .. "." }
+    end
+  end
+
+  -- 3-5. Learning, buying and crafting are already decided in this order by UI.Decide.
+  return d
+end
+
+-- Mark decisions whose left click should open the Jewelcrafting window.
+function UI.MarkOpenJC(d, plan)
+  if not d or not plan then return d end
+  local C = VP.Craft
+  if C.TradeSkillOpen(plan.prof) then return d end
+  if d.click ~= "window" then return d end
+  local label = d.label or ""
+  if d.verifyRecipe or label:find("Открой окно профессии", 1, true) or label:find("Открой окно ювелирного дела", 1, true) then
+    d.openJC = true
+    if not label:find("^ЛКМ:", 1) then
+      d.label = "ЛКМ: открыть ювелирное дело" .. (d.verifyRecipe and " (проверить рецепты)" or "")
+      if not d.verifyRecipe and plan.part then
+        d.label = d.label .. ": сделать " .. plan.part.recipe.name
+      end
+    end
   end
   return d
+end
+
+-- Bag space: warn when the next craft or mail collection would not fit.
+function UI.SpaceDecision(d, plan)
+  local SP = VP.Space
+  if not SP or not d or not plan then return d end
+  if d.click == "sell" then return d end
+  local prof = plan.prof
+  local problem = false
+
+  if d.click == "craft" then
+    local spell, needed = VP.Craft.TargetRecipe(plan)
+    local recipe = spell and prof.recipes[spell]
+    if recipe then
+      local fit = SP.CraftLimit(prof, recipe, math.max(needed or 1, 1))
+      if fit == 0 then problem = true end
+    end
+  elseif d.click == "mail" then
+    local e = VP.Mail.NextAttachment()
+    if e and SP.SlotsFor(e.id, e.count) > (SP.FreeSlots(prof, e.id) or math.huge) then
+      problem = true
+    end
+  elseif VP.Mail and VP.Mail.bagsFull and (plan.mailTotal or 0) > 0 then
+    problem = true
+  end
+  if VP.Mail and VP.Mail.bagsFull and not problem then
+    -- Clear the flag once there is room again.
+    local free = SP.FreeSlots(prof, nil)
+    if free and free > 0 then VP.Mail.bagsFull = nil end
+  end
+  if not problem then return d end
+
+  local n, value = plan.sellItems or 0, plan.sellValue or 0
+  local text = "Мало места в сумках: продай вещи от прокачки торговцу"
+  if n > 0 then text = text .. " (" .. n .. " шт., ~" .. VP.Money(value) .. ")" end
+  return { click = "window", space = true, label = text, todo = text .. "." }
+end
+
+-- Next 2-3 actions after the current one, in priority order.
+function UI.NextActions(d, plan)
+  local out = {}
+  if not plan or not plan.current then return out end
+  local prof = plan.prof
+  local function add(s) if #out < 3 then out[#out + 1] = s end end
+
+  local mailN = 0
+  if plan.current.gross then
+    for id, c in pairs(plan.mail or {}) do
+      if (plan.current.gross[id] or 0) > 0 then mailN = mailN + c end
+    end
+  end
+  if mailN > 0 and not (d and d.click == "mail") then
+    add("забрать почту " .. mailN .. " шт.")
+  end
+
+  if plan.rankNeeded and not (d and d.click == "learn") then
+    add("выучить " .. prof.name .. ": " .. plan.rankNeeded.name .. " (тренер)")
+  end
+
+  local buys = UI.SortedList(plan, plan.buyNow)
+  for _, b in ipairs(buys) do
+    if not (d and d.buy and d.buy.id == b.id) then
+      add("купить " .. VP.Planner.ItemName(prof, b.id) .. " x" .. b.count)
+    elseif d and (d.click == "search" or d.click == "buy") then
+      -- current action is this purchase
+    end
+  end
+
+  if plan.extraCrafts then
+    for id, n in pairs(plan.extraCrafts) do
+      if n > 0 then
+        local spell = prof.crafted[id]
+        local r = spell and prof.recipes[spell]
+        if r then add("сделать " .. r.name .. " x" .. n) end
+      end
+    end
+  end
+
+  if plan.current then
+    for _, part in ipairs(plan.current.parts) do
+      if part.crafts > 0 and not (d and d.click == "craft") then
+        local known = VP.Planner.KnowsRecipe(prof, part.spell)
+        if known == false and part.recipe.source == "trainer" then
+          add("выучить " .. part.recipe.name .. " (тренер)")
+        end
+        add("сделать " .. part.recipe.name .. " x" .. part.crafts)
+      end
+    end
+  end
+  if plan.next then
+    local names = {}
+    for _, part in ipairs(plan.next.parts) do names[#names + 1] = part.recipe.name .. " x" .. part.crafts end
+    add("дальше по плану: " .. table.concat(names, " + "))
+  end
+  return out
 end
 
 function VP.Refresh()
@@ -266,7 +448,12 @@ function VP.Refresh()
   VP.plan = plan
 
   -- AH results
+  VP.Auction.CheckTimeout()
   local buy = UI.NextBuy(plan)
+  if not buy and VP.Auction.IsOpen() then
+    local est = UI.EstimateBuy and UI.EstimateBuy(plan)
+    if est and VP.Mail.buyOverride == est.id then buy = est end
+  end
   if buy and VP.Auction.IsOpen() then
     if VP.Auction.itemID ~= buy.id then
       VP.Auction.results = nil
@@ -284,9 +471,14 @@ function VP.Refresh()
       d.label = d.label .. ", за раз до " .. VP.Sell.MAX_PER_CLICK .. " стопок"
     end
   end
+  VP.Auction.CheckTimeout()
   d = UI.MailDecision(d, plan)
+  d = UI.MarkOpenJC(d, plan)
+  d = UI.SpaceDecision(d, plan)
+  d.nextActions = UI.NextActions(d, plan)
   VP.decision = d
   UI.UpdateLauncher(d, plan)
+  UI.UpdateSecure(d, plan)
   if UI.window and UI.window:IsShown() then UI.UpdateWindow(d, plan) end
   if UI.RefreshLauncherTooltip then UI.RefreshLauncherTooltip() end
 end
@@ -326,11 +518,14 @@ function UI.Perform(d)
   local prof = plan.prof
   local msg
   if d.click == "search" then
-    local buy = UI.NextBuy(plan)
+    local buy = d.buy or UI.NextBuy(plan)
     if buy then VP.Auction.Search(prof, buy.id) end
   elseif d.click == "buy" then
-    local buy = UI.NextBuy(plan)
+    local buy = d.buy or UI.NextBuy(plan)
     VP.Auction.Buy(prof, buy and buy.count or nil)
+  elseif d.click == "estimate" then
+    VP.Mail.buyOverride = d.buy and d.buy.id or nil
+    UI.ShowHint(d.label)
   elseif d.click == "craft" then
     msg = VP.Craft.DoCraft(plan)
   elseif d.click == "learn" then
@@ -391,7 +586,7 @@ end
 function UI.CreateButton()
   if UI.button then return UI.button end
   local db = VP.InitDB()
-  local btn = CreateFrame("Button", "VibeProfButton", UIParent)
+  local btn = CreateFrame("Button", "VibeProfButton", UIParent, "SecureActionButtonTemplate")
   btn:SetSize(BUTTON_SIZE, BUTTON_SIZE)
   btn:SetFrameStrata("MEDIUM")
   btn:SetMovable(true)
@@ -421,12 +616,22 @@ function UI.CreateButton()
     savePos(self, "button")
     self.justDragged = true
   end)
-  btn:SetScript("OnClick", function(self, mouseButton)
+  -- PostClick keeps the secure template's own click handler intact.
+  btn:SetScript("PostClick", function(self, mouseButton)
     if self.justDragged then self.justDragged = nil; return end
-    if mouseButton == "RightButton" then
-      UI.ToggleWindow()
-    else
-      UI.Perform(VP.decision)
+    local ok, err = pcall(function()
+      if mouseButton == "RightButton" then
+        UI.ToggleWindow()
+      elseif self.secureOpen and VP.decision and VP.decision.openJC then
+        -- The secure attribute opens the profession window.
+        return
+      else
+        UI.Perform(VP.decision)
+      end
+    end)
+    if not ok then
+      VP.RecordError("клик", err)
+      VP.Print("|cffff4040Ошибка клика:|r " .. tostring(err))
     end
   end)
   btn:SetScript("OnEnter", function(self)
@@ -490,6 +695,32 @@ end
 function UI.HasAction(d)
   local c = d and d.click
   return c == "search" or c == "buy" or c == "craft" or c == "learn" or c == "sell" or c == "mail"
+    or (d and d.openJC) or c == "estimate"
+end
+
+-- Secure attributes: left click opens Jewelcrafting only when that is the next action.
+function UI.UpdateSecure(d, plan)
+  local btn = UI.button
+  if not btn or not btn.SetAttribute then return end
+  if InCombatLockdown and InCombatLockdown() then return end
+  if VP.InCombat() then return end
+  local want = d and d.openJC and VP.IsActive()
+  if want then
+    local name = VP.Safe(GetSpellInfo, 25229)
+    if type(name) ~= "string" or name == "" then
+      name = (plan and plan.prof and plan.prof.name) or "Ювелирное дело"
+    end
+    if btn.secureOpen and btn.secureSpell == name then return end
+    btn:SetAttribute("type1", "spell")
+    btn:SetAttribute("spell1", name)
+    btn.secureOpen = true
+    btn.secureSpell = name
+  elseif btn.secureOpen or btn:GetAttribute("type1") ~= nil then
+    btn:SetAttribute("type1", nil)
+    btn:SetAttribute("spell1", nil)
+    btn.secureOpen = false
+    btn.secureSpell = nil
+  end
 end
 
 function UI.UpdateLauncher(d, plan)
@@ -573,17 +804,23 @@ function UI.CreateWindow()
 
   local act = makeButton(f, "Действие", 150, 22)
   act:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 10, 10)
-  act:SetScript("OnClick", function() UI.Perform(VP.decision) end)
+  act:SetScript("OnClick", function()
+    local ok, err = pcall(UI.Perform, VP.decision)
+    if not ok then VP.RecordError("клик", err); VP.Print("|cffff4040Ошибка клика:|r " .. tostring(err)) end
+  end)
   f.act = act
 
   local alt = makeButton(f, "Другой рецепт", 120, 22)
   alt:SetPoint("LEFT", act, "RIGHT", 6, 0)
   alt:SetScript("OnClick", function()
+    local ok, err = pcall(function()
     local plan = VP.plan
     if plan and plan.current and #plan.current.step.options > 1 then
       VP.Planner.CycleOption(plan.prof, plan.current.step.id)
       VP.Refresh()
     end
+    end)
+    if not ok then VP.RecordError("клик", err) end
   end)
   f.alt = alt
 
@@ -710,7 +947,7 @@ local function layoutWindow(f, content, tables)
           local c = VP.Tooltip.RowColor(r)
           local function v(x) return c .. tostring(x) .. "|r" end
           local price = r.price and (VP.Money(r.price)) or "цена ?"
-          tableRow({ v(r.name), v(r.need), v(r.have), v(r.mail), v(r.buy), price })
+          tableRow({ v(r.name), v(r.need), v(r.have), v(r.mail) .. (r.estimate and " (оценка)" or ""), v(r.buy), price })
           plain[#plain + 1] = VP.Tooltip.RowText(r, true) .. "\n"
         end
         local sum, unknown = 0, false
@@ -810,6 +1047,12 @@ function UI.UpdateWindow(d, plan)
   if VP.Auction.spent > 0 then
     s = s .. "\n|cff888888Потрачено на аукционе: " .. VP.Money(VP.Auction.spent) .. "|r"
   end
+  if plan.bankCachedAt and time and time() - plan.bankCachedAt > 7 * 86400 then
+    s = s .. "\n|cffffd100банк: давно не открывали|r"
+  end
+  if VP.lastError then
+    s = s .. "\n|cffff4040Последняя ошибка:|r " .. tostring(VP.lastError)
+  end
   layoutWindow(f, s, tables)
   local action = VP.Clean((d.label or ""):gsub("^ЛКМ: ", ""):gsub("\n", " "))
   local ac = utf8chars(action)
@@ -864,6 +1107,14 @@ function UI.ResetPositions()
   db.hidden = false
   if UI.button then applyPos(UI.button, nil, DEFAULT_BUTTON) end
   if UI.window then applyPos(UI.window, nil, { point = "CENTER", relPoint = "CENTER", x = 0, y = 40 }) end
+  -- Last resort: drop session state that could otherwise stick.
+  if VP.Auction and VP.Auction.ClearSession then VP.Auction.ClearSession() end
+  if VP.Mail then
+    VP.Mail.buyOverride = nil
+    if VP.Mail.DiscardPending then VP.Mail.DiscardPending() end
+  end
+  VP.lastError = nil
+  VP.RequestUpdate()
 end
 
 function UI.Init()

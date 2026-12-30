@@ -7,7 +7,7 @@ local VP = {}
 _G.VibeProf = VP
 
 VP.name = ADDON_NAME
-VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.2.3"
+VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.2.4"
 VP.professions = {}   -- data modules register here (Data_JC.lua, later others)
 VP.profOrder = {}
 
@@ -55,23 +55,200 @@ local defaults = {
   window = nil,
   hidden = false, -- launcher hidden by user
   mail = {},        -- [itemID] = count waiting in mailbox
+  mailMeta = {},    -- [itemID] = { at, confirmed, verified }
   mailPending = {}, -- purchases awaiting confirmation
 }
+
+VP.SCHEMA = 2
+
+local function copyDefaults(v)
+  if type(v) ~= "table" then return v end
+  local r = {}
+  for k, x in pairs(v) do r[k] = copyDefaults(x) end
+  return r
+end
+
+local function validID(id)
+  id = tonumber(id)
+  return id and id > 0 and id == math.floor(id) and id or nil
+end
+
+local function cleanCounts(t, known)
+  local out = {}
+  if type(t) ~= "table" then return out end
+  for id, n in pairs(t) do
+    local iid = validID(id)
+    n = tonumber(n)
+    if iid and n and n > 0 and (not known or known(iid)) then
+      out[iid] = math.floor(n)
+    end
+  end
+  return out
+end
+
+local function knownItem(id)
+  for _, prof in pairs(VP.professions) do
+    if prof.items and prof.items[id] then return true end
+    if VP.Mail and VP.Mail.IsPlanItem and VP.Mail.IsPlanItem(prof, id) then return true end
+  end
+  return false
+end
+
+local function knownSpell(spell)
+  for _, prof in pairs(VP.professions) do
+    if prof.recipes and prof.recipes[spell] then return true end
+  end
+  return false
+end
+
+local function validPos(p)
+  if type(p) ~= "table" then return nil end
+  if type(p.point) ~= "string" or type(p.relPoint) ~= "string" then return nil end
+  if type(p.x) ~= "number" or type(p.y) ~= "number" then return nil end
+  return p
+end
+
+-- Validate saved data. Each section is checked separately, so one corrupt
+-- section is reset without touching the others.
+function VP.ValidateDB(d)
+  local fixed = {}
+  local function section(name, fn)
+    local ok = pcall(fn)
+    if not ok then
+      d[name] = copyDefaults(defaults[name])
+      fixed[#fixed + 1] = name
+    end
+  end
+
+  section("capPercent", function()
+    local n = tonumber(d.capPercent)
+    if not n then d.capPercent = defaults.capPercent
+    else d.capPercent = math.max(100, math.min(1000, math.floor(n))) end
+  end)
+  section("prof", function()
+    if type(d.prof) ~= "string" or not VP.professions[d.prof] then d.prof = "jc" end
+  end)
+  section("hidden", function()
+    if type(d.hidden) ~= "boolean" then d.hidden = false end
+  end)
+  section("button", function() d.button = validPos(d.button) end)
+  section("window", function() d.window = validPos(d.window) end)
+  section("choices", function()
+    if type(d.choices) ~= "table" then d.choices = {}; return end
+    for key, steps in pairs(d.choices) do
+      if type(key) ~= "string" or type(steps) ~= "table" then
+        d.choices[key] = nil
+      else
+        for sid, oid in pairs(steps) do
+          if type(sid) ~= "string" or type(oid) ~= "string" then steps[sid] = nil end
+        end
+      end
+    end
+  end)
+  section("bank", function()
+    if d.bank == nil then return end
+    if type(d.bank) ~= "table" or type(d.bank.items) ~= "table" then d.bank = nil; return end
+    d.bank.items = cleanCounts(d.bank.items)
+    local at = tonumber(d.bank.updatedAt)
+    if not at or at <= 0 then d.bank = nil else d.bank.updatedAt = at end
+  end)
+  section("recipes", function()
+    if type(d.recipes) ~= "table" then d.recipes = {}; return end
+    for key, set in pairs(d.recipes) do
+      if type(set) ~= "table" then d.recipes[key] = nil
+      else
+        for spell, v in pairs(set) do
+          local sp = validID(spell)
+          if not sp or v ~= true or not knownSpell(sp) then set[spell] = nil
+          elseif sp ~= spell then set[spell] = nil; set[sp] = true end
+        end
+      end
+    end
+  end)
+  section("recipesUnknown", function()
+    if d.recipesUnknown == nil then return end
+    if type(d.recipesUnknown) ~= "table" then d.recipesUnknown = {}; return end
+    for key, set in pairs(d.recipesUnknown) do
+      if type(set) ~= "table" then d.recipesUnknown[key] = nil
+      else
+        for spell, v in pairs(set) do
+          if not validID(spell) or v ~= true or not knownSpell(tonumber(spell)) then set[spell] = nil end
+        end
+      end
+    end
+  end)
+  section("recipesScanned", function()
+    if d.recipesScanned == nil then return end
+    if type(d.recipesScanned) ~= "table" then d.recipesScanned = {}; return end
+    for key, v in pairs(d.recipesScanned) do
+      if type(key) ~= "string" or v ~= true then d.recipesScanned[key] = nil end
+    end
+  end)
+  section("mail", function()
+    d.mail = cleanCounts(d.mail, knownItem)
+  end)
+  section("mailMeta", function()
+    if type(d.mailMeta) ~= "table" then d.mailMeta = {}; return end
+    for id, m in pairs(d.mailMeta) do
+      local iid = validID(id)
+      if not iid or type(m) ~= "table" or not tonumber(m.at) then
+        d.mailMeta[id] = nil
+      else
+        m.at = tonumber(m.at)
+        m.confirmed = m.confirmed and true or false
+        m.verified = m.verified and true or false
+        if iid ~= id then d.mailMeta[id] = nil; d.mailMeta[iid] = m end
+      end
+    end
+  end)
+  section("mailPending", function()
+    if type(d.mailPending) ~= "table" then d.mailPending = {}; return end
+    local out = {}
+    for _, p in ipairs(d.mailPending) do
+      if type(p) == "table" and validID(p.id) and tonumber(p.count) and tonumber(p.count) > 0
+          and tonumber(p.buyout) and tonumber(p.at) then
+        p.id = validID(p.id)
+        p.count = math.floor(tonumber(p.count))
+        p.buyout = tonumber(p.buyout)
+        p.at = tonumber(p.at)
+        out[#out + 1] = p
+      end
+    end
+    d.mailPending = out
+  end)
+  d.schema = VP.SCHEMA
+  return fixed
+end
 
 function VP.InitDB()
   if type(VibeProfDB) ~= "table" then VibeProfDB = {} end
   for k, v in pairs(defaults) do
-    if VibeProfDB[k] == nil then
-      if type(v) == "table" then VibeProfDB[k] = {} else VibeProfDB[k] = v end
-    end
+    if VibeProfDB[k] == nil then VibeProfDB[k] = copyDefaults(v) end
   end
   -- One-time migration of the old default cap (130%) to the new default (200%).
   if not VibeProfDB.capMigrated200 then
     if VibeProfDB.capPercent == 130 then VibeProfDB.capPercent = 200 end
     VibeProfDB.capMigrated200 = true
   end
+  if VibeProfDB.mailMeta == nil then VibeProfDB.mailMeta = {} end
+  if VP.db ~= VibeProfDB or VibeProfDB.schema ~= VP.SCHEMA or not VP.dbValidated then
+    local ok, fixed = pcall(VP.ValidateDB, VibeProfDB)
+    if not ok then
+      -- Validation itself failed: keep going with defaults for missing sections only.
+      fixed = nil
+    end
+    VP.dbValidated = true
+    if type(fixed) == "table" and #fixed > 0 then
+      VP.lastError = "Исправлены сохранённые данные: " .. table.concat(fixed, ", ")
+    end
+  end
   VP.db = VibeProfDB
   return VP.db
+end
+
+function VP.RecordError(where, err)
+  VP.lastError = tostring(where) .. ": " .. tostring(err)
+  VP.lastErrorAt = time and time() or 0
 end
 
 -- Money formatting: 123456 -> "12з 34с 56м"
@@ -165,6 +342,7 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
   for _, fn in ipairs(list) do
     local ok, err = pcall(fn, event, ...)
     if not ok then
+      VP.RecordError(event, err)
       VP.Print("|cffff4040Ошибка в " .. tostring(event) .. ":|r " .. tostring(err))
     end
   end
@@ -215,7 +393,10 @@ updateFrame:SetScript("OnUpdate", function(self, elapsed)
   if not VP.IsActive() then return end
   if VP.Refresh then
     local ok, err = pcall(VP.Refresh)
-    if not ok then VP.Print("|cffff4040Ошибка обновления:|r " .. tostring(err)) end
+    if not ok then
+      VP.RecordError("обновление", err)
+      VP.Print("|cffff4040Ошибка обновления:|r " .. tostring(err))
+    end
   end
 end)
 

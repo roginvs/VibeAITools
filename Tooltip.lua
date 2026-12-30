@@ -44,6 +44,7 @@ function T.MaterialRows(plan, total)
       id = id, name = VP.Planner.ItemName(plan.prof, id),
       need = gross[id] or missing, have = have, mail = mail, buy = missing,
       crafted = crafted, price = VP.Planner.Price(plan.prof, id),
+      estimate = mail > 0 and VP.Mail and VP.Mail.IsEstimate(id) or false,
     })
   end
   table.sort(rows, function(a, b) return a.id < b.id end)
@@ -59,7 +60,11 @@ end
 function T.RowText(r, withPrice)
   local s = string.format("%s: нужно %d | есть %d | на почте %d | %s %d",
     r.name, r.need, r.have, r.mail, r.crafted and "сделать" or "купить", r.buy)
+  if r.estimate then s = s .. " (оценка)" end
   s = T.RowColor(r) .. s .. "|r"
+  if r.estimate and r.buy <= 0 then
+    s = s .. YELLOW .. " - проверь почтовый ящик|r"
+  end
   if withPrice and r.buy > 0 and not r.crafted then
     s = s .. GREY .. " (" .. (r.price and (VP.Money(r.price) .. "/шт") or "цена ?") .. ")|r"
   end
@@ -390,6 +395,13 @@ function T.Build(d, plan)
     end
   end
 
+  if plan.bankCachedAt and time and time() - plan.bankCachedAt > 7 * 86400 then
+    add(col(YELLOW, "банк: давно не открывали"))
+  end
+  if VP.lastError then
+    add(col(RED, "Последняя ошибка: " .. tostring(VP.lastError)))
+  end
+
   if (plan.mailTotal or 0) > 0 and ctx ~= "other" then
     local ids = {}
     for id in pairs(plan.mail) do ids[#ids + 1] = id end
@@ -401,6 +413,19 @@ function T.Build(d, plan)
     end
   end
 
+  local nxt = d and d.nextActions
+  if nxt and #nxt > 0 then
+    add(" ")
+    add(col(HEAD, "Дальше:"))
+    local parts = {}
+    for i, s2 in ipairs(nxt) do parts[#parts + 1] = i .. ") " .. s2 end
+    add(col(YELLOW, table.concat(parts, "  ")))
+  end
+  if d and d.space and plan.sellList and #plan.sellList > 0 then
+    for _, e in ipairs(plan.sellList) do
+      add(col(YELLOW, "Продать: " .. e.name .. " x" .. e.count .. " - " .. VP.Money(e.total)))
+    end
+  end
   add(col(GREY, "ПКМ: окно. Перетащить: переместить."))
   return lines
 end

@@ -115,6 +115,16 @@ function C.DoCraft(plan)
     if not index then return false end
     if SelectTradeSkill then pcall(SelectTradeSkill, index) end
     local n = math.min(available or 0, math.max(needed or 0, 0))
+    if n > 0 and VP.Space then
+      local fit = VP.Space.CraftLimit(prof, recipe, n)
+      if fit and fit < n then
+        n = fit
+        if n <= 0 then
+          result = "Мало места в сумках для " .. recipe.name .. "."
+          return true
+        end
+      end
+    end
     if n <= 0 then
       if (available or 0) <= 0 then result = "Не хватает материалов для " .. recipe.name .. "."
       else result = "Для этого шага " .. recipe.name .. " больше не нужно." end

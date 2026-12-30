@@ -343,13 +343,17 @@ function R.ScanTrade(prof, full, showing)
 
   local function recordVisible()
     local count = 0
+    local seen = {}
     for i = 1, (VP.Safe(GetNumTradeSkills) or 0) do
       local _, kind = VP.Safe(GetTradeSkillInfo, i)
       if kind and kind ~= "header" and kind ~= "subheader" then count = count + 1 end
       local spell = R.TradeSpell(prof, i)
-      if spell then P.MarkRecipeKnown(prof, spell) end
+      if spell then
+        seen[spell] = true
+        P.MarkRecipeKnown(prof, spell)
+      end
     end
-    return count
+    return count, seen
   end
 
   local t = GetTime and GetTime() or 0
@@ -362,12 +366,23 @@ function R.ScanTrade(prof, full, showing)
   end
 
   if full then
-    local count = 0
-    local ok = R.WithAllRecipes(function() count = recordVisible() end)
+    local count, seen = 0, {}
+    local ok = R.WithAllRecipes(function() count, seen = recordVisible() end)
     if ok and count > 0 then
       local d = VP.InitDB()
       d.recipesScanned = d.recipesScanned or {}
       d.recipesScanned[prof.key] = true
+      -- The full list is authoritative: a stored "known" missing from it is corrected.
+      local cache = d.recipes[prof.key]
+      if type(cache) == "table" then
+        for spell in pairs(cache) do
+          local sp = tonumber(spell)
+          if sp and prof.recipes[sp] and not seen[sp] then cache[spell] = nil end
+        end
+      end
+      if d.recipesUnknown and type(d.recipesUnknown[prof.key]) == "table" then
+        for spell in pairs(seen) do d.recipesUnknown[prof.key][spell] = nil end
+      end
     end
     lastSignature = visibleSignature()
     lastScanTime = t

@@ -87,8 +87,8 @@ function P.GetInventory()
   local mail = {}
   for id, n in pairs(storedMail) do mail[id] = n end
   -- Attachments already removed from the inbox but not yet visible in bags.
-  if VP.Mail and VP.Mail.IsOpen() and VP.Mail.credited then
-    for id, n in pairs(VP.Mail.credited) do
+  if VP.Mail and VP.Mail.TransitCounts then
+    for id, n in pairs(VP.Mail.TransitCounts()) do
       if n > 0 then mail[id] = (mail[id] or 0) + n end
     end
   end
@@ -459,5 +459,11 @@ VP.On("BANKFRAME_CLOSED", function()
   VP.RequestUpdate()
 end)
 VP.On("PLAYERBANKSLOTS_CHANGED", function()
+  if P.BankIsOpen() and VP.IsActive() then P.SnapshotBank() end
+end)
+VP.On("PLAYERBANKBAGSLOTS_CHANGED", function()
+  if P.BankIsOpen() and VP.IsActive() then P.SnapshotBank() end
+end)
+VP.On("BAG_UPDATE", function()
   if P.BankIsOpen() and VP.IsActive() then P.SnapshotBank() end
 end)
