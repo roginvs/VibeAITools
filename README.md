@@ -37,6 +37,8 @@ WoW 3.3.5a записывает этот файл на диск **только �
 
 Начиная с версии 0.5.0 аддон заранее формирует экспорт в памяти, пока данные персонажа доступны: через несколько секунд после входа в мир, а затем не чаще раза в 3 секунды после изменения экипировки, сумок, талантов или символов, а также при открытии окна и `/ve save`. При выходе из игры или `/reload` записывается этот последний корректный снимок, без повторного сбора данных: в этот момент API игры иногда уже возвращают нули, и раньше хороший экспорт мог быть заменён пустым (все характеристики 0, все слоты empty). Пустой или некорректный экспорт (уровень 0, максимум здоровья 0, нет экипировки и характеристик) никогда не заменяет сохранённый ранее. Строка `- Exported:` показывает время, когда снимок был сформирован, а `- Saved to file:` — время и причину записи.
 
+VibeExport 0.5.1: в бою автоматическая пересборка снимка откладывается до окончания боя; `/ve save` и открытие окна по-прежнему формируют новый экспорт. При выходе из игры во время боя записывается последний корректный снимок.
+
 ## Saving to a file
 
 The addon automatically saves the full latest export of every character when the export window is opened or refreshed, when leaving the world, and before logging out. `/ve save` forces a save immediately. All characters on the account are stored in
@@ -45,6 +47,8 @@ The addon automatically saves the full latest export of every character when the
 WoW 3.3.5a writes this file to disk **only when logging out to character select, exiting the game, or running `/reload`**. Before that, `/ve save` only stores the data in memory.
 
 Since 0.5.0 the addon builds the export in memory ahead of time, while character data is available: a few seconds after entering the world, then at most once every 3 seconds after equipment, bag, talent or glyph changes, and when the export window is opened or `/ve save` is used. On logout or `/reload` that last valid snapshot is written without collecting data again, because at that moment the game APIs can already return zeros, which previously could replace a good export with an empty one (all stats 0, every slot empty). An empty or invalid export (level 0, max health 0, no gear and no stats) never replaces the previously saved one. The `- Exported:` line shows when the snapshot was built, and `- Saved to file:` shows when and why it was written.
+
+VibeExport 0.5.1: automatic snapshot rebuilds are deferred during combat until combat ends; `/ve save` and opening the export window can still rebuild during combat. Logging out during combat writes the last valid snapshot.
 
 ## Что попадает в экспорт
 

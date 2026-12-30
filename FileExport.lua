@@ -104,9 +104,21 @@ local function clock()
   return (GetTime and GetTime()) or 0
 end
 
+-- Automatic rebuilds are deferred until combat ends, e.g. when the player
+-- temporarily unequips a weapon during a boss fight.
+function FE.InCombat()
+  if InCombatLockdown and InCombatLockdown() then return true end
+  if UnitAffectingCombat and UnitAffectingCombat("player") then return true end
+  return false
+end
+
 -- Build the in-memory snapshot if the game state is valid. Never throws.
 -- Returns true when a new valid snapshot was stored.
-function FE.BuildSnapshot()
+function FE.BuildSnapshot(userInitiated)
+  if not userInitiated and FE.InCombat() then
+    dirty = true
+    return false, "in combat"
+  end
   lastAttempt = clock()
   local okState = FE.IsStateValid()
   if not okState then return false, "game state not valid" end
@@ -125,7 +137,8 @@ function FE.BuildSnapshot()
     builtAt = time(),
     builtAtText = VE.Timestamp(time()),
   }
-  dirty = false
+  -- After a manual rebuild in combat, refresh again once combat ends.
+  dirty = FE.InCombat()
   return true
 end
 
@@ -136,6 +149,11 @@ end
 local ticker = CreateFrame("Frame", "VibeExportSnapshotFrame")
 ticker:Hide()
 ticker:SetScript("OnUpdate", function(self)
+  if FE.InCombat() then
+    -- Stop the timer; PLAYER_REGEN_ENABLED restarts it if needed.
+    self:Hide()
+    return
+  end
   local now = clock()
   if now < notBefore then return end
   if not dirty and FE.snapshot then
@@ -150,6 +168,10 @@ end)
 local function schedule(delay)
   if delay and delay > 0 then
     notBefore = math.max(notBefore, clock() + delay)
+  end
+  if FE.InCombat() then
+    ticker:Hide()
+    return
   end
   ticker:Show()
 end
@@ -226,7 +248,7 @@ end
 function FE.Save(reason)
   local ok, stored, result = pcall(function()
     identity()
-    FE.BuildSnapshot()
+    FE.BuildSnapshot(true)
     if not FE.snapshot then
       return false, "no valid export available; kept previous saved export"
     end
@@ -282,6 +304,12 @@ VE.On("GLYPH_UPDATED", onDirty)
 VE.On("BANKFRAME_CLOSED", onDirty)
 VE.On("TRADE_SKILL_CLOSE", onDirty)
 
+VE.On("PLAYER_REGEN_ENABLED", function()
+  if dirty or not FE.snapshot then
+    schedule(0)
+  end
+end)
+
 VE.On("PLAYER_LEAVING_WORLD", function()
   VE.FileExport.SaveSnapshot("leaving world")
 end)
@@ -295,6 +323,7 @@ end)
 
 for _, ev in ipairs({
   "PLAYER_ENTERING_WORLD", "PLAYER_LEAVING_WORLD", "PLAYER_LOGOUT",
+  "PLAYER_REGEN_ENABLED",
   "PLAYER_EQUIPMENT_CHANGED", "BAG_UPDATE", "UNIT_INVENTORY_CHANGED",
   "PLAYER_TALENT_UPDATE", "ACTIVE_TALENT_GROUP_CHANGED", "GLYPH_UPDATED",
   "BANKFRAME_CLOSED", "TRADE_SKILL_CLOSE",

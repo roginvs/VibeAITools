@@ -310,7 +310,13 @@ end
 -- Refresh lockout list when it arrives while the window is open
 VE.On("UPDATE_INSTANCE_INFO", function()
   if UI.frame and UI.frame:IsShown() then
-    UI.Refresh()
+    local FE = VE.FileExport
+    if FE and FE.InCombat and FE.InCombat() then
+      -- Automatic refresh: defer until combat ends.
+      FE.MarkDirty()
+    else
+      UI.Refresh()
+    end
   end
 end)
 pcall(VE.eventFrame.RegisterEvent, VE.eventFrame, "UPDATE_INSTANCE_INFO")
