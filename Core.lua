@@ -7,7 +7,7 @@ local VE = {}
 _G.VibeExport = VE
 
 VE.name = ADDON_NAME
-VE.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.4.0"
+VE.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.5.0"
 VE.modules = {}
 
 local PREFIX = "|cff7fd4ffVibeExport|r: "

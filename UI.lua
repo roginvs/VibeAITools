@@ -126,15 +126,22 @@ end
 
 function UI.Refresh()
   if not UI.frame then return end
-  local ok, text, errors = pcall(VE.Formatter.Generate)
-  if not ok then
-    text = "VibeExport error while generating export:\n" .. tostring(text)
-  elseif VE.FileExport then
-    local saved, result, value = pcall(VE.FileExport.Store, text, errors, "window")
+  local ok, text, errors
+  if VE.FileExport then
+    -- Rebuilds the in-memory snapshot (if the game state is valid) and stores it.
+    local saved, result, value = pcall(VE.FileExport.Save, "window")
     if saved and result then
-      text = value
+      ok, text = true, value
     else
       VE.Print("Could not save export to file: " .. tostring(saved and value or result))
+      local snap = VE.FileExport.snapshot
+      if snap then ok, text = true, snap.text end
+    end
+  end
+  if not text then
+    ok, text, errors = pcall(VE.Formatter.Generate)
+    if not ok then
+      text = "VibeExport error while generating export:\n" .. tostring(text)
     end
   end
   UI.frame.editBox:SetText(text or "")
