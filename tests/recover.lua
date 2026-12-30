@@ -108,7 +108,13 @@ A.queryAt = clock
 A.itemID = 1210
 clock = clock + 6
 A.CheckTimeout()
-check(not A.waiting, "stale query resets")
+check(A.waiting or A.queued, "stale query retries instead of staying stuck")
+A.retries = 2
+A.waiting = true
+A.queryAt = clock
+clock = clock + 6
+A.CheckTimeout()
+check(not A.waiting and not A.queued, "stale query stops after retries")
 check(has(A.status, "не ответил"), "timeout status")
 
 A.itemID = 1210

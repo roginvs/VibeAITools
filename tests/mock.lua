@@ -88,8 +88,19 @@ function SelectTradeSkill() end
 MOCK.auctions = {}
 MOCK.canQuery = true
 function CanSendAuctionQuery() return MOCK.canQuery, false end
-function QueryAuctionItems(name, a, b, page, c, d, all, exact) table.insert(MOCK.queries, { name = name, exact = exact }) end
-function GetNumAuctionItems() return #MOCK.auctions end
+function QueryAuctionItems(name, minLevel, maxLevel, invType, classIndex, subclassIndex, page, usable, quality, getAll)
+  table.insert(MOCK.queries, { name = name, page = page, usable = usable, invType = invType })
+  MOCK.queryPage = tonumber(page) or 0
+  if MOCK.auctionPages then
+    MOCK.auctions = MOCK.auctionPages[MOCK.queryPage + 1] or {}
+    MOCK.auctionTotal = 0
+    for _, pg in ipairs(MOCK.auctionPages) do MOCK.auctionTotal = MOCK.auctionTotal + #pg end
+  end
+end
+function GetNumAuctionItems()
+  local n = MOCK.auctions and #MOCK.auctions or 0
+  return n, MOCK.auctionTotal or n
+end
 function GetAuctionItemInfo(_, i) local a = MOCK.auctions[i]; if a then return a.name, "tex", a.count, 1, 1, 1, 1, 1, a.buyout end end
 function GetAuctionItemLink(_, i) local a = MOCK.auctions[i]; if a and a.id then return "|Hitem:" .. a.id .. ":0|h[x]|h" end end
 function PlaceAuctionBid(_, i, bid) table.insert(MOCK.bids, { i = i, bid = bid }) end
@@ -111,7 +122,7 @@ function MOCK.tick(dt)
   if f._shown and f._scripts.OnUpdate then f._scripts.OnUpdate(f, dt or 1) end
 end
 function MOCK.load()
-  for _, file in ipairs({ "Core.lua", "Data_JC.lua", "Mail.lua", "Planner.lua", "Auction.lua", "Craft.lua", "Recipes.lua", "Sell.lua", "Spend.lua", "Space.lua", "UI.lua", "Tooltip.lua" }) do
+  for _, file in ipairs({ "Core.lua", "Debug.lua", "Data_JC.lua", "Mail.lua", "Planner.lua", "Auction.lua", "Craft.lua", "Recipes.lua", "Sell.lua", "Spend.lua", "Space.lua", "UI.lua", "Tooltip.lua" }) do
     assert(loadfile(file))()
   end
   MOCK.fire("ADDON_LOADED", "VibeProf")

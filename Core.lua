@@ -7,7 +7,7 @@ local VP = {}
 _G.VibeProf = VP
 
 VP.name = ADDON_NAME
-VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.2.8"
+VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.2.9"
 VP.professions = {}   -- data modules register here (Data_JC.lua, later others)
 VP.profOrder = {}
 
@@ -285,12 +285,22 @@ function VP.InitDB()
     end
   end
   VP.db = VibeProfDB
+  if VP.lastError == nil and type(VibeProfDB.lastError) == "string" then
+    VP.lastError = VibeProfDB.lastError
+    VP.lastErrorAt = VibeProfDB.lastErrorAt
+  end
   return VP.db
 end
 
 function VP.RecordError(where, err)
+  local stack = debugstack and debugstack(2, 8, 0) or ""
   VP.lastError = tostring(where) .. ": " .. tostring(err)
   VP.lastErrorAt = time and time() or 0
+  local db = VP.InitDB()
+  db.lastError = VP.lastError
+  db.lastErrorAt = VP.lastErrorAt
+  db.lastErrorStack = stack
+  if VP.Debug then VP.Debug.Add("ошибка " .. VP.lastError .. " " .. tostring(stack):gsub("\n", " | ")) end
 end
 
 -- Money formatting: 123456 -> "12з 34с 56м"
@@ -453,7 +463,8 @@ end)
 for _, ev in ipairs({ "BAG_UPDATE", "PLAYERBANKSLOTS_CHANGED", "PLAYERBANKBAGSLOTS_CHANGED",
   "SKILL_LINES_CHANGED", "TRADE_SKILL_UPDATE", "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE",
   "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "TRAINER_SHOW", "TRAINER_CLOSED", "TRAINER_UPDATE",
-  "GET_ITEM_INFO_RECEIVED", "PLAYER_MONEY", "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED" }) do
+  "GET_ITEM_INFO_RECEIVED", "PLAYER_MONEY", "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED",
+  "ITEM_LOCK_CHANGED" }) do
   VP.On(ev, function() VP.RequestUpdate() end)
 end
 
@@ -487,6 +498,8 @@ SlashCmdList["VIBEPROF"] = function(msg)
     else
       VP.Print("Сейчас потолок цены: " .. tostring(db.capPercent) .. "%. Изменить: /vibeprof cap 200 (от 100 до 1000).")
     end
+  elseif cmd == "debug" then
+    if VP.Debug then VP.Debug.PrintLast(20) end
   elseif cmd == "resetspent" then
     if VP.Spend then VP.Spend.Reset() end
     VP.Print("Счётчик расходов на прокачку сброшен.")

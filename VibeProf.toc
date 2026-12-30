@@ -3,10 +3,11 @@
 ## Notes: Profession leveling helper: tells what to do now, what to buy, helps buy at the auction house and craft.
 ## Notes-ruRU: Помощник прокачки профессий: пишет, что делать сейчас и что купить, помогает покупать на аукционе и крафтить.
 ## Author: roginvs
-## Version: 0.2.8
+## Version: 0.2.9
 ## SavedVariablesPerCharacter: VibeProfDB
 
 Core.lua
+Debug.lua
 Data_JC.lua
 Mail.lua
 Planner.lua

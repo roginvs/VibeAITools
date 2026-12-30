@@ -108,8 +108,9 @@ local function setDesignUse(d, plan, spell, recipe)
     d.instruction = acquired(plan, id)
   else
     d.click = "window"
-    d.instruction = "Подожди пару секунд: " .. VP.Planner.ItemName(plan.prof, id)
-      .. " x1 в сумках занят, затем нажми ЛКМ, чтобы выучить его"
+    d.designLocked = id
+    d.instruction = "Слот с предметом " .. VP.Planner.ItemName(plan.prof, id)
+      .. " сейчас заблокирован (предмет в курсоре или перемещается). Жди: аддон повторит попытку сам, когда слот освободится"
   end
   d.label, d.todo = d.instruction, d.instruction
 end
@@ -891,6 +892,28 @@ function UI.NextActions(d, plan)
   return out
 end
 
+
+-- A locked design slot unlocks without an event we can rely on, so re-check it.
+function UI.WatchDesignLock(d)
+  if not d or not d.designLocked then
+    if UI.designPoll then UI.designPoll:Hide() end
+    return
+  end
+  if not CreateFrame then return end
+  if not UI.designPoll then
+    local f = CreateFrame("Frame", "VibeProfDesignPoll")
+    f.elapsed = 0
+    f:SetScript("OnUpdate", function(self, elapsed)
+      self.elapsed = (self.elapsed or 0) + (elapsed or 0)
+      if self.elapsed < 0.4 then return end
+      self.elapsed = 0
+      if VP.IsActive() then VP.Refresh() end
+    end)
+    UI.designPoll = f
+  end
+  UI.designPoll:Show()
+end
+
 function VP.Refresh()
   if not VP.IsActive() then return end
   local db = VP.InitDB()
@@ -930,6 +953,7 @@ function VP.Refresh()
   d = UI.SpaceDecision(d, plan)
   d.nextActions = UI.NextActions(d, plan)
   VP.decision = d
+  UI.WatchDesignLock(d)
   UI.UpdateLauncher(d, plan)
   UI.UpdateSecure(d, plan)
   if UI.window and UI.window:IsShown() then UI.UpdateWindow(d, plan) end
@@ -973,11 +997,9 @@ local function auctionInstruction(d, plan)
       end
       return base .. "нажми ЛКМ позже, чтобы найти другой лот"
     end
-    if A.waiting then
-      return "Подожди до 5 сек.: на аукционе идёт поиск " .. item .. ", затем нажми ЛКМ"
-    end
-    if A.pendingQuery == buy.id then
-      return "Подожди пару секунд и нажми ЛКМ ещё раз: найди на аукционе " .. item
+    local wait = A.WaitState and A.WaitState()
+    if wait then
+      return "Жди: " .. tostring(wait.left) .. " с (" .. wait.why .. ")"
     end
     if d.click == "buy" and A.results and A.results[1] then
       local lot = A.results[1]
@@ -997,7 +1019,7 @@ local function auctionInstruction(d, plan)
     if A.status and not A.lastSearchOK then
       if A.lastSearchOK == false and A.scanInfo then
         if alternative then return "На аукционе нет лотов: " .. item .. ". " .. alternative end
-        return "Нажми ЛКМ позже: найди на аукционе " .. item .. " ещё раз, лотов с выкупом сейчас нет"
+        return (A.status or ("На аукционе нет " .. name .. " с ценой выкупа")) .. ". Нажми ЛКМ позже, чтобы искать снова"
       end
       if design then
         return "Нажми ЛКМ: найди на аукционе эскиз: " .. design.name .. " x1"
@@ -1184,7 +1206,7 @@ function UI.Perform(d)
       local ok = VP.Auction.Search(prof, buy.id)
       local name = VP.Planner.ItemName(prof, buy.id)
       if ok == false then
-        UI.ShowHint("Подожди пару секунд и нажми ЛКМ ещё раз: найди на аукционе " .. name .. " x" .. buy.count)
+        UI.ShowHint("Жди: аукцион ещё не готов к поиску. Поиск " .. name .. " x" .. buy.count .. " начнётся сам")
       else
         UI.ShowHint("Подожди результаты поиска на аукционе: " .. name .. " x" .. buy.count .. ", затем нажми ЛКМ, чтобы купить")
       end
@@ -1463,6 +1485,45 @@ end
 function UI.UpdateLauncher(d, plan)
   local btn = UI.button
   if not btn then return end
+  local wait = VP.Auction and VP.Auction.WaitState and VP.Auction.WaitState()
+  if not wait and d and d.designLocked then
+    wait = { left = "...", why = "слот с эскизом заблокирован" }
+  end
+  if wait then
+    btn.actionAvailable = false
+    btn.waiting = true
+    if not btn.waitText then
+      local fs = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+      fs:SetPoint("CENTER", btn, "CENTER", 0, 0)
+      btn.waitText = fs
+    end
+    btn.waitText:SetText(tostring(wait.left))
+    btn.waitText:Show()
+    btn.icon:SetAlpha(1)
+    if btn.icon.SetDesaturated then btn.icon:SetDesaturated(false) end
+    btn.border:SetAlpha(1)
+    local pulse = 0.55 + 0.45 * math.abs(math.sin((GetTime and GetTime() or 0) * 4))
+    btn.border:SetVertexColor(1, 0.55 * pulse + 0.25, 0.05)
+    if not btn.waitPulse then
+      btn.waitPulse = true
+      btn:SetScript("OnUpdate", function(self)
+        if not self.waiting then return end
+        local w = VP.Auction and VP.Auction.WaitState and VP.Auction.WaitState()
+        if not w then
+          self.waiting = nil
+          if self.waitText then self.waitText:Hide() end
+          UI.UpdateLauncher(VP.decision, VP.plan)
+          return
+        end
+        if self.waitText then self.waitText:SetText(tostring(w.left)) end
+        local pulse2 = 0.55 + 0.45 * math.abs(math.sin((GetTime and GetTime() or 0) * 4))
+        self.border:SetVertexColor(1, 0.45 * pulse2 + 0.2, 0.05)
+      end)
+    end
+    return
+  end
+  btn.waiting = nil
+  if btn.waitText then btn.waitText:Hide() end
   local available = UI.HasAction(d)
   btn.actionAvailable = available
   if available then
