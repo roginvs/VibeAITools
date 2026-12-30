@@ -195,6 +195,15 @@ function VP.Refresh()
   end
 
   local d = UI.Decide(plan)
+  -- At a vendor: left click sells finished leveling products.
+  plan.sellList, plan.sellItems, plan.sellValue, plan.sellStacks = VP.Sell.BuildList(plan)
+  if VP.Sell.IsOpen() and plan.sellStacks > 0 then
+    d = { click = "sell", todo = d.todo,
+      label = "ЛКМ: продать " .. plan.sellItems .. " вещей от прокачки (~" .. VP.Money(plan.sellValue) .. ")" }
+    if plan.sellStacks > VP.Sell.MAX_PER_CLICK then
+      d.label = d.label .. ", за раз до " .. VP.Sell.MAX_PER_CLICK .. " стопок"
+    end
+  end
   VP.decision = d
   UI.UpdateLauncher(d, plan)
   if UI.window and UI.window:IsShown() then UI.UpdateWindow(d, plan) end
@@ -218,6 +227,8 @@ function UI.Perform(d)
     msg = VP.Craft.DoCraft(plan)
   elseif d.click == "learn" then
     msg = VP.Craft.Learn(plan)
+  elseif d.click == "sell" then
+    msg = VP.Sell.Sell(plan)
   else
     UI.ToggleWindow()
   end
@@ -437,6 +448,15 @@ function UI.UpdateWindow(d, plan)
   else
     s = s .. "\n|cff888888Банк ещё не открывался: вещи в банке не учтены.|r"
   end
+  s = s .. "\n|cffffd100Можно продать торговцу|r (готовые вещи от прокачки):\n"
+  if plan.sellList and #plan.sellList > 0 then
+    for _, e in ipairs(plan.sellList) do
+      s = s .. "  " .. e.name .. " ×" .. e.count .. "  " .. VP.Money(e.total) .. "\n"
+    end
+    s = s .. "  Всего: " .. plan.sellItems .. " шт. примерно за " .. VP.Money(plan.sellValue) .. "\n"
+  else
+    s = s .. "  ничего\n"
+  end
   if VP.Auction.spent > 0 then
     s = s .. "\n|cff888888Потрачено на аукционе: " .. VP.Money(VP.Auction.spent) .. "|r"
   end
@@ -517,6 +537,26 @@ function UI.UpdatePanels(d, plan)
   elseif UI.trPanel then
     UI.trPanel:Hide()
   end
+
+  if VP.Sell.IsOpen() and MerchantFrame then
+    if not UI.mPanel then UI.mPanel = makePanel("VibeProfMerchantPanel", MerchantFrame, "|cffffb347VibeProf|r - торговец") end
+    local p = UI.mPanel
+    local txt = ""
+    if plan.sellList and #plan.sellList > 0 then
+      for i, e in ipairs(plan.sellList) do
+        if i <= 4 then txt = txt .. e.name .. " ×" .. e.count .. "\n" end
+      end
+      if #plan.sellList > 4 then txt = txt .. "…\n" end
+      txt = txt .. "Всего " .. plan.sellItems .. " шт., ~" .. VP.Money(plan.sellValue)
+    else
+      txt = "Нечего продавать из вещей от прокачки."
+    end
+    p.info:SetText(txt)
+    p.btn:SetText(d.click == "sell" and "Продать" or "Окно")
+    p:Show()
+  elseif UI.mPanel then
+    UI.mPanel:Hide()
+  end
 end
 
 -- State ---------------------------------------------------------------------
@@ -530,6 +570,7 @@ function UI.ApplyState()
     if UI.ahPanel then UI.ahPanel:Hide() end
     if UI.tsPanel then UI.tsPanel:Hide() end
     if UI.trPanel then UI.trPanel:Hide() end
+    if UI.mPanel then UI.mPanel:Hide() end
     return
   end
   if not UI.button then

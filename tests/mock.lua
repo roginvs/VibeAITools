@@ -54,7 +54,7 @@ end
 MOCK.bags = {}
 function GetContainerNumSlots(bag) local b = MOCK.bags[bag]; return b and (b.slots or math.max(#b, 1)) or 0 end
 function GetContainerItemLink(bag, slot) local b = MOCK.bags[bag]; local it = b and b[slot]; if it then return "|cffffffff|Hitem:" .. it.id .. ":0:0:0:0:0:0:0|h[x]|h|r" end end
-function GetContainerItemInfo(bag, slot) local b = MOCK.bags[bag]; local it = b and b[slot]; if it then return "tex", it.count end end
+function GetContainerItemInfo(bag, slot) local b = MOCK.bags[bag]; local it = b and b[slot]; if it then return "tex", it.count, it.locked end end
 
 -- Skills
 MOCK.skills = {}
@@ -62,7 +62,7 @@ function GetNumSkillLines() return #MOCK.skills end
 function GetSkillLineInfo(i) local s = MOCK.skills[i]; return s.name, s.header, nil, s.rank, 0, 0, s.max end
 
 MOCK.itemNames = {}
-function GetItemInfo(id) return MOCK.itemNames[id] end
+function GetItemInfo(id) return MOCK.itemNames[id], nil, nil, nil, nil, nil, nil, nil, nil, nil, MOCK.prices and MOCK.prices[id] or 0 end
 function IsSpellKnown(id) return MOCK.known and MOCK.known[id] or false end
 
 -- Trade skill
@@ -87,6 +87,8 @@ function PlaceAuctionBid(_, i, bid) table.insert(MOCK.bids, { i = i, bid = bid }
 
 -- Trainer
 MOCK.trainer = {}
+MOCK.sold = {}
+function UseContainerItem(bag, slot) local it = MOCK.bags[bag][slot]; table.insert(MOCK.sold, { bag = bag, slot = slot, id = it.id, count = it.count }); MOCK.bags[bag][slot] = false end
 function GetNumTrainerServices() return #MOCK.trainer end
 function GetTrainerServiceInfo(i) local t = MOCK.trainer[i]; return t.name, t.rank, t.category end
 function BuyTrainerService(i) table.insert(MOCK.learns, i) end
@@ -100,7 +102,7 @@ function MOCK.tick(dt)
   if f._shown and f._scripts.OnUpdate then f._scripts.OnUpdate(f, dt or 1) end
 end
 function MOCK.load()
-  for _, file in ipairs({ "Core.lua", "Data_JC.lua", "Planner.lua", "Auction.lua", "Craft.lua", "UI.lua" }) do
+  for _, file in ipairs({ "Core.lua", "Data_JC.lua", "Planner.lua", "Auction.lua", "Craft.lua", "Sell.lua", "UI.lua" }) do
     assert(loadfile(file))()
   end
   MOCK.fire("ADDON_LOADED", "VibeProf")

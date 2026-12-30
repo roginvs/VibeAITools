@@ -207,8 +207,7 @@ end
 
 -- Slash commands ------------------------------------------------------------
 
-SLASH_VIBEPROF1 = "/vp"
-SLASH_VIBEPROF2 = "/vibeprof"
+SLASH_VIBEPROF1 = "/vibeprof"
 SlashCmdList["VIBEPROF"] = function(msg)
   msg = (msg or ""):gsub("^%s+", ""):gsub("%s+$", "")
   local cmd, arg = msg:match("^(%S*)%s*(.-)$")
@@ -224,10 +223,10 @@ SlashCmdList["VIBEPROF"] = function(msg)
       VP.Print("Потолок цены: " .. db.capPercent .. "% от цены Аукционатора.")
       VP.RequestUpdate()
     else
-      VP.Print("Сейчас потолок цены: " .. tostring(db.capPercent) .. "%. Изменить: /vp cap 130 (от 100 до 1000).")
+      VP.Print("Сейчас потолок цены: " .. tostring(db.capPercent) .. "%. Изменить: /vibeprof cap 130 (от 100 до 1000).")
     end
   elseif cmd == "help" then
-    VP.Print("/vp - показать/скрыть окно; /vp reset - вернуть кнопку и окно на место; /vp cap <процент> - потолок цены от цены Аукционатора (по умолчанию 130); /vp button - показать/скрыть кнопку; /vp help - эта справка.")
+    VP.Print("/vibeprof - показать/скрыть окно; /vibeprof reset - вернуть кнопку и окно на место; /vibeprof cap <процент> - потолок цены от цены Аукционатора (по умолчанию 130); /vibeprof button - показать/скрыть кнопку; /vibeprof help - эта справка.")
   elseif cmd == "button" then
     db.hidden = not db.hidden
     VP.ApplyState()
