@@ -202,177 +202,50 @@ function R.TradeSpell(prof, i)
   return found[1]
 end
 
-local function pack(...)
-  return { n = select("#", ...), ... }
+-- Read-only check: is the list already showing every recipe?
+local function fullyVisible(collapsed, count)
+  if collapsed or count == 0 then return false end
+  if not truthy(VP.Safe(GetTradeSkillSubClassFilter, 0)) then return false end
+  if not truthy(VP.Safe(GetTradeSkillInvSlotFilter, 0)) then return false end
+  local check = TradeSkillFrameAvailableFilterCheckButton
+  if check and check.GetChecked and truthy(check:GetChecked()) then return false end
+  local box = TradeSkillFrameEditBox
+  local text = box and box.GetText and box:GetText() or nil
+  if type(text) == "string" and text ~= "" and text ~= _G.SEARCH then return false end
+  local minLevel, maxLevel = VP.Safe(GetTradeSkillItemLevelFilter)
+  if (tonumber(minLevel) or 0) > 0 or (tonumber(maxLevel) or 0) > 0 then return false end
+  return true
 end
 
--- Run fn with every recipe visible, then restore the user's filters and headers.
-function R.WithAllRecipes(fn)
-  if scanningTrade then return false end
-  scanningTrade = true
-  local restore = {}
-  local function later(f) restore[#restore + 1] = f end
-  local collapsed = {}
-
-  local selectedKind, selectedName, selectedLink
-  local selected = VP.Safe(GetTradeSkillSelectionIndex)
-  if type(selected) == "number" and selected > 0 then
-    selectedName, selectedKind = VP.Safe(GetTradeSkillInfo, selected)
-    selectedLink = VP.Safe(GetTradeSkillRecipeLink, selected)
-  end
-
-  local ok, err = pcall(function()
-    local function clearGroup(listFn, getFn, setFn)
-      if not (listFn and getFn and setFn) then return end
-      local list = pack(listFn())
-      local states, filtered = {}, false
-      for i = 1, list.n do
-        states[i] = truthy(getFn(i))
-        if not states[i] then filtered = true end
-      end
-      if filtered then
-        later(function()
-          -- Rebuild the previous combination.
-          local first = true
-          for i = 1, list.n do
-            if states[i] then
-              if first then setFn(i, 1, 1); first = false
-              else setFn(i, 1, 0) end
-            end
-          end
-          if first then
-            for i = 1, list.n do setFn(i, 0, 0) end
-          end
-        end)
-        setFn(0, 1, 1)
-      end
-    end
-    clearGroup(GetTradeSkillSubClasses, GetTradeSkillSubClassFilter, SetTradeSkillSubClassFilter)
-    clearGroup(GetTradeSkillInvSlots, GetTradeSkillInvSlotFilter, SetTradeSkillInvSlotFilter)
-
-    local check = TradeSkillFrameAvailableFilterCheckButton
-    if TradeSkillOnlyShowMakeable and check and check.GetChecked and truthy(check:GetChecked()) then
-      later(function() TradeSkillOnlyShowMakeable(true) end)
-      TradeSkillOnlyShowMakeable(false)
-    end
-
-    local box = TradeSkillFrameEditBox
-    local text = box and box.GetText and box:GetText() or nil
-    local minLevel, maxLevel
-    if GetTradeSkillItemLevelFilter then
-      minLevel, maxLevel = GetTradeSkillItemLevelFilter()
-    end
-    local hasLevels = (tonumber(minLevel) or 0) > 0 or (tonumber(maxLevel) or 0) > 0
-    local hasText = type(text) == "string" and text ~= "" and text ~= _G.SEARCH
-    if (hasText or hasLevels) and SetTradeSkillItemNameFilter then
-      later(function()
-        if hasText then
-          SetTradeSkillItemNameFilter(hasLevels and nil or text)
-        end
-        if SetTradeSkillItemLevelFilter and hasLevels then
-          SetTradeSkillItemLevelFilter(minLevel, maxLevel)
-        end
-      end)
-      SetTradeSkillItemNameFilter("")
-      if SetTradeSkillItemLevelFilter then SetTradeSkillItemLevelFilter(0, 0) end
-    end
-
-    if ExpandTradeSkillSubClass then
-      for pass = 1, 3 do
-        local any = false
-        for i = 1, (VP.Safe(GetNumTradeSkills) or 0) do
-          local name, kind, _, isExpanded = VP.Safe(GetTradeSkillInfo, i)
-          if (kind == "header" or kind == "subheader") and not truthy(isExpanded) then
-            collapsed[name] = true
-            ExpandTradeSkillSubClass(i)
-            any = true
-          end
-        end
-        if not any then break end
-      end
-    end
-    fn()
-  end)
-
-  for i = #restore, 1, -1 do pcall(restore[i]) end
-  if CollapseTradeSkillSubClass and next(collapsed) then
-    pcall(function()
-      for i = (VP.Safe(GetNumTradeSkills) or 0), 1, -1 do
-        local name, kind, _, isExpanded = VP.Safe(GetTradeSkillInfo, i)
-        if (kind == "header" or kind == "subheader") and collapsed[name] and truthy(isExpanded) then
-          CollapseTradeSkillSubClass(i)
-        end
-      end
-    end)
-  end
-  if selectedName and selectedKind ~= "header" and SelectTradeSkill then
-    pcall(function()
-      for i = 1, (VP.Safe(GetNumTradeSkills) or 0) do
-        local name, kind = VP.Safe(GetTradeSkillInfo, i)
-        if name == selectedName and kind == selectedKind then
-          local link = VP.Safe(GetTradeSkillRecipeLink, i)
-          if not selectedLink or link == selectedLink then
-            if VP.Safe(GetTradeSkillSelectionIndex) ~= i then SelectTradeSkill(i) end
-            break
-          end
-        end
-      end
-    end)
-  end
-  scanningTrade = false
-  R.changedView = (#restore > 0 or next(collapsed) ~= nil)
-  if not ok then VP.Print("Ошибка проверки рецептов: " .. tostring(err)) end
-  return ok
-end
-
-local function visibleSignature()
-  local parts = {}
-  for i = 1, (VP.Safe(GetNumTradeSkills) or 0) do
-    local name, kind, _, ex = VP.Safe(GetTradeSkillInfo, i)
-    parts[#parts + 1] = tostring(name) .. ":" .. tostring(kind) .. ":" .. tostring(truthy(ex))
-  end
-  return table.concat(parts, "|")
-end
-
-local lastSignature, lastScanTime
-
+-- Scanning never changes headers, filters, search text or selection.
 function R.ScanTrade(prof, full, showing)
   if scanningTrade or not VP.IsActive() then return false end
   prof = prof or currentProf()
   if not prof or not ownTradeWindow(prof, showing) then return false end
-
-  local function recordVisible()
-    local count = 0
-    local seen = {}
+  scanningTrade = true
+  local ok, err = pcall(function()
+    local d = VP.InitDB()
+    local count, seen, collapsed = 0, {}, false
     for i = 1, (VP.Safe(GetNumTradeSkills) or 0) do
-      local _, kind = VP.Safe(GetTradeSkillInfo, i)
-      if kind and kind ~= "header" and kind ~= "subheader" then count = count + 1 end
-      local spell = R.TradeSpell(prof, i)
-      if spell then
-        seen[spell] = true
-        P.MarkRecipeKnown(prof, spell)
+      local _, kind, _, expanded = VP.Safe(GetTradeSkillInfo, i)
+      if kind == "header" or kind == "subheader" then
+        if not truthy(expanded) then collapsed = true end
+      elseif kind then
+        count = count + 1
+        local spell = R.TradeSpell(prof, i)
+        if spell then
+          seen[spell] = true
+          P.MarkRecipeKnown(prof, spell)
+        end
       end
     end
-    return count, seen
-  end
-
-  local t = GetTime and GetTime() or 0
-  -- Filter restoration can itself generate an identical update event.
-  -- Avoid toggling filters in an endless loop when nothing has changed.
-  if full and not showing and R.changedView and lastSignature and t - lastScanTime < 1
-      and visibleSignature() == lastSignature then
-    recordVisible()
-    return true
-  end
-
-  if full then
-    local count, seen = 0, {}
-    local ok = R.WithAllRecipes(function() count, seen = recordVisible() end)
-    if ok and count > 0 then
-      local d = VP.InitDB()
+    if d.recipesUnknown and type(d.recipesUnknown[prof.key]) == "table" then
+      for spell in pairs(seen) do d.recipesUnknown[prof.key][spell] = nil end
+    end
+    -- Only a list that is already complete and unfiltered is authoritative.
+    if full and fullyVisible(collapsed, count) then
       d.recipesScanned = d.recipesScanned or {}
       d.recipesScanned[prof.key] = true
-      -- The full list is authoritative: a stored "known" missing from it is corrected.
       local cache = d.recipes[prof.key]
       if type(cache) == "table" then
         for spell in pairs(cache) do
@@ -380,16 +253,92 @@ function R.ScanTrade(prof, full, showing)
           if sp and prof.recipes[sp] and not seen[sp] then cache[spell] = nil end
         end
       end
-      if d.recipesUnknown and type(d.recipesUnknown[prof.key]) == "table" then
-        for spell in pairs(seen) do d.recipesUnknown[prof.key][spell] = nil end
+    end
+  end)
+  scanningTrade = false
+  if not ok then
+    VP.RecordError("проверка рецептов", err)
+  end
+  return ok
+end
+
+local repairedThisSession = false
+local repairWaiting = false
+
+-- One-time repair of filters broken by versions up to 0.2.4.
+-- Those versions treated "all" as no individual filter selected and then
+-- disabled every individual subclass and inventory slot.
+function R.RepairTradeList(showing)
+  local prof = VP.professions.jc
+  if not prof or not ownTradeWindow(prof, showing) then return false end
+  local d = VP.InitDB()
+  if repairedThisSession or d.tradeFilterRepair025 then return false end
+  if not VP.IsActive() then
+    repairWaiting = true
+    return false
+  end
+  if type(SetTradeSkillSubClassFilter) ~= "function" or type(SetTradeSkillInvSlotFilter) ~= "function" then
+    return false
+  end
+
+  -- Set guards before any call: filter changes can fire TRADE_SKILL_UPDATE.
+  repairedThisSession = true
+  repairWaiting = false
+  d.tradeFilterRepair025 = true
+  local previous = scanningTrade
+  scanningTrade = true
+  local ok, err = pcall(function()
+    -- 3.3.5: (index, onOff, exclusive), as used by Blizzard_TradeSkillUI.
+    SetTradeSkillSubClassFilter(0, 1, 1)
+    SetTradeSkillInvSlotFilter(0, 1, 1)
+
+    local sub = TradeSkillSubClassDropDown
+    local inv = TradeSkillInvSlotDropDown
+    if UIDropDownMenu_SetSelectedID then
+      if sub then UIDropDownMenu_SetSelectedID(sub, 1) end
+      if inv then UIDropDownMenu_SetSelectedID(inv, 1) end
+    end
+    if UIDropDownMenu_SetText then
+      if sub then UIDropDownMenu_SetText(sub, _G.ALL_SUBCLASSES or "Все подклассы") end
+      if inv then UIDropDownMenu_SetText(inv, _G.ALL_INVENTORY_SLOTS or "Все ячейки") end
+    end
+    if inv then inv.selected = nil end
+
+    -- There is no getter for the internal name filter, so clear it once.
+    if SetTradeSkillItemNameFilter then SetTradeSkillItemNameFilter("") end
+    if SetTradeSkillItemLevelFilter then
+      local minLevel, maxLevel = VP.Safe(GetTradeSkillItemLevelFilter)
+      if not GetTradeSkillItemLevelFilter or (tonumber(minLevel) or 0) ~= 0
+          or (tonumber(maxLevel) or 0) ~= 0 then
+        SetTradeSkillItemLevelFilter(0, 0)
       end
     end
-    lastSignature = visibleSignature()
-    lastScanTime = t
-    return ok
-  end
-  recordVisible()
-  return true
+    local box = TradeSkillFrameEditBox
+    if box and box.GetText and box.SetText and _G.SEARCH then
+      local text = box:GetText()
+      if text ~= _G.SEARCH and not (box.HasFocus and box:HasFocus()) then
+        box:SetText(_G.SEARCH)
+      end
+    end
+    if TradeSkillOnlyShowMakeable then
+      TradeSkillOnlyShowMakeable(false)
+      local check = TradeSkillFrameAvailableFilterCheckButton
+      if check and check.SetChecked then check:SetChecked(false) end
+    end
+
+    if VP.Safe(GetNumTradeSkills) == 1 and ExpandTradeSkillSubClass then
+      local _, kind, _, expanded = VP.Safe(GetTradeSkillInfo, 1)
+      if (kind == "header" or kind == "subheader") and not truthy(expanded) then
+        ExpandTradeSkillSubClass(0)
+      end
+    end
+    if type(TradeSkillFrame_Update) == "function" and TradeSkillFrame:IsShown() then
+      TradeSkillFrame_Update()
+    end
+  end)
+  scanningTrade = previous
+  if not ok then VP.RecordError("восстановление фильтров ювелирного дела", err) end
+  return ok
 end
 
 -- true: known; false: known to be missing after a full scan or trainer check; nil: unknown.
@@ -415,12 +364,35 @@ function P.CacheTradeSkill(prof)
 end
 
 local function professionEvent(event)
+  if scanningTrade then return end
+  if event == "TRADE_SKILL_SHOW" or repairWaiting then
+    R.RepairTradeList(event == "TRADE_SKILL_SHOW")
+  end
   if not VP.IsActive() then return end
   R.ScanTrade(currentProf(), true, event == "TRADE_SKILL_SHOW")
   VP.RequestUpdate()
 end
 VP.On("TRADE_SKILL_SHOW", professionEvent)
 VP.On("TRADE_SKILL_UPDATE", professionEvent)
+for _, ev in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD" }) do
+  VP.On(ev, function()
+    if scanningTrade then return end
+    if R.RepairTradeList(false) then
+      R.ScanTrade(currentProf(), true, false)
+      VP.RequestUpdate()
+    end
+  end)
+end
+VP.On("PLAYER_REGEN_ENABLED", function()
+  if repairWaiting and not scanningTrade and R.RepairTradeList(false) then
+    R.ScanTrade(currentProf(), true, false)
+    VP.RequestUpdate()
+  end
+end)
+VP.On("TRADE_SKILL_CLOSE", function()
+  -- If the window closed before a deferred repair, wait for the next JC opening.
+  repairWaiting = false
+end)
 
 local lastTrainerTime, trainerChanged
 local function trainerSignature()

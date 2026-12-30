@@ -19,23 +19,6 @@ function C.TrainerOpen()
   return ClassTrainerFrame and ClassTrainerFrame.IsShown and ClassTrainerFrame:IsShown() and true or false
 end
 
-local function expandHeaders()
-  if not ExpandTradeSkillSubClass then return end
-  for _ = 1, 40 do
-    local found = false
-    local n = VP.Safe(GetNumTradeSkills) or 0
-    for i = 1, n do
-      local _, skillType, _, isExpanded = VP.Safe(GetTradeSkillInfo, i)
-      if (skillType == "header" or skillType == "subheader") and not isExpanded then
-        pcall(ExpandTradeSkillSubClass, i)
-        found = true
-        break
-      end
-    end
-    if not found then break end
-  end
-end
-
 -- Find recipe index in the open trade skill window. Returns index, colour, numAvailable
 local function findVisible(spell)
   local d = VP.InitDB()
@@ -57,9 +40,6 @@ end
 C.FindVisible = findVisible
 
 function C.FindRecipe(spell)
-  local i, kind, avail = findVisible(spell)
-  if i then return i, kind, avail end
-  expandHeaders()
   return findVisible(spell)
 end
 
@@ -113,7 +93,6 @@ function C.DoCraft(plan)
   local function craftVisible()
     local index, _, available = findVisible(spell)
     if not index then return false end
-    if SelectTradeSkill then pcall(SelectTradeSkill, index) end
     local n = math.min(available or 0, math.max(needed or 0, 0))
     if n > 0 and VP.Space then
       local fit = VP.Space.CraftLimit(prof, recipe, n)
@@ -130,17 +109,17 @@ function C.DoCraft(plan)
       else result = "Для этого шага " .. recipe.name .. " больше не нужно." end
       return true
     end
+    if SelectTradeSkill and VP.Safe(GetTradeSkillSelectionIndex) ~= index then
+      pcall(SelectTradeSkill, index)
+    end
     DoTradeSkill(index, n)
     result = "Делаю: " .. recipe.name .. " x" .. n
     return true
   end
-  expandHeaders()
   if craftVisible() then return result end
-  -- The recipe may be hidden by the profession window filters.
-  if VP.Recipes then
-    local found = false
-    VP.Recipes.WithAllRecipes(function() found = craftVisible() end)
-    if found then return result end
+  local known = VP.Planner.KnowsRecipe(prof, spell)
+  if known then
+    return "Рецепт " .. recipe.name .. " скрыт в окне профессии: раскрой раздел или сбрось фильтры и поиск."
   end
   local where = recipe.source == "design" and (recipe.designWhere or "нужен эскиз") or ("выучи " .. prof.trainerText)
   return "Рецепт " .. recipe.name .. " не найден в окне профессии: " .. where .. "."

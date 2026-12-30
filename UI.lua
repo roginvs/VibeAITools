@@ -149,7 +149,7 @@ function UI.Decide(plan)
         d.todo = "Открой окно ювелирного дела (проверить рецепты): " .. recipe.name .. "."
       end
       if C.TradeSkillOpen(prof) then
-        -- The window is open, so the recipe list is authoritative.
+        -- Check only the visible recipe list.
         local idx = C.FindRecipe(spell)
         if idx then
           d.click = "craft"

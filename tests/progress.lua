@@ -205,7 +205,7 @@ check(has(t, "навык станет ~92"), "craft expected skill: " .. t)
 left()
 check(#MOCK.crafts == 1 and MOCK.crafts[1].i == 1 and MOCK.crafts[1].n == 10, "launcher left click crafts")
 
--- Full trade scan restores filters
+-- Read-only trade scan preserves filters
 local expanded = false
 local subclassOn, invOn, makeable = true, true, true
 local nameFilter = "Мрачное"
@@ -257,11 +257,23 @@ function ExpandTradeSkillSubClass(i) expanded = true; rebuild() end
 function CollapseTradeSkillSubClass(i) expanded = false; rebuild() end
 rebuild()
 MOCK.fire("TRADE_SKILL_UPDATE")
-check(VP.db.recipes.jc[32807] == true, "full scan finds recipe hidden by filters and collapsed header")
+check(VP.db.recipes.jc[32807] == nil, "read-only scan skips recipe hidden by filters and collapsed header")
 check(nameFilter == "Мрачное", "name filter restored")
 check(not expanded, "collapsed header restored")
 check(selectedSubclass == "one", "subclass filter restored")
 check(makeable, "makeable filter restored")
+check(not (VP.db.recipesScanned and VP.db.recipesScanned.jc), "partial scan is not stored as full")
+-- The user opens the full list himself.
+expanded = true
+subclassOn, invOn, makeable = false, true, false
+nameFilter = ""
+selectedSubclass = "all"
+TradeSkillFrameEditBox = { GetText = function() return "" end }
+function GetTradeSkillSubClassFilter(i) return 1 end
+function GetTradeSkillInvSlotFilter(i) return 1 end
+rebuild()
+MOCK.fire("TRADE_SKILL_UPDATE")
+check(VP.db.recipes.jc[32807] == true, "recipe recorded when user makes it visible")
 check(VP.db.recipesScanned.jc == true, "full scan persisted")
 
 -- Linked profession must not add recipes
