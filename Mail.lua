@@ -67,45 +67,124 @@ local function meta(d, id)
   return m
 end
 
--- Drop estimates that are too old to trust.
-function M.ExpireEstimates()
+M.TRANSIT_TTL = 2 * 3600
+M.GONE_GRACE = 8
+
+local function records(d)
+  if type(d.mailBuys) ~= "table" then d.mailBuys = {} end
+  return d.mailBuys
+end
+
+function M.AddRecord(id, count, key)
   local d = db()
-  local now = wall()
-  local changed = false
-  for id, count in pairs(d.mail) do
-    local m = meta(d, id)
-    local age = now - (tonumber(m.at) or now)
-    local ttl = m.confirmed and M.CONFIRMED_TTL or M.ESTIMATE_TTL
-    if (tonumber(count) or 0) <= 0 or age > ttl or age < -86400 then
-      d.mail[id] = nil
-      d.mailMeta[id] = nil
-      changed = true
+  local list = records(d)
+  if key then
+    for _, r in ipairs(list) do
+      if r.key == key then return end
     end
   end
-  for id in pairs(d.mailMeta) do
-    if d.mail[id] == nil then d.mailMeta[id] = nil end
+  list[#list + 1] = { id = id, count = count, at = wall(), state = "transit", key = key }
+end
+
+-- Old saved counts become in-transit records once.
+function M.MigrateRecords()
+  local d = db()
+  if d.mailBuysMigrated then return end
+  d.mailBuysMigrated = true
+  local list = records(d)
+  for id, count in pairs(d.mail or {}) do
+    local m = d.mailMeta and d.mailMeta[id]
+    local at = type(m) == "table" and tonumber(m.at) or wall()
+    list[#list + 1] = { id = id, count = count, at = at or wall(), state = "transit" }
   end
-  return changed
+end
+
+local function expireRecords()
+  local d = db()
+  local list = records(d)
+  local now = wall()
+  local i = 1
+  while i <= #list do
+    local r = list[i]
+    local age = now - (tonumber(r.at) or now)
+    if r.state ~= "inbox" and (age > M.TRANSIT_TTL or age < -86400) then
+      table.remove(list, i)
+    else
+      i = i + 1
+    end
+  end
+end
+
+-- Drop estimates that are too old to trust.
+function M.ExpireEstimates()
+  M.MigrateRecords()
+  expireRecords()
+  return false
+end
+
+-- Inbox counts from the last scan, plus in-transit records.
+function M.InboxCounts()
+  M.MigrateRecords()
+  return db().mail or {}
+end
+
+function M.TransitPending()
+  M.MigrateRecords()
+  expireRecords()
+  local out, bought = {}, {}
+  local now = wall()
+  for _, r in ipairs(records(db())) do
+    local age = now - (tonumber(r.at) or now)
+    if age <= M.TRANSIT_TTL and age >= -86400 then
+      bought[r.id] = (bought[r.id] or 0) + r.count
+    end
+    if r.state ~= "inbox" then
+      out[r.id] = (out[r.id] or 0) + r.count
+    end
+  end
+  for id, n in pairs(out) do
+    local cap = bought[id] or 0
+    if n > cap then out[id] = cap end
+    if out[id] <= 0 then out[id] = nil end
+  end
+  return out
+end
+
+function M.TransitRemaining(id)
+  M.MigrateRecords()
+  expireRecords()
+  local now = wall()
+  local best
+  for _, r in ipairs(records(db())) do
+    if r.id == id and r.state ~= "inbox" then
+      local left = M.TRANSIT_TTL - (now - (tonumber(r.at) or now))
+      if left < 0 then left = 0 end
+      if not best or left > best then best = left end
+    end
+  end
+  return best
+end
+
+function M.FormatRemaining(sec)
+  sec = math.max(0, math.floor(tonumber(sec) or 0))
+  local h = math.floor(sec / 3600)
+  local m = math.floor((sec % 3600) / 60)
+  if h > 0 then return string.format("%dч %dм", h, m) end
+  return string.format("%dм", m)
 end
 
 function M.Counts()
-  M.ExpireEstimates()
-  return db().mail
+  local out = {}
+  for id, n in pairs(M.InboxCounts()) do out[id] = n end
+  for id, n in pairs(M.TransitPending()) do out[id] = (out[id] or 0) + n end
+  return out
 end
 
 function M.IsEstimate(id)
-  local d = db()
-  local m = d.mailMeta[id]
-  if not d.mail[id] then return false end
-  return not (type(m) == "table" and m.verified)
+  return false
 end
 
 function M.HasEstimate()
-  local d = db()
-  M.ExpireEstimates()
-  for id in pairs(d.mail) do
-    if M.IsEstimate(id) then return true end
-  end
   return false
 end
 
@@ -145,6 +224,7 @@ function M.BeginPurchase(id, lot)
     id = id, name = lot.name, count = lot.count, buyout = lot.buyout,
     money = VP.Safe(GetMoney), at = wall(), t = clock(),
   }
+  p.key = tostring(id) .. ":" .. tostring(p.at) .. ":" .. tostring(clock()) .. ":" .. tostring(#d.mailPending) .. ":" .. tostring(lot.buyout)
   d.mailPending[#d.mailPending + 1] = p
   M.StartTimer()
   return p
@@ -154,13 +234,9 @@ local function confirm(index)
   local d = db()
   local p = table.remove(d.mailPending, index)
   if not p then return end
-  d.mail[p.id] = (d.mail[p.id] or 0) + p.count
-  local m = meta(d, p.id)
-  m.at = wall()
-  m.confirmed = true
-  -- A purchase after the last inbox scan is not verified by that scan.
-  m.verified = false
+  M.AddRecord(p.id, p.count, p.key or (tostring(p.id) .. ":" .. tostring(p.at) .. ":" .. tostring(p.buyout) .. ":" .. tostring(p.count)))
   M.buyOverride = nil
+  if VP.Spend then VP.Spend.AuctionConfirmed(p.buyout) end
   VP.RequestUpdate()
 end
 
@@ -308,6 +384,24 @@ local function bagCounts()
   return {}
 end
 
+local function wonMail(i)
+  local _, _, sender, subject = VP.Safe(GetInboxHeaderInfo, i)
+  if type(subject) ~= "string" then return false end
+  local prefixes = {}
+  local fmt = _G.AUCTION_WON_MAIL_SUBJECT
+  if type(fmt) == "string" then
+    local prefix = fmt:match("^(.-)%%s")
+    if prefix and prefix ~= "" then prefixes[#prefixes + 1] = prefix end
+  end
+  prefixes[#prefixes + 1] = "Аукцион выигран:"
+  prefixes[#prefixes + 1] = "Аукцион: выиграно"
+  prefixes[#prefixes + 1] = "Auction won:"
+  for _, prefix in ipairs(prefixes) do
+    if subject:sub(1, #prefix) == prefix then return true end
+  end
+  return false
+end
+
 function M.ReadInbox()
   local prof = currentProf()
   local counts, entries = {}, {}
@@ -325,7 +419,7 @@ function M.ReadInbox()
             if ru == name then id = itemId; break end
           end
         end
-        if id and M.IsPlanItem(prof, id) and (tonumber(cod) or 0) == 0 then
+        if id and M.IsPlanItem(prof, id) and (tonumber(cod) or 0) == 0 and wonMail(i) then
           count = tonumber(count) or 1
           counts[id] = (counts[id] or 0) + count
           entries[#entries + 1] = { mail = i, attach = a, id = id, name = name, count = count }
@@ -336,46 +430,82 @@ function M.ReadInbox()
   return counts, entries
 end
 
--- The inbox replaces stored estimates. Items that left the inbox are counted as
--- mail only for a few seconds, until they appear in bags.
+-- Match confirmed purchase records against auction-won mails in the inbox.
+-- Records that have not arrived stay in transit. A scan never drops them
+-- just because the mail is not there yet.
 function M.ScanInbox()
   if not VP.IsActive() or not M.IsOpen() then return false end
+  M.MigrateRecords()
   local d = db()
+  local list = records(d)
+  expireRecords()
   local inbox = M.ReadInbox()
-  M.transit = M.transit or {}
+  local bags = bagCounts()
+  local prevBags = M.bagsAtScan or bags
   local now = clock()
 
-  if M.lastInbox then
-    local ids = {}
-    for id in pairs(inbox) do ids[id] = true end
-    for id in pairs(M.lastInbox) do ids[id] = true end
-    for id in pairs(ids) do
-      local delta = (inbox[id] or 0) - (M.lastInbox[id] or 0)
-      if delta < 0 then
-        local tr = M.transit[id]
-        if not tr then tr = { count = 0, t = now }; M.transit[id] = tr end
-        tr.count = tr.count + (-delta)
-        tr.t = now
+  local byId = {}
+  for _, r in ipairs(list) do
+    byId[r.id] = byId[r.id] or {}
+    table.insert(byId[r.id], r)
+  end
+
+  local ids = {}
+  for id in pairs(byId) do ids[id] = true end
+  for id in pairs(inbox) do ids[id] = true end
+  for id in pairs(d.mail or {}) do ids[id] = true end
+
+  for id in pairs(ids) do
+    local recs = byId[id] or {}
+    table.sort(recs, function(a, b) return (a.at or 0) < (b.at or 0) end)
+    local available = inbox[id] or 0
+    local prevInbox = 0
+    for _, r in ipairs(recs) do
+      if r.state == "inbox" then prevInbox = prevInbox + r.count end
+    end
+
+    if available < prevInbox then
+      local missing = prevInbox - available
+      for _, r in ipairs(recs) do
+        if missing <= 0 then break end
+        if r.state == "inbox" and not r.remove then
+          r.remove = true
+          missing = missing - r.count
+        end
       end
     end
-  else
-    M.transit = {}
-  end
-  M.lastInbox = inbox
 
-  local bags = bagCounts()
-  M.bagsAtScan = M.bagsAtScan or bags
-
-  local result, newMeta = {}, {}
-  for id, c in pairs(inbox) do
-    if c > 0 then
-      result[id] = c
-      newMeta[id] = { at = wall(), confirmed = true, verified = true }
+    -- Assign current inbox contents to records, previously matched first.
+    local left = available
+    for _, r in ipairs(recs) do
+      if not r.remove and r.state == "inbox" and r.count <= left then
+        left = left - r.count
+        r.goneAt = nil
+      end
+    end
+    for _, r in ipairs(recs) do
+      if not r.remove and r.state ~= "inbox" and r.count <= left then
+        left = left - r.count
+        r.state = "inbox"
+        r.goneAt = nil
+      end
     end
   end
+
+  local kept = {}
+  for _, r in ipairs(list) do
+    if not r.remove then kept[#kept + 1] = r end
+  end
+  d.mailBuys = kept
+
+  local result = {}
+  for id, c in pairs(inbox) do
+    if c > 0 then result[id] = c end
+  end
   d.mail = result
-  d.mailMeta = newMeta
   d.mailScannedAt = wall()
+  M.bagsAtScan = bags
+  M.lastInbox = inbox
   M.buyOverride = nil
   return true
 end
@@ -425,6 +555,237 @@ function M.NextAttachment()
   return entries[1]
 end
 
+-- Open all -------------------------------------------------------------------
+-- Like Postal's Open All: takes every attachment and all money from non-COD,
+-- non-GM mail, one take at a time. TakeInboxItem and TakeInboxMoney are not
+-- hardware-protected in 3.3.5. Mails are never deleted by the addon.
+
+M.OPENALL_DELAY = 0.4
+M.OPENALL_WAIT = 3
+
+local function truthy(v) return v ~= nil and v ~= false and v ~= 0 end
+
+local function header(i)
+  local _, _, sender, subject, money, cod, _, itemCount, _, _, _, _, isGM = VP.Safe(GetInboxHeaderInfo, i)
+  return {
+    sender = sender, subject = subject,
+    money = tonumber(money) or 0,
+    cod = tonumber(cod) or 0,
+    items = tonumber(itemCount) or 0,
+    gm = truthy(isGM),
+  }
+end
+
+local function attachments(i)
+  local out = {}
+  for a = 1, (ATTACHMENTS_MAX_RECEIVE or 16) do
+    if VP.Safe(GetInboxItem, i, a) then out[#out + 1] = a end
+  end
+  return out
+end
+
+local function collectible(i)
+  local h = header(i)
+  if h.cod > 0 or h.gm then return nil end
+  local att = attachments(i)
+  if #att == 0 and h.money <= 0 then return nil end
+  return h, att
+end
+
+function M.OpenAllCount()
+  if not M.IsOpen() then return 0, 0 end
+  local shown, total = VP.Safe(GetInboxNumItems)
+  shown = tonumber(shown) or 0
+  total = tonumber(total) or shown
+  local n = 0
+  for i = 1, shown do
+    if collectible(i) then n = n + 1 end
+  end
+  return n, math.max(0, total - shown)
+end
+
+local openFrame
+
+local function stopOpenAll(reason, message)
+  local st = M.openAll
+  if not st then return end
+  st.running = false
+  M.openAll = nil
+  if openFrame then openFrame:Hide() end
+  M.openAllLast = { reason = reason, done = st.done, total = st.total }
+  if message then
+    VP.Print(message)
+    if VP.UI and VP.UI.ShowHint then VP.UI.ShowHint(message) end
+  end
+  VP.RequestUpdate()
+end
+M.StopOpenAll = stopOpenAll
+
+function M.OpenAllRunning()
+  return M.openAll ~= nil and M.openAll.running == true
+end
+
+function M.OpenAllProgress()
+  local st = M.openAll
+  if not st then return nil end
+  return st.done, st.total
+end
+
+local function schedule(delay)
+  if not openFrame then
+    openFrame = CreateFrame("Frame", "VibeProfMailOpenAll")
+    openFrame:SetScript("OnUpdate", function(self, elapsed)
+      local st = M.openAll
+      if not st or not st.running then self:Hide(); return end
+      st.wait = (st.wait or 0) - (elapsed or 0)
+      if st.wait > 0 then return end
+      M.OpenAllStep()
+    end)
+  end
+  local st = M.openAll
+  if st then st.wait = delay or M.OPENALL_DELAY end
+  openFrame:Show()
+end
+
+-- One step of the loop. Called by the timer.
+function M.OpenAllStep()
+  local st = M.openAll
+  if not st or not st.running then return end
+  if not M.IsOpen() then stopOpenAll("closed"); return end
+  if not VP.IsActive() then stopOpenAll("inactive"); return end
+
+  if st.pending then
+    -- Wait until the inbox shows that the take happened.
+    local h = header(st.pending.mail)
+    local stillThere
+    if st.pending.kind == "money" then
+      stillThere = h.money > 0
+    else
+      stillThere = VP.Safe(GetInboxItem, st.pending.mail, st.pending.attach) ~= nil
+    end
+    if stillThere then
+      st.pendingAge = (st.pendingAge or 0) + M.OPENALL_DELAY
+      if st.pendingAge >= M.OPENALL_WAIT then
+        if st.pending.kind == "item" then
+          stopOpenAll("stuck", "Почта не отдаёт вложение. Забирание остановлено.")
+        else
+          st.pending = nil
+          schedule(M.OPENALL_DELAY)
+        end
+        return
+      end
+      schedule(M.OPENALL_DELAY)
+      return
+    end
+    st.pending = nil
+    st.pendingAge = 0
+    local shownNow = tonumber((VP.Safe(GetInboxNumItems))) or 0
+    local leftNow, hiddenNow = 0, 0
+    do
+      local _, totalNow = VP.Safe(GetInboxNumItems)
+      hiddenNow = math.max(0, (tonumber(totalNow) or shownNow) - shownNow)
+    end
+    for i = 1, shownNow do if collectible(i) then leftNow = leftNow + 1 end end
+    st.done = math.max(st.done, st.total - leftNow - hiddenNow)
+    VP.RequestUpdate()
+  end
+
+  local shown, total = VP.Safe(GetInboxNumItems)
+  shown = tonumber(shown) or 0
+  total = tonumber(total) or shown
+
+  -- Process from the end so removed mails do not shift earlier indices.
+  for i = shown, 1, -1 do
+    local h, att = collectible(i)
+    if h then
+      if #att > 0 then
+        if M.bagsFull then
+          -- Money can still be taken when bags are full.
+          if h.money > 0 then
+            TakeInboxMoney(i)
+            st.pending = { mail = i, kind = "money" }
+            schedule(M.OPENALL_DELAY)
+            return
+          end
+        else
+          local a = att[#att]
+          TakeInboxItem(i, a)
+          st.pending = { mail = i, kind = "item", attach = a }
+          st.takenMails[i] = true
+          schedule(M.OPENALL_DELAY)
+          return
+        end
+      elseif h.money > 0 then
+        TakeInboxMoney(i)
+        st.pending = { mail = i, kind = "money" }
+        schedule(M.OPENALL_DELAY)
+        return
+      end
+    end
+  end
+
+  -- Count finished mails for progress.
+  local left = 0
+  for i = 1, shown do if collectible(i) then left = left + 1 end end
+  st.done = math.max(0, st.total - left - math.max(0, total - shown))
+
+  if M.bagsFull and left > 0 then
+    local onlyMoney = true
+    for i = 1, shown do
+      local h, att = collectible(i)
+      if h and #att > 0 then onlyMoney = false end
+    end
+    if not onlyMoney then
+      stopOpenAll("full", "Мало места в сумках: продай вещи от прокачки торговцу. Забирание почты остановлено.")
+      return
+    end
+  end
+
+  if total > shown then
+    -- More mail than the client shows: refresh and continue.
+    st.refreshes = (st.refreshes or 0) + 1
+    if st.refreshes > 20 then stopOpenAll("done", "Почта забрана."); return end
+    if CheckInbox then pcall(CheckInbox) end
+    st.refreshing = true
+    schedule(1.0)
+    return
+  end
+
+  if left > 0 and M.bagsFull then
+    stopOpenAll("full", "Мало места в сумках: продай вещи от прокачки торговцу. Забирание почты остановлено.")
+    return
+  end
+  stopOpenAll("done", "Почта забрана: " .. tostring(st.done) .. " из " .. tostring(st.total) .. ".")
+end
+
+-- Hardware click at the mailbox. Second click cancels.
+function M.ToggleOpenAll()
+  if M.OpenAllRunning() then
+    local st = M.openAll
+    local done, total = st.done, st.total
+    stopOpenAll("cancel", "Забирание почты остановлено: " .. done .. "/" .. total .. ".")
+    return nil
+  end
+  if not VP.IsActive() then return nil end
+  if not M.IsOpen() then return "Почтовый ящик не открыт." end
+  local n, hidden = M.OpenAllCount()
+  if n == 0 and hidden == 0 then
+    M.ScanInbox()
+    return "На почте нечего забирать."
+  end
+  local shown, total = VP.Safe(GetInboxNumItems)
+  M.bagsFull = nil
+  M.openAll = {
+    running = true, done = 0,
+    total = n + hidden,
+    takenMails = {},
+  }
+  M.openAllLast = nil
+  M.OpenAllStep()
+  VP.RequestUpdate()
+  return nil
+end
+
 function M.TakeOne()
   if not VP.IsActive() then return nil end
   if not M.IsOpen() then return "Почтовый ящик не открыт." end
@@ -454,6 +815,7 @@ VP.On("MAIL_INBOX_UPDATE", function()
   M.OnInboxUpdate()
 end)
 VP.On("MAIL_CLOSED", function()
+  if M.OpenAllRunning() then stopOpenAll("closed") end
   if VP.IsActive() and M.open then M.ScanInbox() end
   M.open = false
   M.lastInbox = nil

@@ -111,7 +111,7 @@ function MOCK.tick(dt)
   if f._shown and f._scripts.OnUpdate then f._scripts.OnUpdate(f, dt or 1) end
 end
 function MOCK.load()
-  for _, file in ipairs({ "Core.lua", "Data_JC.lua", "Mail.lua", "Planner.lua", "Auction.lua", "Craft.lua", "Recipes.lua", "Sell.lua", "Space.lua", "UI.lua", "Tooltip.lua" }) do
+  for _, file in ipairs({ "Core.lua", "Data_JC.lua", "Mail.lua", "Planner.lua", "Auction.lua", "Craft.lua", "Recipes.lua", "Sell.lua", "Spend.lua", "Space.lua", "UI.lua", "Tooltip.lua" }) do
     assert(loadfile(file))()
   end
   MOCK.fire("ADDON_LOADED", "VibeProf")
@@ -125,7 +125,7 @@ function GetInboxNumItems() return #MOCK.mail, #MOCK.mail end
 function GetInboxHeaderInfo(i)
   local m = MOCK.mail[i]
   if not m then return end
-  return nil, nil, "Аукцион", "Покупка", 0, m.cod or 0, 30, #m.items > 0
+  return nil, nil, m.sender or "Аукционный дом", m.subject or "Аукцион выигран: предмет", m.money or 0, m.cod or 0, 30, #m.items > 0, nil, nil, nil, nil, m.gm
 end
 function GetInboxItem(i, a)
   local m = MOCK.mail[i]

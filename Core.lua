@@ -7,7 +7,7 @@ local VP = {}
 _G.VibeProf = VP
 
 VP.name = ADDON_NAME
-VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.2.6"
+VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.2.7"
 VP.professions = {}   -- data modules register here (Data_JC.lua, later others)
 VP.profOrder = {}
 
@@ -57,6 +57,7 @@ local defaults = {
   mail = {},        -- [itemID] = count waiting in mailbox
   mailMeta = {},    -- [itemID] = { at, confirmed, verified }
   mailPending = {}, -- purchases awaiting confirmation
+  spent = nil,      -- { purchases, training, sales, steps }
 }
 
 VP.SCHEMA = 2
@@ -184,6 +185,28 @@ function VP.ValidateDB(d)
       if type(key) ~= "string" or v ~= true then d.recipesScanned[key] = nil end
     end
   end)
+  section("spent", function()
+    if d.spent == nil then return end
+    if type(d.spent) ~= "table" then d.spent = nil; return end
+    local function money(v)
+      v = tonumber(v)
+      if not v or v ~= v or v < 0 then return 0 end
+      return math.floor(v)
+    end
+    d.spent.purchases = money(d.spent.purchases)
+    d.spent.training = money(d.spent.training)
+    d.spent.sales = money(d.spent.sales)
+    if type(d.spent.steps) ~= "table" then d.spent.steps = {} end
+    for key, e in pairs(d.spent.steps) do
+      if type(key) ~= "string" or type(e) ~= "table" then
+        d.spent.steps[key] = nil
+      else
+        e.purchases = money(e.purchases)
+        e.training = money(e.training)
+        e.sales = money(e.sales)
+      end
+    end
+  end)
   section("mail", function()
     d.mail = cleanCounts(d.mail, knownItem)
   end)
@@ -200,6 +223,25 @@ function VP.ValidateDB(d)
         if iid ~= id then d.mailMeta[id] = nil; d.mailMeta[iid] = m end
       end
     end
+  end)
+  section("mailBuys", function()
+    if d.mailBuys == nil then return end
+    if type(d.mailBuys) ~= "table" then d.mailBuys = {}; return end
+    local out, seen = {}, {}
+    for _, r in ipairs(d.mailBuys) do
+      if type(r) == "table" and validID(r.id) and tonumber(r.count) and tonumber(r.count) > 0 and tonumber(r.at) then
+        local key = r.key
+        if not (key and seen[key]) then
+          if key then seen[key] = true end
+          out[#out + 1] = {
+            id = validID(r.id), count = math.floor(tonumber(r.count)), at = tonumber(r.at),
+            state = r.state == "inbox" and "inbox" or "transit",
+            key = type(key) == "string" and key or nil,
+          }
+        end
+      end
+    end
+    d.mailBuys = out
   end)
   section("mailPending", function()
     if type(d.mailPending) ~= "table" then d.mailPending = {}; return end
@@ -252,6 +294,14 @@ function VP.RecordError(where, err)
 end
 
 -- Money formatting: 123456 -> "12з 34с 56м"
+-- Always shows gold, silver and copper: 77989559 -> "7798з 95с 59м".
+function VP.MoneyFull(copper)
+  copper = math.floor(tonumber(copper) or 0)
+  local sign = copper < 0 and "-" or ""
+  copper = math.abs(copper)
+  return string.format("%s%dз %dс %dм", sign, math.floor(copper / 10000), math.floor((copper % 10000) / 100), copper % 100)
+end
+
 function VP.Money(copper)
   copper = math.floor(tonumber(copper) or 0)
   local g = math.floor(copper / 10000)
@@ -437,8 +487,11 @@ SlashCmdList["VIBEPROF"] = function(msg)
     else
       VP.Print("Сейчас потолок цены: " .. tostring(db.capPercent) .. "%. Изменить: /vibeprof cap 200 (от 100 до 1000).")
     end
+  elseif cmd == "resetspent" then
+    if VP.Spend then VP.Spend.Reset() end
+    VP.Print("Счётчик расходов на прокачку сброшен.")
   elseif cmd == "help" then
-    VP.Print("/vibeprof - показать/скрыть окно; /vibeprof reset - вернуть кнопку и окно на место; /vibeprof cap <процент> - потолок цены от цены Аукционатора (по умолчанию 200); /vibeprof button - показать/скрыть кнопку; /vibeprof help - эта справка.")
+    VP.Print("/vibeprof - показать/скрыть окно; /vibeprof reset - вернуть кнопку и окно на место; /vibeprof cap <процент> - потолок цены от цены Аукционатора (по умолчанию 200); /vibeprof button - показать/скрыть кнопку; /vibeprof resetspent - сбросить счётчик расходов; /vibeprof help - эта справка.")
   elseif cmd == "button" then
     db.hidden = not db.hidden
     VP.ApplyState()

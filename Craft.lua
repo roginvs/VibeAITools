@@ -172,6 +172,7 @@ end
 function C.Learn(plan)
   local i, label = C.NextTrainerService(plan)
   if not i then return "У этого тренера сейчас нечего учить по плану." end
+  if VP.Spend then VP.Spend.BeforeLearn(i) end
   BuyTrainerService(i)
   if VP.Recipes then VP.Recipes.ScanTrainer(true) end
   VP.RequestUpdate()

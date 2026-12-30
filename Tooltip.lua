@@ -34,6 +34,7 @@ function T.MaterialRows(plan, total)
   for id in pairs(ids) do
     local have = (plan.bags[id] or 0) + (plan.bank[id] or 0)
     local mail = plan.mail and plan.mail[id] or 0
+    local transit = plan.transit and plan.transit[id] or 0
     local missing = buy[id] or 0
     local crafted = plan.prof.crafted[id] ~= nil
     if crafted then
@@ -42,7 +43,7 @@ function T.MaterialRows(plan, total)
     end
     table.insert(rows, {
       id = id, name = VP.Planner.ItemName(plan.prof, id),
-      need = gross[id] or missing, have = have, mail = mail, buy = missing,
+      need = gross[id] or missing, have = have, mail = mail, transit = transit, buy = missing,
       crafted = crafted, price = VP.Planner.Price(plan.prof, id),
       estimate = mail > 0 and VP.Mail and VP.Mail.IsEstimate(id) or false,
     })
@@ -58,9 +59,13 @@ function T.RowColor(r)
 end
 
 function T.RowText(r, withPrice)
-  local s = string.format("%s: нужно %d | есть %d | на почте %d | %s %d",
-    r.name, r.need, r.have, r.mail, r.crafted and "сделать" or "купить", r.buy)
-  if r.estimate then s = s .. " (оценка)" end
+  local transitText = tostring(r.transit or 0)
+  if (r.transit or 0) > 0 and VP.Mail and VP.Mail.TransitRemaining then
+    local left = VP.Mail.TransitRemaining(r.id)
+    if left then transitText = transitText .. ", ещё ~" .. VP.Mail.FormatRemaining(left) end
+  end
+  local s = string.format("%s: нужно %d | есть %d | на почте %d | в пути %s | %s %d",
+    r.name, r.need, r.have, r.mail, transitText, r.crafted and "сделать" or "купить", r.buy)
   s = T.RowColor(r) .. s .. "|r"
   if r.estimate and r.buy <= 0 then
     s = s .. YELLOW .. " - проверь почтовый ящик|r"
@@ -426,6 +431,17 @@ function T.Build(d, plan)
       add(col(YELLOW, "Продать: " .. e.name .. " x" .. e.count .. " - " .. VP.Money(e.total)))
     end
   end
+
+  if VP.Spend then
+    local t = VP.Spend.Totals()
+    add(col(HEAD, "Деньги"))
+    add("Золото: " .. VP.MoneyFull(VP.Safe(GetMoney) or 0))
+    add("Потрачено на покупки: " .. VP.MoneyFull(t.purchases))
+    add("Потрачено на обучение: " .. VP.MoneyFull(t.training))
+    add("Получено от продаж: " .. VP.MoneyFull(t.sales))
+    add(col(YELLOW, "Итого на прокачку: " .. VP.MoneyFull(t.net)))
+  end
+
   add(col(GREY, "ПКМ: окно. Перетащить: переместить."))
   return lines
 end

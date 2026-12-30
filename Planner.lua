@@ -87,11 +87,6 @@ function P.GetInventory()
   local mail = {}
   for id, n in pairs(storedMail) do mail[id] = n end
   -- Attachments already removed from the inbox but not yet visible in bags.
-  if VP.Mail and VP.Mail.TransitCounts then
-    for id, n in pairs(VP.Mail.TransitCounts()) do
-      if n > 0 then mail[id] = (mail[id] or 0) + n end
-    end
-  end
   for id, n in pairs(mail) do
     if (tonumber(n) or 0) > 0 then total[id] = (total[id] or 0) + n end
   end
@@ -322,10 +317,20 @@ function P.Build(profKey)
   plan.bags, plan.bank, plan.owned = bags, bank, owned
   plan.mail = {}
   plan.mailTotal = 0
-  for id, n in pairs(mail or {}) do
+  plan.transit = {}
+  plan.transitTotal = 0
+  local inbox = VP.Mail and VP.Mail.InboxCounts and VP.Mail.InboxCounts() or {}
+  local transit = VP.Mail and VP.Mail.TransitPending and VP.Mail.TransitPending() or {}
+  for id, n in pairs(inbox) do
     if (tonumber(n) or 0) > 0 then
       plan.mail[id] = n
       plan.mailTotal = plan.mailTotal + n
+    end
+  end
+  for id, n in pairs(transit) do
+    if (tonumber(n) or 0) > 0 then
+      plan.transit[id] = n
+      plan.transitTotal = plan.transitTotal + n
     end
   end
   local db = VP.InitDB()

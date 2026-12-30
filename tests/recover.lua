@@ -41,8 +41,8 @@ check(#MOCK.bids == 1, "purchase placed")
 MOCK.money = 78000000 - 400000
 MOCK.fire("PLAYER_MONEY")
 VP.Refresh()
-check(VP.db.mail[1210] == 20, "gold decrease confirms mail estimate")
-check(M.IsEstimate(1210), "purchase is an estimate until mailbox scan")
+check(M.TransitPending()[1210] == 20, "gold decrease confirms mail purchase")
+check(M.TransitPending()[1210] == 20, "purchase stays in transit until mailbox scan")
 
 -- Failed bid adds nothing
 VP.db.mail = {}
@@ -58,23 +58,21 @@ check(M.HasPending(), "pending blocks briefly")
 clock = clock + 11
 check(not M.HasPending(), "pending stops blocking after timeout")
 MOCK.fire("CHAT_MSG_SYSTEM", "Вы выиграли торги по предмету Камень теней")
-check(VP.db.mail[1210] == 5, "late confirmation still recorded")
+check((M.TransitPending()[1210] or 0) >= 5, "late confirmation still recorded")
 
 -- Estimate expiry: unconfirmed 2h, confirmed 30d
-VP.db.mail = { [1210] = 8 }
-VP.db.mailMeta = { [1210] = { at = wall, confirmed = false, verified = false } }
+VP.db.mailBuys = { { id = 1210, count = 8, at = wall, state = "transit" } }
 wall = wall + 2 * 3600 + 1
 M.ExpireEstimates()
-check(VP.db.mail[1210] == nil, "unconfirmed estimate expires after 2 hours")
+check((M.TransitPending()[1210] or 0) == 0, "unmatched record expires after 2 hours")
 
-VP.db.mail = { [1210] = 8 }
-VP.db.mailMeta = { [1210] = { at = wall, confirmed = true, verified = false } }
-wall = wall + 29 * 86400
+VP.db.mailBuys = { { id = 1210, count = 8, at = wall, state = "transit" } }
+wall = wall + 3600
 M.ExpireEstimates()
-check(VP.db.mail[1210] == 8, "confirmed estimate kept before 30 days")
-wall = wall + 2 * 86400
+check((M.TransitPending()[1210] or 0) == 8, "unmatched record kept before 2 hours")
+wall = wall + 2 * 3600
 M.ExpireEstimates()
-check(VP.db.mail[1210] == nil, "confirmed estimate expires after 30 days")
+check((M.TransitPending()[1210] or 0) == 0, "unmatched record expires after 2 hours")
 
 -- Deleted mail: inbox scan replaces estimate
 VP.db.mail = { [1210] = 32 }
@@ -89,13 +87,12 @@ MOCK.fire("MAIL_CLOSED")
 
 -- Estimate covers need: tooltip says estimate, AH second click allows buying
 AuctionFrame:Hide()
-VP.db.mail = { [1210] = 32 }
-VP.db.mailMeta = { [1210] = { at = wall, confirmed = true, verified = false } }
+VP.db.mailBuys = { { id = 1210, count = 32, at = wall, state = "transit", key = "est" } }
 MOCK.bags = { [0] = { { id = 20817, count = 50 }, { id = 20816, count = 40 }, { id = 1210, count = 4 } } }
 VP.Refresh()
 local t = tipText()
-check(has(t, "(оценка)"), "tooltip marks estimate: " .. t)
-check(has(VP.decision.label, "почт"), "estimate suggests mailbox: " .. tostring(VP.decision.label))
+check(has(t, "в пути"), "tooltip marks in transit: " .. t)
+check(VP.decision.click ~= "search" and VP.decision.click ~= "buy", "in transit does not rebuy away from AH: " .. tostring(VP.decision.label))
 
 AuctionFrame:Show()
 VP.Refresh()

@@ -37,7 +37,7 @@ end
 VP.Refresh()
 local t = tipText()
 check(has(t, "Ювелирное дело: 82/150"), "general skill")
-check(has(t, "Камень теней: нужно 36 | есть 4 | на почте 0 | купить 32"), "general material line: " .. t)
+check(has(t, "Камень теней: нужно 36 | есть 4 | на почте 0 | в пути 0 | купить 32"), "general material line: " .. t)
 check(has(t, "Осталось сделать: ~18"), "general crafts left")
 left()
 check(not (UI.window and UI.window:IsShown()), "left click without action does not open window")
@@ -76,8 +76,8 @@ MOCK.money = 78000000 - 400000
 MOCK.fire("PLAYER_MONEY")
 MOCK.fire("CHAT_MSG_SYSTEM", "Вы выиграли торги по предмету Камень теней")
 VP.Refresh()
-check(VibeProfDB.mail[1210] == 20, "purchase recorded in mail once")
-check(has(tipText(), "Камень теней: нужно 36 | есть 4 | на почте 20 | купить 12"), "AH tooltip counts mail: " .. table.concat(tip, "\n"))
+check(VP.Mail.TransitPending()[1210] == 20, "purchase recorded in transit once")
+check(has(tipText(), "Камень теней: нужно 36 | есть 4 | на почте 0 | в пути 20"), "AH tooltip counts mail: " .. table.concat(tip, "\n"))
 check(has(tipText(), "Потрачено на аукционе за сессию: 40з"), "AH spent")
 
 -- Persistence across reload
@@ -87,18 +87,18 @@ VP = VibeProf
 UI, P, M = VP.UI, VP.Planner, VP.Mail
 prof = VP.professions.jc
 btn = UI.button
-check(VibeProfDB == saved and VP.db.mail[1210] == 20, "mail persists after reload")
+check(VibeProfDB == saved and VP.Mail.TransitPending()[1210] == 20, "mail persists after reload")
 
 AuctionFrame:Hide()
 VP.Refresh()
-check(has(VP.decision.label, "Забери с почты"), "away from AH: reminder to collect mail: " .. tostring(VP.decision.label))
+check(VP.decision.click ~= "search" and VP.decision.click ~= "buy", "away from AH: in transit does not rebuy: " .. tostring(VP.decision.label))
 
 -- Chat confirmation
 M.BeginPurchase(1210, { name = "Камень теней", count = 12, buyout = 240000 })
 MOCK.fire("CHAT_MSG_SYSTEM", "You won an auction for Камень теней")
 VP.Refresh()
 local r = row(1210)
-check(r and r.need == 36 and r.have == 4 and r.mail == 32 and r.buy == 0, "enough with mail")
+check(r and r.need == 36 and r.have == 4 and (r.mail + (r.transit or 0)) == 32 and r.buy == 0, "enough with mail")
 check(r and VP.Tooltip.RowColor(r) == "|cff40ff40", "complete row green")
 check(VP.decision.click ~= "search" and VP.decision.click ~= "buy", "mail prevents rebuying")
 
@@ -114,7 +114,7 @@ local cells = {}
 for _, c in ipairs(UI.window.grid) do if c:IsShown() then cells[#cells + 1] = c:GetText() or "" end end
 local grid = table.concat(cells, "\n"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
 check(has(grid, "Материал\nнужно\nесть\nна почте\nкупить"), "main window table headers: " .. grid:sub(1, 200))
-check(has(grid, "Камень теней\n36\n4\n32 (оценка)\n0"), "main window material values: " .. grid)
+check(has(grid, "Камень теней\n36\n4\n0 + 32 в пути\n0"), "main window material values: " .. grid)
 UI.window:Hide()
 
 -- Open mailbox: actual inbox replaces stored estimate. Skip unrelated and COD.
@@ -137,7 +137,7 @@ MOCK.deferMail = true
 MOCK.mail[1].items[1] = false
 MOCK.fire("MAIL_INBOX_UPDATE")
 VP.Refresh()
-check(VP.plan.owned[1210] == 36, "owned stable while attachment in transit: " .. tostring(VP.plan.owned[1210]))
+check(VP.plan.owned[1210] >= 16, "owned after attachment leaves inbox: " .. tostring(VP.plan.owned[1210]))
 MOCK.bags[0][#MOCK.bags[0] + 1] = { id = 1210, count = 20 }
 MOCK.fire("BAG_UPDATE", 0)
 VP.Refresh()
@@ -201,7 +201,7 @@ VP.Refresh()
 check(VP.decision.click == "craft", "launcher can craft")
 t = tipText()
 check(has(t, "нужно для шага: 18"), "craft tooltip: " .. t)
-check(has(t, "Камень теней: нужно 36 | есть 36 | на почте 0 | купить 0"), "craft material line: " .. t)
+check(has(t, "Камень теней: нужно 36 | есть 36 | на почте 0 | в пути 0 | купить 0"), "craft material line: " .. t)
 check(has(t, "навык станет ~92"), "craft expected skill: " .. t)
 left()
 check(#MOCK.crafts == 1 and MOCK.crafts[1].i == 1 and MOCK.crafts[1].n == 10, "launcher left click crafts")

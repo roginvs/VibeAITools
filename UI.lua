@@ -223,10 +223,11 @@ function UI.EstimateBuy(plan)
   local best
   for id, need in pairs(plan.current.gross) do
     local mail = plan.mail and plan.mail[id] or 0
-    if mail > 0 and VP.Mail.IsEstimate(id) and not plan.prof.crafted[id] then
+    local transit = plan.transit and plan.transit[id] or 0
+    if transit > 0 and not plan.prof.crafted[id] then
       local have = (plan.bags[id] or 0) + (plan.bank[id] or 0) - ((plan.prof.reserve or {})[id] or 0)
-      if have < need and (not best or id < best.id) then
-        best = { id = id, count = math.min(mail, need - have) }
+      if have + mail < need and have + mail + transit >= need and (not best or id < best.id) then
+        best = { id = id, count = need - have - mail }
       end
     end
   end
@@ -259,10 +260,16 @@ function UI.MailDecision(d, plan)
 
   -- 1. Open contexts.
   if M.IsOpen() then
-    local e = M.NextAttachment()
-    if e then
-      return { click = "mail", label = "ЛКМ: забрать с почты " .. e.name .. " x" .. e.count,
-        todo = "На почте материалов: " .. (plan.mailTotal or 0) .. " шт. Забирай их левым кликом." }
+    if M.OpenAllRunning and M.OpenAllRunning() then
+      local done, total = M.OpenAllProgress()
+      local text = "Забираю почту: " .. tostring(done) .. "/" .. tostring(total)
+      return { click = "mail", label = text .. ". ЛКМ: остановить", todo = text .. "." }
+    end
+    local n, hidden = M.OpenAllCount and M.OpenAllCount() or 0, 0
+    if M.OpenAllCount then n, hidden = M.OpenAllCount() end
+    if n > 0 or hidden > 0 then
+      return { click = "mail", label = "ЛКМ: забрать всю почту (" .. (n + hidden) .. " писем)",
+        todo = "Забери всю почту левым кликом. Повторный клик останавливает." }
     end
   end
   if d.click == "sell" then return d end
@@ -283,7 +290,7 @@ function UI.MailDecision(d, plan)
         return nd
       end
       return { click = "estimate", buy = est,
-        label = "На почте (оценка): " .. name .. ". Проверь почту. ЛКМ ещё раз: всё равно купить",
+        label = "В пути: " .. name .. ". ЛКМ ещё раз: всё равно купить",
         todo = "По оценке " .. name .. " на почте. Зайди на почту и проверь. Если письма нет, нажми ещё раз, чтобы купить." }
     end
     return d
@@ -533,7 +540,7 @@ function UI.Perform(d)
   elseif d.click == "sell" then
     msg = VP.Sell.Sell(plan)
   elseif d.click == "mail" then
-    msg = VP.Mail.TakeOne()
+    msg = VP.Mail.ToggleOpenAll()
   elseif d.click == "wait" then
     UI.ShowHint(d.label or "Жду подтверждения покупки")
   else
@@ -947,7 +954,7 @@ local function layoutWindow(f, content, tables)
           local c = VP.Tooltip.RowColor(r)
           local function v(x) return c .. tostring(x) .. "|r" end
           local price = r.price and (VP.Money(r.price)) or "цена ?"
-          tableRow({ v(r.name), v(r.need), v(r.have), v(r.mail) .. (r.estimate and " (оценка)" or ""), v(r.buy), price })
+          tableRow({ v(r.name), v(r.need), v(r.have), v(r.mail) .. ((r.transit or 0) > 0 and (" + " .. r.transit .. " в пути") or ""), v(r.buy), price })
           plain[#plain + 1] = VP.Tooltip.RowText(r, true) .. "\n"
         end
         local sum, unknown = 0, false
@@ -1044,6 +1051,38 @@ function UI.UpdateWindow(d, plan)
   else
     s = s .. "  ничего\n"
   end
+  if VP.Spend then
+    local t = VP.Spend.Totals()
+    s = s .. "\n\n|cffffd100Деньги|r\n"
+    s = s .. "Золото: " .. VP.MoneyFull(VP.Safe(GetMoney) or 0) .. "\n"
+    s = s .. "Потрачено на покупки: " .. VP.MoneyFull(t.purchases) .. "\n"
+    s = s .. "Потрачено на обучение: " .. VP.MoneyFull(t.training) .. "\n"
+    s = s .. "Получено от продаж: " .. VP.MoneyFull(t.sales) .. "\n"
+    s = s .. "|cffffd100Итого на прокачку: " .. VP.MoneyFull(t.net) .. "|r\n"
+    local profSteps = prof.steps or {}
+    local any = false
+    for _, st in ipairs(profSteps) do
+      local e = t.steps[st.id]
+      if type(e) == "table" and ((e.purchases or 0) + (e.training or 0) + (e.sales or 0)) > 0 then
+        if not any then s = s .. "По шагам:\n"; any = true end
+        local names = {}
+        for _, o in ipairs(st.options) do
+          for _, part in ipairs(o.parts) do
+            local r = prof.recipes[part[1]]
+            if r then names[#names + 1] = r.name end
+          end
+          if #st.options > 1 then break end
+        end
+        local net = (e.purchases or 0) + (e.training or 0) - (e.sales or 0)
+        s = s .. "  " .. st.from .. "-" .. st.to .. " " .. table.concat(names, " / ") .. ": " .. VP.MoneyFull(net) .. "\n"
+      end
+    end
+    local other = t.steps.other
+    if type(other) == "table" and ((other.purchases or 0) + (other.training or 0) + (other.sales or 0)) > 0 then
+      local net = (other.purchases or 0) + (other.training or 0) - (other.sales or 0)
+      s = s .. "  без шага: " .. VP.MoneyFull(net) .. "\n"
+    end
+  end
   if VP.Auction.spent > 0 then
     s = s .. "\n|cff888888Потрачено на аукционе: " .. VP.Money(VP.Auction.spent) .. "|r"
   end
@@ -1112,6 +1151,8 @@ function UI.ResetPositions()
   if VP.Mail then
     VP.Mail.buyOverride = nil
     if VP.Mail.DiscardPending then VP.Mail.DiscardPending() end
+    VP.InitDB().mailBuys = {}
+    VP.InitDB().mail = {}
   end
   VP.lastError = nil
   VP.RequestUpdate()
