@@ -136,25 +136,64 @@ function T.Context(d, plan)
   return "other"
 end
 
+local function purchaseCost(plan, list)
+  local cost, unknown = 0, 0
+  for id, n in pairs(list or {}) do
+    if n > 0 then
+      local price = VP.Planner.Price(plan.prof, id)
+      if price then cost = cost + price * n else unknown = unknown + 1 end
+    end
+  end
+  return cost, unknown
+end
+
+function T.MoneyLines(plan)
+  local lines = {}
+  local gold = tonumber(VP.Safe(GetMoney)) or 0
+  lines[#lines + 1] = "|cffffd100Золото: " .. VP.MoneyFull(gold) .. "|r"
+  if VP.Spend then
+    local t = VP.Spend.Totals()
+    local spent = VP.MoneyFull(t.net)
+    if t.net < 0 then spent = "-" .. VP.MoneyFull(-t.net) end
+    lines[#lines + 1] = "Потрачено на прокачку: " .. spent
+  end
+  if plan then
+    local total, unknown = purchaseCost(plan, plan.buyTotal)
+    local now, nowUnknown = purchaseCost(plan, plan.buyNow)
+    lines[#lines + 1] = col(YELLOW, "Ещё нужно (оценка): " .. VP.MoneyFull(total)
+      .. " до " .. tostring(plan.prof.target) .. " (текущий шаг: " .. VP.MoneyFull(now) .. ")"
+      .. (unknown > 0 and (" + нет цены для " .. unknown .. " вида") or ""))
+    if gold < total then
+      lines[#lines + 1] = col(RED, "Не хватит: недостаёт " .. VP.MoneyFull(total - gold)
+        .. (unknown > 0 and " и стоимость товаров без цены" or "") .. ". Возьми деньги из банка или заработай золото")
+    elseif unknown > 0 then
+      lines[#lines + 1] = col(YELLOW, "Хватит на товары с известной ценой, но проверь на аукционе цены ещё " .. unknown .. " вида")
+    else
+      lines[#lines + 1] = col(GREEN, "Хватит: после покупок останется " .. VP.MoneyFull(gold - total))
+    end
+  end
+  return lines
+end
+
 function T.Build(d, plan)
   local lines = {}
   local function add(s) lines[#lines + 1] = s end
   if not plan then
-    add(col(YELLOW, "ЛКМ: показать подсказку"))
+    add(col(YELLOW, UI.Instruction(d, plan)))
+    for _, l in ipairs(T.MoneyLines(nil)) do add(l) end
     return lines
   end
-  local summary = d and d.label or "VibeProf"
-  summary = summary:gsub("%s*\n%s*", ", ")
-  if UI.HasAction(d) then
-    if d.click == "buy" and VP.Auction.results and VP.Auction.results[1] then
-      local lot = VP.Auction.results[1]
-      local prefix = VP.Auction.confirm and "ЛКМ: подтвердить покупку " or "ЛКМ: купить "
-      summary = prefix .. tostring(lot.name) .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
-    end
-    add(col(GREEN, summary))
-  else
-    add(col(YELLOW, "ЛКМ: показать подсказку - " .. summary:gsub("^ЛКМ: ", "")))
+  local summary = UI.Instruction(d, plan)
+  add(col(UI.HasAction(d) and VP.IsActive() and GREEN or YELLOW, summary))
+  for _, l in ipairs(T.MoneyLines(plan)) do add(l) end
+  local reminder = UI.RankReminder(plan)
+  if reminder then add(col(YELLOW, reminder)) end
+  local design = d and d.designRecipe
+  if not design and plan.part and plan.part.recipe.design
+      and not VP.Planner.KnowsRecipe(plan.prof, plan.part.spell) then
+    design = plan.part.recipe
   end
+  if design and design.designVendor then add(col(YELLOW, design.designVendor)) end
   add(col(HEAD, "VibeProf"))
   local prof, P, A, C = plan.prof, VP.Planner, VP.Auction, VP.Craft
   local ctx = T.Context(d, plan)
@@ -434,8 +473,7 @@ function T.Build(d, plan)
 
   if VP.Spend then
     local t = VP.Spend.Totals()
-    add(col(HEAD, "Деньги"))
-    add("Золото: " .. VP.MoneyFull(VP.Safe(GetMoney) or 0))
+    add(col(HEAD, "Расходы на прокачку"))
     add("Потрачено на покупки: " .. VP.MoneyFull(t.purchases))
     add("Потрачено на обучение: " .. VP.MoneyFull(t.training))
     add("Получено от продаж: " .. VP.MoneyFull(t.sales))

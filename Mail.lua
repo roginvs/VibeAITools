@@ -667,7 +667,7 @@ function M.OpenAllStep()
       st.pendingAge = (st.pendingAge or 0) + M.OPENALL_DELAY
       if st.pendingAge >= M.OPENALL_WAIT then
         if st.pending.kind == "item" then
-          stopOpenAll("stuck", "Почта не отдаёт вложение. Забирание остановлено.")
+          stopOpenAll("stuck", "Открой оставшиеся письма вручную у почтового ящика: забери вложения, автоматический сбор остановлен.")
         else
           st.pending = nil
           schedule(M.OPENALL_DELAY)
@@ -736,7 +736,7 @@ function M.OpenAllStep()
       if h and #att > 0 then onlyMoney = false end
     end
     if not onlyMoney then
-      stopOpenAll("full", "Мало места в сумках: продай вещи от прокачки торговцу. Забирание почты остановлено.")
+      stopOpenAll("full", "Иди к любому торговцу: продай изделия от прокачки, затем вернись к почтовому ящику и забери остальное.")
       return
     end
   end
@@ -744,7 +744,7 @@ function M.OpenAllStep()
   if total > shown then
     -- More mail than the client shows: refresh and continue.
     st.refreshes = (st.refreshes or 0) + 1
-    if st.refreshes > 20 then stopOpenAll("done", "Почта забрана."); return end
+    if st.refreshes > 20 then stopOpenAll("done", "Закрой почтовый ящик и открой ювелирное дело: сделай предметы из забранных материалов."); return end
     if CheckInbox then pcall(CheckInbox) end
     st.refreshing = true
     schedule(1.0)
@@ -752,10 +752,10 @@ function M.OpenAllStep()
   end
 
   if left > 0 and M.bagsFull then
-    stopOpenAll("full", "Мало места в сумках: продай вещи от прокачки торговцу. Забирание почты остановлено.")
+    stopOpenAll("full", "Иди к любому торговцу: продай изделия от прокачки, затем вернись к почтовому ящику и забери остальное.")
     return
   end
-  stopOpenAll("done", "Почта забрана: " .. tostring(st.done) .. " из " .. tostring(st.total) .. ".")
+  stopOpenAll("done", "Почта забрана: " .. tostring(st.done) .. " из " .. tostring(st.total) .. ". Закрой почтовый ящик и нажми ЛКМ по VibeProf для следующего шага.")
 end
 
 -- Hardware click at the mailbox. Second click cancels.
@@ -763,15 +763,15 @@ function M.ToggleOpenAll()
   if M.OpenAllRunning() then
     local st = M.openAll
     local done, total = st.done, st.total
-    stopOpenAll("cancel", "Забирание почты остановлено: " .. done .. "/" .. total .. ".")
+    stopOpenAll("cancel", "Забирание почты остановлено: " .. done .. "/" .. total .. ". Нажми ЛКМ у почтового ящика, чтобы продолжить забирать письма.")
     return nil
   end
   if not VP.IsActive() then return nil end
-  if not M.IsOpen() then return "Почтовый ящик не открыт." end
+  if not M.IsOpen() then return "Иди к ближайшему почтовому ящику: открой его и забери письма." end
   local n, hidden = M.OpenAllCount()
   if n == 0 and hidden == 0 then
     M.ScanInbox()
-    return "На почте нечего забирать."
+    return "Закрой почтовый ящик и нажми ЛКМ по VibeProf: выполни следующий шаг прокачки."
   end
   local shown, total = VP.Safe(GetInboxNumItems)
   M.bagsFull = nil
@@ -788,11 +788,11 @@ end
 
 function M.TakeOne()
   if not VP.IsActive() then return nil end
-  if not M.IsOpen() then return "Почтовый ящик не открыт." end
+  if not M.IsOpen() then return "Иди к ближайшему почтовому ящику: открой его и забери письма." end
   local e = M.NextAttachment()
   if not e then
     M.ScanInbox()
-    return "На почте нет материалов для прокачки."
+    return "Закрой почтовый ящик и иди к аукционеру или открой ювелирное дело: продолжи прокачку."
   end
   TakeInboxItem(e.mail, e.attach)
   return nil

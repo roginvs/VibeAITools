@@ -1,0 +1,328 @@
+dofile("tests/mock.lua")
+local count, fails = 0, 0
+local function check(cond, msg)
+  count = count + 1
+  if not cond then fails = fails + 1; print("FAIL " .. msg) end
+end
+local function plain(s)
+  return (tostring(s or "")):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+end
+local function has(s, sub) return type(s) == "string" and s:find(sub, 1, true) ~= nil end
+
+local verbs = { "иди", "купи", "открой", "сделай", "выучи", "зажми", "нажми", "забери", "заберите",
+  "используй", "подожди", "дождись", "проверь", "продай", "освободи", "закрой", "выйди",
+  "возьми", "введи", "сдай", "раскрой", "собери", "сбрось", "подтверди", "найди", "выполни",
+  "отнеси", "вернись", "перейди", "выбери", "достигни" }
+local function hasVerb(s)
+  for _, v in ipairs(verbs) do
+    if has(s, v) then return true end
+    local lead = string.byte(v, 1)
+    local second = string.byte(v, 2)
+    local first = v:sub(1, 2)
+    if lead == 208 and second >= 176 and second <= 191 then
+      first = string.char(208, second - 32)
+    elseif lead == 209 and second >= 128 and second <= 143 then
+      first = string.char(208, second + 32)
+    end
+    if has(s, first .. v:sub(3)) then return true end
+  end
+  return false
+end
+
+local VP, UI
+local function frame(name)
+  local f = MOCK.newRegion("frame", name)
+  f:Hide()
+  return f
+end
+
+local function reset(skill, opts)
+  opts = opts or {}
+  MOCK.combat = false
+  MOCK.instance = nil
+  MOCK.skills = skill and { { name = "Ювелирное дело", rank = skill, max = opts.max or 150 } } or {}
+  MOCK.bags = { [0] = {} }
+  MOCK.bags[0].slots = 100
+  for id, n in pairs(opts.bags or {}) do table.insert(MOCK.bags[0], { id = id, count = n }) end
+  MOCK.money = opts.money or 78000000
+  MOCK.mail = {}
+  MOCK.trade = nil
+  MOCK.known = {}
+  MOCK.trainer = {}
+  MOCK.auctions = {}
+  MOCK.canQuery = true
+  MOCK.bids = {}
+  MOCK.queries = {}
+  AuctionFrame = frame("AuctionFrame")
+  MailFrame = frame("MailFrame")
+  TradeSkillFrame = frame("TradeSkillFrame")
+  ClassTrainerFrame = frame("ClassTrainerFrame")
+  MerchantFrame = frame("MerchantFrame")
+  AUCTIONATOR_PRICE_DATABASE = nil
+VibeProfDB = nil
+  MOCK.load()
+  VP = VibeProf
+  UI = VP.UI
+  local db = VP.InitDB()
+  db.choices.jc = {}
+  db.recipes.jc = {}
+  db.recipesScanned = db.recipesScanned or {}
+  db.recipesScanned.jc = opts.unscanned and false or true
+  for _, spell in ipairs(opts.known or {}) do db.recipes.jc[spell] = true end
+  if opts.bank then db.bank = { updatedAt = time(), items = opts.bank } end
+  VP.Auction.ClearSession()
+  VP.Mail.buyOverride = nil
+  VP.Refresh()
+end
+
+local jade = { 25255, 25278, 36524 }
+local jadeMats = { [1529] = 40, [20817] = 40, [3575] = 80, [3577] = 80, [20816] = 80 }
+
+local function tip()
+  UI.RenderLauncherTooltip(true)
+  local lines = VP.Tooltip.Build(VP.decision, VP.plan)
+  local all = {}
+  for i, l in ipairs(lines) do all[i] = plain(l) end
+  return all[1] or "", table.concat(all, "\n"), all
+end
+
+-- Exact reported state.
+reset(120, { known = jade })
+local plan = VP.plan
+check(plan.current.option.id == "jade", "120 with known jade picks jade")
+check(plan.part.spell == 36524, "120 crafts Heavy Jade Ring")
+check((plan.buyTotal[20970] or 0) == 0, "does not buy agate design")
+check(plan.current.parts[1].from == 120 and plan.current.parts[1].to == 136, "jade 120-136")
+check(plan.current.parts[2].spell == 25613 and plan.current.parts[2].from == 136 and plan.current.parts[2].to == 150, "golden dragon 136-150")
+local prof = plan.prof
+local function reagents(spell, expected)
+  local r = prof.recipes[spell].reagents
+  check(#r == #expected, "reagent count " .. spell)
+  for i, e in ipairs(expected) do
+    check(r[i] and r[i][1] == e[1] and r[i][2] == e[2], "reagent " .. spell .. " #" .. i)
+  end
+end
+reagents(36524, { {1529,1}, {20817,1}, {3575,2} })
+reagents(25613, { {1529,1}, {3577,2}, {20816,2} })
+
+-- Even when agate is cheaper, the known recipe wins.
+reset(120, { known = jade })
+AUCTIONATOR_PRICE_DATABASE = { ["WoW Circle 3.3.5a x1_Alliance"] = {
+  ["Моховой агат"] = 1, ["Бронзовая оправа"] = 1, ["Бронзовый слиток"] = 1,
+  ["Эскиз: подвеска Агатового Щита"] = 1, ["Нефрит"] = 100000,
+  ["Железный слиток"] = 100000, ["Золотой слиток"] = 100000,
+  ["Тонкая медная проволока"] = 100, ["Медный слиток"] = 100,
+} }
+VP.Refresh()
+check(VP.plan.current.option.id == "jade", "known recipe beats cheaper missing design")
+
+reset(135, { known = jade })
+check(VP.plan.part.spell == 36524, "135 still jade")
+reset(136, { known = jade })
+check(VP.plan.current.option.id == "jade" and VP.plan.part.spell == 25613, "136 switches to golden dragon")
+check(has(tip(), "выучи Кольцо золотого дракона"), "136 tells to learn golden dragon: " .. tip())
+check(has(tip(), "Тимоти Джонс"), "136 names trainer")
+reset(136, { known = { 25613 } })
+check(VP.plan.part.spell == 25613, "known golden dragon is chosen at 136")
+
+reset(120, { known = { 36524 } })
+check(has(select(2, tip()), "На навыке 125"), "preview Expert at 120")
+reset(125, { known = jade })
+check(VP.plan.rankNeeded == nil, "learning Expert is optional before 150")
+check(has(select(2, tip()), "выучи Умелец"), "remind Expert from 125")
+reset(125, { known = jade, max = 225 })
+check(VP.plan.rankReminder == nil or VP.plan.rankReminder.name ~= "Умелец", "no Expert reminder after learning")
+reset(150, { known = jade })
+check(VP.plan.rankNeeded and VP.plan.rankNeeded.name == "Умелец", "Expert required at 150")
+local ranks = {}
+for _, r in ipairs(VP.plan.prof.ranks) do ranks[r.name] = r.req .. "-" .. r.max end
+check(ranks["Ученик"] == "0-75" and ranks["Подмастерье"] == "50-150" and ranks["Умелец"] == "125-225"
+  and ranks["Искусник"] == "200-300" and ranks["Мастер"] == "275-375" and ranks["Великий мастер"] == "350-450",
+  "3.3.5 rank thresholds")
+
+reset(120, { known = jade, max = 150 })
+reset(130, { known = jade })
+ClassTrainerFrame:Show()
+MOCK.trainer = { { name = "Ювелирное дело", rank = "Умелец", category = "available" } }
+VP.Refresh()
+check(VP.decision.click == "learn" and has(tip(), "Умелец"), "trainer can teach Expert early: " .. tip())
+
+-- No known alternatives: buy design through the normal AH flow.
+reset(120, {})
+check(VP.plan.current.option.id == "agate", "no alternatives -> agate")
+check(VP.plan.buyNow[20970] == 1, "known-missing design is on shopping list")
+check((UI.NextBuy(VP.plan) or {}).id == 20970, "design is bought first")
+local first, all = tip()
+check(has(first, "купи эскиз: Подвеска Агатового Щита"), "buy design action: " .. first)
+check(has(all, "Нил Аллен, Гавань Менетил"), "tooltip names cheaper vendor")
+check(has(all, "Дальше:") and #VP.decision.nextActions > 0, "design has next actions")
+
+AuctionFrame:Show()
+AUCTIONATOR_PRICE_DATABASE = { ["WoW Circle 3.3.5a x1_Alliance"] = { ["Эскиз: подвеска Агатового Щита"] = 10000 } }
+MOCK.auctions = { { id = 20970, name = "Эскиз: подвеска Агатового Щита", count = 1, buyout = 12000 } }
+VP.Refresh()
+UI.Perform(VP.decision)
+check(#MOCK.queries == 1 and MOCK.queries[1].name == "Эскиз: подвеска Агатового Щита", "searches design")
+MOCK.fire("AUCTION_ITEM_LIST_UPDATE")
+VP.Refresh()
+check(VP.decision.click == "buy", "design ready to buy")
+UI.Perform(VP.decision)
+check(#MOCK.bids == 1, "design purchased normally")
+
+reset(120, {})
+AuctionFrame:Show()
+AUCTIONATOR_PRICE_DATABASE = { ["WoW Circle 3.3.5a x1_Alliance"] = { ["Эскиз: подвеска Агатового Щита"] = 10000 } }
+MOCK.auctions = { { id = 20970, name = "Эскиз: подвеска Агатового Щита", count = 1, buyout = 900000 } }
+VP.Refresh()
+UI.Perform(VP.decision)
+MOCK.fire("AUCTION_ITEM_LIST_UPDATE")
+VP.Refresh()
+check(#MOCK.bids == 0 and VP.decision.click == "search", "design respects price cap")
+check(has(tip(), "Нилу Аллену"), "overpriced design points to vendor: " .. tip())
+
+-- Every state: tooltip first line and left-click hint are instructions.
+local function ah(items, price)
+  AuctionFrame:Show()
+  if price then AUCTIONATOR_PRICE_DATABASE = { ["WoW Circle 3.3.5a x1_Alliance"] = { ["Нефрит"] = price } } end
+  MOCK.auctions = items or {}
+end
+local function search()
+  VP.Refresh()
+  UI.Perform(VP.decision)
+  MOCK.fire("AUCTION_ITEM_LIST_UPDATE")
+  VP.Refresh()
+end
+local onlyOther = { [20817] = 40, [3575] = 80, [3577] = 80, [20816] = 80 }
+local function jadeAuction(price)
+  return { { id = 1529, name = "Нефрит", count = 10, buyout = price * 10 } }
+end
+
+local states = {
+  { "profession not learned", function() reset(nil) end, "выучи Ювелирное дело" },
+  { "profession not learned, trainer open", function() reset(nil); ClassTrainerFrame:Show(); MOCK.trainer={{name="Ювелирное дело",rank="Ученик",category="available"}} end, "выучи" },
+  { "wrong trainer", function() reset(nil); ClassTrainerFrame:Show() end, "Тимоти Джонс" },
+  { "missing mats", function() reset(120,{known=jade}) end, "купи" },
+  { "needs design", function() reset(120,{}) end, "купи эскиз" },
+  { "design in bags", function() reset(120,{bags={[20970]=1}}) end, "нажми ПКМ" },
+  { "design in bank", function() reset(120,{bank={[20970]=1}}) end, "банк" },
+  { "design in mail", function() reset(120,{}); VP.db.mail[20970]=1 end, "забери" },
+  { "design in transit", function() reset(120,{}); VP.Mail.AddRecord(20970,1,"design") end, "Дождись" },
+  { "needs trainer recipe", function() reset(136,{known={36524}}) end, "выучи Кольцо золотого дракона" },
+  { "recipe state unknown", function() reset(1,{unscanned=true,bags={[2840]=20}}); VP.db.recipes.jc={} end, nil },
+  { "recipe unknown, materials owned", function()
+    reset(82,{unscanned=true,bags={[1210]=100,[20817]=100,[20816]=100}})
+    local original=VP.Planner.KnowsRecipe
+    VP.Planner.KnowsRecipe=function(p,spell) if spell==25287 then return nil end return original(p,spell) end
+  end, "проверь" },
+  { "rank cap", function() reset(150,{known={36524,25613},max=150}) end, "выучи Умелец" },
+  { "rank at trainer", function() reset(150,{max=150}); ClassTrainerFrame:Show(); MOCK.trainer={{name="Ювелирное дело",rank="Умелец",category="available"}} end, "Умелец" },
+  { "bank materials", function() reset(120,{known=jade,bank=jadeMats}) end, "банк" },
+  { "mail pending", function() reset(120,{known=jade}); VP.db.mail[1529]=40 end, "почтовому ящику" },
+  { "mailbox open", function() reset(120,{known=jade}); MailFrame:Show(); MOCK.mail={{items={{id=1529,count=40}}}}; MOCK.fire("MAIL_SHOW") end, "забери" },
+  { "in transit", function() reset(120,{known=jade,bags=onlyOther}); VP.Mail.AddRecord(1529,40,"jade") end, "Дождись" },
+  { "in transit at AH", function() reset(120,{known=jade,bags=onlyOther}); VP.Mail.AddRecord(1529,40,"jade"); ah() end, nil },
+  { "AH search", function() reset(120,{known=jade,bags=onlyOther}); ah() end, "найди" },
+  { "AH waiting", function() reset(120,{known=jade,bags=onlyOther}); ah(); VP.Refresh(); UI.Perform(VP.decision) end, "Подожди" },
+  { "AH throttled", function() reset(120,{known=jade,bags=onlyOther}); ah(); MOCK.canQuery=false; VP.Refresh(); UI.Perform(VP.decision) end, "Подожди пару секунд" },
+  { "AH above cap", function() reset(120,{known=jade,bags=onlyOther}); ah(jadeAuction(10000),1000); search() end, "дороже потолка" },
+  { "AH no lots", function() reset(120,{known=jade,bags=onlyOther}); ah({},1000); search() end, "лотов" },
+  { "AH buy", function() reset(120,{known=jade,bags=onlyOther}); ah(jadeAuction(1000),1000); search() end, "купи" },
+  { "AH confirmation", function() reset(120,{known=jade,bags=onlyOther}); ah(jadeAuction(1000)); search(); UI.Perform(VP.decision) end, "подтверди" },
+  { "AH no money", function() reset(120,{known=jade,bags=onlyOther,money=1}); MOCK.money=0; ah(jadeAuction(1000),1000); search() end, "ещё" },
+  { "purchase confirmation pending", function() reset(120,{known=jade,bags=onlyOther}); ah(jadeAuction(1000),1000); search(); UI.Perform(VP.decision) end, nil },
+  { "open profession", function() reset(120,{known=jade,bags=jadeMats}) end, "Открой окно ювелирного дела" },
+  { "craft", function() reset(120,{known=jade,bags=jadeMats}); TradeSkillFrame:Show(); MOCK.trade={{spell=36524,colour="optimal",avail=16}} end, "сделай" },
+  { "hidden recipe", function() reset(120,{known=jade,bags=jadeMats}); TradeSkillFrame:Show(); MOCK.trade={} end, "фильтры" },
+  { "bags full", function()
+      reset(120,{known=jade,bags={ [1529]=40,[20817]=40,[3575]=80,[3577]=80,[20816]=80 }})
+      TradeSkillFrame:Show(); MOCK.trade={{spell=36524,colour="optimal",avail=16}}
+      VP.Space.CraftLimit=function() return 0 end
+    end, "Освободи" },
+  { "vendor", function() reset(120,{known=jade,bags={[30420]=2}}); MOCK.prices={[30420]=100}; MerchantFrame:Show() end, nil },
+  { "step finished", function()
+      reset(120,{known=jade,bags=jadeMats})
+    end, nil, function()
+      local p=VP.plan; p.part.crafts=0; p.extraCrafts={}; p.buyNow={}
+      VP.decision=UI.Decide(p); VP.decision.nextActions=UI.NextActions(VP.decision,p)
+    end },
+  { "nothing to craft", function() reset(120,{known=jade,bags=jadeMats}) end, nil, function()
+      local p=VP.plan; p.current=nil; p.part=nil; p.buyNow={}
+      VP.decision=UI.Decide(p); VP.decision.nextActions=UI.NextActions(VP.decision,p)
+    end },
+  { "375 quest", function() reset(375,{max=450,bags={[36923]=1}}) end, "Недостающий камень" },
+  { "375 no materials", function() reset(375,{max=450}) end, "Тимоти Джонсу" },
+  { "375 tokens", function() reset(375,{max=450,bags={[41596]=2}}) end, "Тиффани Картье" },
+  { "375 design owned", function() reset(375,{max=450,bags={[42306]=1}}) end, "нажми ПКМ" },
+  { "375 dragon eye", function() reset(375,{max=450,known={56081},bags={[42225]=1}}) end, "Ясное око дракона" },
+  { "combat", function() reset(120,{known=jade}); MOCK.combat=true end, "окончания боя" },
+  { "instance", function() reset(120,{known=jade}); MOCK.instance="party" end, "Выйди из подземелья" },
+}
+
+for _, st in ipairs(states) do
+  local ok, err = pcall(function()
+    st[2]()
+    if st[4] then st[4]() else VP.Refresh() end
+    local line, whole = tip()
+    if VP.IsActive() then
+      check(has(whole, "Дальше:"), st[1] .. ": next actions missing: " .. whole)
+      check(has(whole, "Золото: " .. VP.MoneyFull(MOCK.money or 0)), st[1] .. ": current gold missing")
+    end
+    check(#line > 0 and hasVerb(line), st[1] .. ": tooltip lacks instruction: " .. line)
+    check(not has(line, "Нужен рецепт") and not has(line, "показать подсказку"), st[1] .. ": bare status: " .. line)
+    if st[3] then check(has(line, st[3]), st[1] .. ": expected '" .. st[3] .. "', got: " .. line) end
+
+    if UI.hint then UI.hint:Hide(); UI.hint.text:SetText("") end
+    UI.Perform(VP.decision)
+    local hint = UI.hint and plain(UI.hint.text:GetText()) or ""
+    check(UI.hint and UI.hint:IsShown() and #hint > 0 and hasVerb(hint), st[1] .. ": click hint lacks instruction: " .. hint)
+    if os.getenv("VP_PRINT") then print(st[1] .. " => " .. line .. " || " .. hint) end
+  end)
+  if not ok then check(false, st[1] .. ": error " .. tostring(err)) end
+end
+
+-- Synthetic decision kinds, including fallbacks.
+reset(120,{known=jade,bags=jadeMats})
+local kinds = {
+  {click="window"}, {click="craft"}, {click="learn"}, {click="wait"}, {click="mail"},
+  {click="sell"}, {click="search"}, {click="buy"}, {click="window",space=true},
+  {click="estimate",buy={id=1529,count=2}},
+}
+for _, d in ipairs(kinds) do
+  local line = UI.Instruction(d, VP.plan)
+  check(type(line)=="string" and #line>0 and hasVerb(line), "decision kind " .. tostring(d.click) .. ": " .. tostring(line))
+end
+
+-- Money block is directly below the action in every context.
+local contexts = {
+  {"away",function() end},
+  {"auction",function() AuctionFrame:Show() end},
+  {"craft",function() TradeSkillFrame:Show(); MOCK.trade={{spell=36524,colour="optimal",avail=16}} end},
+  {"trainer",function() ClassTrainerFrame:Show() end},
+  {"mail",function() MailFrame:Show() end},
+  {"vendor",function() MerchantFrame:Show() end},
+}
+for _, c in ipairs(contexts) do
+  reset(120,{known=jade,money=77989500})
+  local prices={}
+  for id,name in pairs(VP.plan.prof.items) do prices[name]=10000 end
+  AUCTIONATOR_PRICE_DATABASE={["WoW Circle 3.3.5a x1_Alliance"]=prices}
+  VP.Spend.Add("purchases",12345)
+  c[2]()
+  VP.Refresh()
+  local _,whole,lines=tip()
+  local shown=UI.launcherTooltip.fullText or ""
+  local rendered={}
+  for line in (shown.."\n"):gmatch("(.-)\n") do rendered[#rendered+1]=plain(line) end
+  check(rendered[2]=="Золото: 7798з 95с 0м", c[1]..": gold directly below action: "..tostring(rendered[2]))
+  check(has(rendered[3],"Потрачено на прокачку: 1з 23с 45м"),c[1]..": spent: "..tostring(rendered[3]))
+  check(has(rendered[4],"Ещё нужно (оценка):"),c[1]..": estimate: "..tostring(rendered[4]))
+  check(has(rendered[5],"Хватит:"),c[1]..": enough: "..tostring(rendered[5]))
+  MOCK.money=100
+  VP.Refresh()
+  _,whole,lines=tip()
+  check(lines[2]=="Золото: 0з 1с 0м",c[1]..": gold updates: "..tostring(lines[2]))
+  check(has(lines[5],"Не хватит:"),c[1]..": not enough: "..tostring(lines[5]))
+end
+
+print(string.format("%d checks, %d failures",count,fails))
+if fails>0 then os.exit(1) end

@@ -85,9 +85,9 @@ end
 -- Craft (click handler only). Returns message.
 function C.DoCraft(plan)
   local prof = plan.prof
-  if not C.TradeSkillOpen(prof) then return "Окно профессии не открыто." end
+  if not C.TradeSkillOpen(prof) then return "Открой окно ювелирного дела: выбери рецепт и нажми ЛКМ, чтобы начать изготовление." end
   local spell, needed = C.TargetRecipe(plan)
-  if not spell then return "Сейчас крафтить нечего." end
+  if not spell then return "Открой окно ювелирного дела: проверь текущий навык и выбери следующий рецепт." end
   local recipe = prof.recipes[spell]
   local result
   local function craftVisible()
@@ -99,30 +99,32 @@ function C.DoCraft(plan)
       if fit and fit < n then
         n = fit
         if n <= 0 then
-          result = "Мало места в сумках для " .. recipe.name .. "."
+          result = "Иди к любому торговцу: продай изделия от прокачки, чтобы освободить место для " .. recipe.name .. "."
           return true
         end
       end
     end
     if n <= 0 then
-      if (available or 0) <= 0 then result = "Не хватает материалов для " .. recipe.name .. "."
-      else result = "Для этого шага " .. recipe.name .. " больше не нужно." end
+      if (available or 0) <= 0 then result = "Проверь сумки, банк и почту: возьми материалы для " .. recipe.name .. " x1 или купи их на аукционе."
+      else result = "Открой окно ювелирного дела: перейди к следующему рецепту, " .. recipe.name .. " для этого шага больше не нужно." end
       return true
     end
     if SelectTradeSkill and VP.Safe(GetTradeSkillSelectionIndex) ~= index then
       pcall(SelectTradeSkill, index)
     end
     DoTradeSkill(index, n)
-    result = "Делаю: " .. recipe.name .. " x" .. n
+    result = "Дождись изготовления в окне ювелирного дела: " .. recipe.name .. " x" .. n .. ", затем нажми ЛКМ по VibeProf."
     return true
   end
   if craftVisible() then return result end
   local known = VP.Planner.KnowsRecipe(prof, spell)
   if known then
-    return "Рецепт " .. recipe.name .. " скрыт в окне профессии: раскрой раздел или сбрось фильтры и поиск."
+    return "Открой раздел или сбрось фильтры и поиск в окне ювелирного дела: там скрыт рецепт " .. recipe.name .. "."
   end
-  local where = recipe.source == "design" and (recipe.designWhere or "нужен эскиз") or ("выучи " .. prof.trainerText)
-  return "Рецепт " .. recipe.name .. " не найден в окне профессии: " .. where .. "."
+  if recipe.source == "design" and recipe.design then
+    return "Иди к аукционеру: купи эскиз: " .. recipe.name .. " x1." .. (recipe.designVendor and (" " .. recipe.designVendor .. ".") or "")
+  end
+  return "Иди " .. prof.trainerText .. ": выучи " .. recipe.name .. "."
 end
 
 -- Trainer: find next service to learn. Returns index, label
@@ -141,6 +143,9 @@ function C.NextTrainerService(plan)
         table.insert(wanted, { name = part.recipe.name, label = part.recipe.name })
       end
     end
+  end
+  if plan.learned and plan.rankReminder and plan.skill >= plan.rankReminder.req then
+    table.insert(wanted, { name = plan.rankReminder.name, label = plan.rankReminder.name, rank = true })
   end
   local n = VP.Safe(GetNumTrainerServices) or 0
   for _, w in ipairs(wanted) do
@@ -171,10 +176,10 @@ end
 
 function C.Learn(plan)
   local i, label = C.NextTrainerService(plan)
-  if not i then return "У этого тренера сейчас нечего учить по плану." end
+  if not i then return "Закрой окно тренера и открой ювелирное дело или иди " .. plan.prof.trainerText .. ": проверь следующий рецепт." end
   if VP.Spend then VP.Spend.BeforeLearn(i) end
   BuyTrainerService(i)
   if VP.Recipes then VP.Recipes.ScanTrainer(true) end
   VP.RequestUpdate()
-  return "Учу: " .. tostring(label)
+  return "Дождись подтверждения обучения у тренера ювелиров: " .. tostring(label) .. ", затем нажми ЛКМ по VibeProf."
 end

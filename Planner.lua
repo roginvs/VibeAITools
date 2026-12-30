@@ -244,7 +244,7 @@ local function optionCost(prof, step, option, skill)
 end
 
 -- Returns option, index, reason
-function P.ChooseOption(prof, step, skill, owned)
+local function chooseByCost(prof, step, skill, owned)
   local db = VP.InitDB()
   local choices = db.choices[prof.key] or {}
   local forced = choices[step.id]
@@ -280,6 +280,58 @@ function P.ChooseOption(prof, step, skill, owned)
     if best then return step.options[best], best, "price" end
   end
   return step.options[1], 1, "default"
+end
+
+-- First recipe of an option that is still relevant at this skill.
+local function optionPart(option, skill)
+  for i, part in ipairs(option.parts) do
+    if skill < part[2] then return part, i end
+  end
+  return option.parts[#option.parts], #option.parts
+end
+
+local function colourAt(prof, spell, skill)
+  local live
+  local _, current = P.GetSkill(prof)
+  if current == skill then live = P.LiveColour(prof, spell) end
+  return live or P.ColourAt(prof.recipes[spell], skill)
+end
+
+-- If the normal choice needs a design the player does not own, use a known recipe instead.
+function P.ChooseOption(prof, step, skill, owned)
+  local chosen, idx, reason = chooseByCost(prof, step, skill, owned)
+  if reason == "manual" or #step.options < 2 then return chosen, idx, reason end
+  local part = optionPart(chosen, skill)
+  local r = prof.recipes[part[1]]
+  local blocked = r.design and not P.KnowsRecipe(prof, part[1]) and ((owned and owned[r.design]) or 0) == 0
+  if not blocked then return chosen, idx, reason end
+
+  local best, bestScore = nil, 0
+  for i, o in ipairs(step.options) do
+    if i ~= idx then
+      local p, pi = optionPart(o, skill)
+      local alt = prof.recipes[p[1]]
+      local colour = colourAt(prof, p[1], skill)
+      local score = 0
+      if P.KnowsRecipe(prof, p[1]) == true then
+        if colour == "orange" or colour == "medium" then score = 4
+        elseif colour == "easy" then score = 2 end
+      elseif pi > 1 and alt.source == "trainer" and colour ~= "trivial" then
+        -- Continue a known chain: learn its next trainer recipe.
+        for j = 1, pi - 1 do
+          local prev = o.parts[j][1]
+          if P.KnowsRecipe(prof, prev) == true and P.ColourAt(prof.recipes[prev], skill) ~= "trivial" then
+            score = 3
+          end
+        end
+      end
+      if score > bestScore then best, bestScore = i, score end
+    end
+  end
+  if best then
+        return step.options[best], best, "known"
+  end
+  return chosen, idx, reason
 end
 
 function P.CycleOption(prof, stepId)
@@ -346,6 +398,16 @@ function P.Build(profKey)
     for _, r in ipairs(prof.ranks) do
       if r.max > maxRank and skill >= r.req then
         plan.rankNeeded = r
+        break
+      end
+    end
+  end
+
+  -- Early reminder: the next rank can be learned before reaching the cap.
+  if skill < maxRank and skill < prof.target then
+    for _, r in ipairs(prof.ranks) do
+      if r.max > maxRank then
+        if maxRank < prof.target then plan.rankReminder = r end
         break
       end
     end
@@ -420,11 +482,11 @@ function P.Build(profKey)
       end
       -- Design recipe not known: the design has to be obtained.
       local r = part.recipe
-      if r.design and part.crafts > 0 and P.KnowsRecipe(prof, part.spell) == nil and (owned[r.design] or 0) == 0 then
+      if r.design and part.crafts > 0 and P.KnowsRecipe(prof, part.spell) ~= true and (owned[r.design] or 0) == 0 then
         sp.buy[r.design] = (sp.buy[r.design] or 0) + 1
         sp.gross[r.design] = 1
         sp.designNeeded = r
-      elseif r.design and part.crafts > 0 and (owned[r.design] or 0) > 0 and P.KnowsRecipe(prof, part.spell) == nil then
+      elseif r.design and part.crafts > 0 and (owned[r.design] or 0) > 0 and P.KnowsRecipe(prof, part.spell) ~= true then
         sp.gross[r.design] = 1
       end
     end

@@ -116,8 +116,8 @@ end
 
 -- Sell up to MAX_PER_CLICK stacks. Call only from a click handler.
 function S.Sell(plan)
-  if not VP.IsActive() then return "Сейчас нельзя." end
-  if not S.IsOpen() then return "Окно торговца не открыто." end
+  if not VP.IsActive() then return "Дождись окончания боя или выйди из подземелья, затем продай изделия от прокачки любому торговцу." end
+  if not S.IsOpen() then return "Иди к любому торговцу: открой его окно и продай изделия от прокачки." end
   local list = S.BuildList(plan)
   local sold, value = 0, 0
   local n = 0
@@ -139,8 +139,8 @@ function S.Sell(plan)
     end
   end
   S.earned = S.earned + value
-  if n == 0 then return "Продавать нечего." end
-  return "Продано: " .. sold .. " шт. примерно за " .. VP.Money(value) .. "."
+  if n == 0 then return "Закрой окно торговца и открой ювелирное дело: сделай ещё изделия от прокачки." end
+  return "Продано: " .. sold .. " шт. примерно за " .. VP.Money(value) .. ". Нажми ЛКМ по VibeProf, чтобы продолжить прокачку."
 end
 
 VP.On("MERCHANT_SHOW", function() S.open = true; VP.RequestUpdate() end)
