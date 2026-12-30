@@ -7,15 +7,29 @@ local VP = {}
 _G.VibeProf = VP
 
 VP.name = ADDON_NAME
-VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.2.1"
+VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.2.2"
 VP.professions = {}   -- data modules register here (Data_JC.lua, later others)
 VP.profOrder = {}
 
 local PREFIX = "|cffffb347VibeProf|r: "
 
+-- The 3.3.5a font may render some punctuation incorrectly.
+local REPLACEMENTS = {
+  { "\195\151", "x" },
+  { "\194\171", '"' }, { "\194\187", '"' },
+  { "\226\128\148", "-" }, { "\226\128\147", "-" },
+  { "\226\128\166", "..." },
+  { "\194\160", " " },
+}
+function VP.Clean(s)
+  s = tostring(s or "")
+  for _, r in ipairs(REPLACEMENTS) do s = s:gsub(r[1], r[2]) end
+  return s
+end
+
 function VP.Print(msg)
   if DEFAULT_CHAT_FRAME then
-    DEFAULT_CHAT_FRAME:AddMessage(PREFIX .. tostring(msg))
+    DEFAULT_CHAT_FRAME:AddMessage(PREFIX .. VP.Clean(msg))
   end
 end
 
@@ -40,6 +54,8 @@ local defaults = {
   button = nil,
   window = nil,
   hidden = false, -- launcher hidden by user
+  mail = {},        -- [itemID] = count waiting in mailbox
+  mailPending = {}, -- purchases awaiting confirmation
 }
 
 function VP.InitDB()
@@ -206,7 +222,7 @@ end)
 for _, ev in ipairs({ "BAG_UPDATE", "PLAYERBANKSLOTS_CHANGED", "PLAYERBANKBAGSLOTS_CHANGED",
   "SKILL_LINES_CHANGED", "TRADE_SKILL_UPDATE", "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE",
   "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "TRAINER_SHOW", "TRAINER_CLOSED", "TRAINER_UPDATE",
-  "GET_ITEM_INFO_RECEIVED", "PLAYER_MONEY" }) do
+  "GET_ITEM_INFO_RECEIVED", "PLAYER_MONEY", "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED" }) do
   VP.On(ev, function() VP.RequestUpdate() end)
 end
 

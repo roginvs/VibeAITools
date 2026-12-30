@@ -1,7 +1,6 @@
 -- VibeProf - UI
--- Draggable launcher button with an action label, compact main window,
--- auction house and trade skill panels. Purchases, crafts and learning only happen
--- from hardware clicks on these buttons.
+-- Draggable launcher button with an action label, compact main window.
+-- Purchases, crafts and learning only happen from hardware clicks.
 
 local VP = _G.VibeProf
 local UI = {}
@@ -97,7 +96,7 @@ function UI.Decide(plan)
     else
       d.label = "Иди " .. prof.trainerText .. ": выучить " .. r.name
     end
-    d.todo = "Навык " .. plan.skill .. "/" .. plan.maxRank .. ": выучи ранг «" .. r.name .. "» " .. prof.trainerText .. "."
+    d.todo = "Навык " .. plan.skill .. "/" .. plan.maxRank .. ": выучи ранг " .. r.name .. " " .. prof.trainerText .. "."
     return d
   end
 
@@ -116,13 +115,13 @@ function UI.Decide(plan)
         d.label = prefix .. lot.count .. " шт. за " .. VP.Money(lot.buyout) .. " (" .. VP.Money(lot.unit) .. "/шт)"
       else
         d.click = "search"
-        d.label = "ЛКМ: найти " .. name .. " ×" .. buy.count
+        d.label = "ЛКМ: найти " .. name .. " x" .. buy.count
       end
     else
-      d.label = "Иди к аукционеру: купить " .. name .. " ×" .. buy.count
+      d.label = "Иди к аукционеру: купить " .. name .. " x" .. buy.count
     end
-    d.todo = "Купи " .. name .. " ×" .. buy.count .. "."
-    if part then d.todo = d.todo .. " Потом сделай «" .. part.recipe.name .. "» ×" .. part.crafts .. "." end
+    d.todo = "Купи " .. name .. " x" .. buy.count .. "."
+    if part then d.todo = d.todo .. " Потом сделай " .. part.recipe.name .. " x" .. part.crafts .. "." end
     return d
   end
 
@@ -131,8 +130,12 @@ function UI.Decide(plan)
   local recipe = spell and prof.recipes[spell]
   if recipe then
     local known = P.KnowsRecipe(prof, spell)
-    if known == nil and recipe.source ~= "auto" then
-      if C.TrainerOpen() and recipe.source == "trainer" then
+    if not known and recipe.source ~= "auto" then
+      local verify = known == nil and not C.TrainerOpen()
+      if verify then
+        d.verifyRecipe = true
+        d.label = "Открой окно ювелирного дела (проверить рецепты)"
+      elseif C.TrainerOpen() and recipe.source == "trainer" then
         local i = C.NextTrainerService(plan)
         if i then d.click = "learn"; d.label = "ЛКМ: выучить " .. recipe.name
         else d.label = "Открой окно профессии: сделать " .. recipe.name end
@@ -141,25 +144,28 @@ function UI.Decide(plan)
       else
         d.label = "Нужен рецепт: " .. recipe.name
       end
-      d.todo = "Рецепт «" .. recipe.name .. "»: " .. (recipe.designWhere or ("выучи " .. prof.trainerText)) .. "."
+      d.todo = "Рецепт " .. recipe.name .. ": " .. (recipe.designWhere or ("выучи " .. prof.trainerText)) .. "."
+      if verify then
+        d.todo = "Открой окно ювелирного дела (проверить рецепты): " .. recipe.name .. "."
+      end
       if C.TradeSkillOpen(prof) then
         -- The window is open, so the recipe list is authoritative.
         local idx = C.FindRecipe(spell)
         if idx then
           d.click = "craft"
-          d.label = "ЛКМ: сделать " .. recipe.name .. " ×" .. tostring(needed)
-          d.todo = "Сделай «" .. recipe.name .. "» ×" .. tostring(needed) .. " (до навыка " .. tostring(part and part.to or step.step.to) .. ")."
+          d.label = "ЛКМ: сделать " .. recipe.name .. " x" .. tostring(needed)
+          d.todo = "Сделай " .. recipe.name .. " x" .. tostring(needed) .. " (до навыка " .. tostring(part and part.to or step.step.to) .. ")."
         end
       end
       return d
     end
     if C.TradeSkillOpen(prof) then
       d.click = "craft"
-      d.label = "ЛКМ: сделать " .. recipe.name .. " ×" .. tostring(needed)
+      d.label = "ЛКМ: сделать " .. recipe.name .. " x" .. tostring(needed)
     else
-      d.label = "Открой окно профессии: сделать " .. recipe.name .. " ×" .. tostring(needed)
+      d.label = "Открой окно профессии: сделать " .. recipe.name .. " x" .. tostring(needed)
     end
-    d.todo = "Сделай «" .. recipe.name .. "» ×" .. tostring(needed) .. " (до навыка " .. tostring(step.step.to) .. ")."
+    d.todo = "Сделай " .. recipe.name .. " x" .. tostring(needed) .. " (до навыка " .. tostring(step.step.to) .. ")."
     return d
   end
 
@@ -173,8 +179,81 @@ end
 local function fmtHave(plan, id)
   local b = plan.bags[id] or 0
   local k = plan.bank[id] or 0
-  if k > 0 then return b .. "+" .. k .. "б" end
-  return tostring(b)
+  local m = plan.mail and plan.mail[id] or 0
+  local s = tostring(b)
+  if k > 0 then s = s .. "+" .. k .. "б" end
+  if m > 0 then s = s .. ", на почте: " .. m end
+  return s
+end
+
+-- Mail takes priority when the mailbox is open, and reminds the player to collect
+-- purchased items instead of buying them again.
+function UI.MailDecision(d, plan)
+  local M = VP.Mail
+  if not M then return d end
+  local A, C = VP.Auction, VP.Craft
+  if A.IsOpen() and M.HasPending() and (d.click == "search" or d.click == "buy") then
+    return { click = "wait", label = "Жду подтверждения покупки", todo = "Жду подтверждения покупки на аукционе." }
+  end
+
+  -- Count only mail that the current step needs.
+  local n = 0
+  if plan.current and plan.current.gross then
+    for id, c in pairs(plan.mail or {}) do
+      if (plan.current.gross[id] or 0) > 0 then n = n + c end
+    end
+  end
+  if M.IsOpen() then
+    local e = M.NextAttachment()
+    if e then
+      local total = math.max(n, plan.mailTotal or 0)
+      return { click = "mail", label = "ЛКМ: забрать с почты " .. e.name .. " x" .. e.count,
+        todo = "На почте материалов: " .. total .. " шт. Забирай их левым кликом." }
+    end
+  end
+  if n > 0 then
+    if d.click == "sell" or plan.state == "learn" then return d end
+    if plan.rankNeeded or d.click == "learn" then return d end
+    if C.TrainerOpen() and C.NextTrainerService(plan) then return d end
+    if d.click == "craft" then
+      local spell = C.TargetRecipe(plan)
+      local recipe = spell and plan.prof.recipes[spell]
+      local can = recipe ~= nil
+      if recipe then
+        for _, rg in ipairs(recipe.reagents) do
+          local have = (plan.bags[rg[1]] or 0) - ((plan.prof.reserve or {})[rg[1]] or 0)
+          if have < rg[2] then can = false end
+        end
+      end
+      if can then return d end
+    end
+    local buy = UI.NextBuy(plan)
+    if A.IsOpen() and buy then
+      -- Continue buying what is still missing; tooltip shows the mail.
+      return d
+    end
+    if not buy then
+      if not plan.owned then return d end
+      -- If bags already contain everything needed for the remaining current step,
+      -- mail is likely for later steps or surplus.
+      local missingBags = false
+      for id, need in pairs(plan.current.gross) do
+        local have = (plan.bags[id] or 0) + (plan.bank[id] or 0) - ((plan.prof.reserve or {})[id] or 0)
+        if have < need and (plan.mail[id] or 0) > 0 then missingBags = true end
+      end
+      if not missingBags and C.TradeSkillOpen(plan.prof) == false and d.click == "window" then
+        -- Preserve recipe/trainer guidance when there is nothing to collect for this step.
+        return d
+      end
+      if not missingBags then return d end
+      return { click = "window", label = "Всё куплено - забери с почты (" .. n .. " шт.)",
+        todo = "Всё нужное для этого шага есть. Забери с почты материалы: " .. n .. " шт." }
+    end
+    local name = VP.Planner.ItemName(plan.prof, buy.id)
+    return { click = "window", label = "Забери с почты (" .. n .. " шт.)\nЕщё купить: " .. name .. " x" .. buy.count,
+      todo = "Забери с почты материалы: " .. n .. " шт. Ещё нужно купить: " .. name .. " x" .. buy.count .. "." }
+  end
+  return d
 end
 
 function VP.Refresh()
@@ -182,6 +261,7 @@ function VP.Refresh()
   local db = VP.InitDB()
   local prof = VP.professions[db.prof] or VP.professions.jc
   if VP.Craft.TradeSkillOpen(prof) then VP.Planner.CacheTradeSkill(prof) end
+  if VP.Recipes and VP.Craft.TrainerOpen() then VP.Recipes.ScanTrainer(false) end
   local plan = VP.Planner.Build(prof.key)
   VP.plan = plan
 
@@ -204,17 +284,45 @@ function VP.Refresh()
       d.label = d.label .. ", за раз до " .. VP.Sell.MAX_PER_CLICK .. " стопок"
     end
   end
+  d = UI.MailDecision(d, plan)
   VP.decision = d
   UI.UpdateLauncher(d, plan)
   if UI.window and UI.window:IsShown() then UI.UpdateWindow(d, plan) end
-  UI.UpdatePanels(d, plan)
+  if UI.RefreshLauncherTooltip then UI.RefreshLauncherTooltip() end
 end
 
 -- Perform the decided action. Only called from OnClick handlers.
+-- Temporary on-screen hint. Left-click never opens the main window.
+function UI.ShowHint(text)
+  text = VP.Clean(text or "VibeProf")
+  if not UI.hint then
+    local f = CreateFrame("Frame", "VibeProfHint", UIParent)
+    f:SetSize(600, 80)
+    f:SetPoint("CENTER", UIParent, "CENTER", 0, 180)
+    f:SetFrameStrata("HIGH")
+    f:EnableMouse(false)
+    local fs = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    fs:SetPoint("CENTER", f, "CENTER", 0, 0)
+    fs:SetWidth(600)
+    fs:SetJustifyH("CENTER")
+    fs:SetTextColor(1, 0.82, 0)
+    f.text = fs
+    f:SetScript("OnUpdate", function(self, elapsed)
+      self.remaining = (self.remaining or 0) - (elapsed or 0)
+      if self.remaining <= 0 or not VP.IsActive() then self:Hide() end
+    end)
+    UI.hint = f
+  end
+  local f = UI.hint
+  f.text:SetText(text)
+  f.remaining = 2.5
+  f:Show()
+end
+
 function UI.Perform(d)
   if not VP.IsActive() then return end
   local plan = VP.plan
-  if not d or not plan then UI.ToggleWindow(); return end
+  if not d or not plan then UI.ShowHint("VibeProf: сейчас нет доступного действия"); return end
   local prof = plan.prof
   local msg
   if d.click == "search" then
@@ -229,8 +337,14 @@ function UI.Perform(d)
     msg = VP.Craft.Learn(plan)
   elseif d.click == "sell" then
     msg = VP.Sell.Sell(plan)
+  elseif d.click == "mail" then
+    msg = VP.Mail.TakeOne()
+  elseif d.click == "wait" then
+    UI.ShowHint(d.label or "Жду подтверждения покупки")
   else
-    UI.ToggleWindow()
+    local text = d.label or d.todo or "VibeProf"
+    if plan and UI.LauncherText then text = UI.LauncherText(d, plan) end
+    UI.ShowHint(text)
   end
   if msg then VP.Print(msg) end
   VP.RequestUpdate()
@@ -432,51 +546,7 @@ function UI.SetLauncherText(text)
   UI.AnchorLabel()
 end
 
--- Fill the launcher tooltip. Called on hover and refreshed while hovering.
-function UI.ShowLauncherTooltip(self)
-  if not VP.IsActive() then return end
-  self = self or UI.button
-  if not self then return end
-  if UI.button and UI.button.label and UI.button.label.side == "LEFT" then
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-  else
-    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-  end
-  GameTooltip:AddLine("VibeProf", 1, 0.7, 0.28)
-  local plan, d = VP.plan, VP.decision
-  if plan then
-    if plan.learned then
-      GameTooltip:AddLine(plan.prof.name .. ": " .. plan.skill .. "/" .. plan.maxRank, 1, 1, 1)
-    else
-      GameTooltip:AddLine(plan.prof.name .. " не изучено", 1, 1, 1)
-    end
-    if d and d.label then GameTooltip:AddLine(d.label, 1, 0.82, 0, true) end
-    if d and d.todo and d.todo ~= "" then GameTooltip:AddLine(d.todo, 1, 1, 1, true) end
-    local ctx = UI.ContextLines(d, plan)
-    for _, l in ipairs(ctx) do GameTooltip:AddLine(l, 1, 1, 1, true) end
-    if not VP.Auction.IsOpen() then
-      if VP.Auction.status and d and (d.click == "search" or d.click == "buy") then
-        GameTooltip:AddLine(VP.Auction.status, 1, 0.82, 0, true)
-      end
-      if VP.Auction.spent > 0 then
-        GameTooltip:AddLine("Потрачено на аукционе за сессию: " .. VP.Money(VP.Auction.spent), 1, 1, 1)
-      end
-    end
-    if VP.Sell and (VP.Sell.IsOpen() or (plan.sellList and #plan.sellList > 0)) then
-      GameTooltip:AddLine("Продажа торговцу:", 1, 0.7, 0.28)
-      if plan.sellList and #plan.sellList > 0 then
-        for _, e in ipairs(plan.sellList) do
-          GameTooltip:AddLine("  " .. e.name .. " ×" .. e.count .. " — " .. VP.Money(e.total), 1, 1, 1)
-        end
-        GameTooltip:AddLine("Всего: " .. plan.sellItems .. " шт., ~" .. VP.Money(plan.sellValue), 1, 1, 1)
-      else
-        GameTooltip:AddLine("Нечего продавать из вещей от прокачки.", 1, 1, 1)
-      end
-    end
-  end
-  GameTooltip:AddLine("ПКМ: открыть окно. Перетащить: переместить.", 0.7, 0.7, 0.7)
-  GameTooltip:Show()
-end
+-- Tooltip is implemented in Tooltip.lua.
 
 -- Launcher created below.
 
@@ -547,11 +617,17 @@ function UI.CreateButton()
   end)
   btn:SetScript("OnEnter", function(self)
     self.hovered = true
+    if VP.IsActive() then VP.Refresh() end
     UI.ShowLauncherTooltip(self)
   end)
   btn:SetScript("OnLeave", function(self)
+    if UI.HideLauncherTooltip then UI.HideLauncherTooltip() end
     self.hovered = false
     GameTooltip:Hide()
+  end)
+  btn:SetScript("OnHide", function(self)
+    if UI.HideLauncherTooltip and self.hovered then UI.HideLauncherTooltip() end
+    self.hovered = false
   end)
 
   applyPos(btn, db.button, DEFAULT_BUTTON)
@@ -590,7 +666,7 @@ function UI.LauncherText(d, plan)
   end
   if d and d.click == "sell" and plan.sellList and #plan.sellList > 0 then
     local first = plan.sellList[1]
-    local second = first.name .. " ×" .. first.count
+    local second = first.name .. " x" .. first.count
     if #plan.sellList > 1 then second = second .. " и ещё " .. (#plan.sellList - 1) end
     return "ЛКМ: продать " .. plan.sellItems .. " вещей от прокачки\n~" .. VP.Money(plan.sellValue) .. ": " .. second
   end
@@ -600,8 +676,7 @@ end
 function UI.UpdateLauncher(d, plan)
   local btn = UI.button
   if not btn then return end
-  UI.SetLauncherText(UI.LauncherText(d, plan))
-  if btn.hovered then UI.ShowLauncherTooltip(btn) end
+  UI.SetLauncherText(VP.Clean(UI.LauncherText(d, plan)))
 end
 
 -- Main window ---------------------------------------------------------------
@@ -617,7 +692,7 @@ function UI.CreateWindow()
   if UI.window then return UI.window end
   local db = VP.InitDB()
   local f = CreateFrame("Frame", "VibeProfFrame", UIParent)
-  f:SetSize(420, 540)
+  f:SetSize(560, 560)
   f:SetFrameStrata("HIGH")
   f:SetToplevel(true)
   f:SetMovable(true)
@@ -637,12 +712,33 @@ function UI.CreateWindow()
   local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
   close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -2)
 
-  local body = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  body:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -30)
-  body:SetPoint("RIGHT", f, "RIGHT", -12, 0)
+  local scroll = CreateFrame("ScrollFrame", "VibeProfScrollFrame", f)
+  scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -30)
+  scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 50)
+  local child = CreateFrame("Frame", nil, scroll)
+  child:SetSize(536, 480)
+  scroll:SetScrollChild(child)
+  scroll:EnableMouseWheel(true)
+  f.scroll = scroll
+  f.child = child
+  f.offset = 0
+  scroll:SetScript("OnMouseWheel", function(self, delta)
+    UI.ScrollWindow((f.offset or 0) - (delta or 0) * 42)
+  end)
+
+  local hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  hint:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 36)
+  hint:SetText("")
+  f.scrollHint = hint
+
+  local body = child:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  body:SetPoint("TOPLEFT", child, "TOPLEFT", 0, 0)
+  body:SetWidth(536)
   body:SetJustifyH("LEFT")
   body:SetJustifyV("TOP")
   f.body = body
+  f.blocks = { body }
+  f.grid = {}
 
   local act = makeButton(f, "Действие", 150, 22)
   act:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 10, 10)
@@ -672,26 +768,151 @@ local function stepName(sp)
   return table.concat(names, " + ")
 end
 
-local function listText(plan, list, title)
-  local rows = buyListSorted(plan, list)
-  if #rows == 0 then return title .. ": ничего\n" end
-  local s = title .. ":\n"
-  local sum = 0
-  local unknown = false
-  for _, r in ipairs(rows) do
-    local price = VP.Planner.Price(plan.prof, r.id)
-    local ptxt
-    if price then
-      sum = sum + price * r.count
-      ptxt = VP.Money(price) .. "/шт"
-    else
-      unknown = true
-      ptxt = "цена ?"
-    end
-    s = s .. "  " .. VP.Planner.ItemName(plan.prof, r.id) .. ": докупить " .. r.count .. " (есть " .. fmtHave(plan, r.id) .. "), " .. ptxt .. "\n"
+local CONTENT_W = 536
+local COLS = {
+  { title = "Материал", x = 0,   w = 210, align = "LEFT" },
+  { title = "нужно",    x = 210, w = 46,  align = "CENTER" },
+  { title = "есть",     x = 256, w = 42,  align = "CENTER" },
+  { title = "на почте", x = 298, w = 68,  align = "CENTER" },
+  { title = "купить",   x = 366, w = 56,  align = "CENTER" },
+  { title = "цена/шт",  x = 424, w = 112, align = "LEFT" },
+}
+
+local function tableRows(plan, total)
+  local out = {}
+  if not VP.Tooltip then return out end
+  for _, r in ipairs(VP.Tooltip.MaterialRows(plan, total)) do
+    if not r.crafted then out[#out + 1] = r end
   end
-  s = s .. "  Примерно: " .. VP.Money(sum) .. (unknown and " + ?" or "") .. "\n"
-  return s
+  return out
+end
+
+function UI.ScrollWindow(offset)
+  local f = UI.window
+  if not f then return end
+  local max = math.max(0, (f.contentHeight or 0) - (f.viewHeight or 480))
+  offset = math.max(0, math.min(max, tonumber(offset) or 0))
+  f.offset = offset
+  f.scroll:SetVerticalScroll(offset)
+end
+
+local function heightOf(fs, text)
+  local h = fs.GetStringHeight and fs:GetStringHeight()
+  if type(h) == "number" and h > 0 then return h end
+  local width = fs._w or CONTENT_W
+  local lines = 0
+  for line in ((text or "") .. "\n"):gmatch("(.-)\n") do
+    local plain = line:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    local n = #utf8chars(plain)
+    lines = lines + math.max(1, math.ceil(n * 6 / math.max(20, width)))
+  end
+  return lines * 13
+end
+
+local function layoutWindow(f, content, tables)
+  local y = 0
+  local blocks, cells = 0, 0
+
+  local function textBlock(text)
+    text = VP.Clean(text):gsub("^\n+", ""):gsub("\n+$", "")
+    if text == "" then return end
+    blocks = blocks + 1
+    local fs = f.blocks[blocks]
+    if not fs then
+      fs = f.child:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+      fs:SetJustifyH("LEFT")
+      fs:SetJustifyV("TOP")
+      fs:SetWidth(CONTENT_W)
+      f.blocks[blocks] = fs
+    end
+    fs:ClearAllPoints()
+    fs:SetPoint("TOPLEFT", f.child, "TOPLEFT", 0, -y)
+    fs:SetWidth(CONTENT_W)
+    fs._w = CONTENT_W
+    fs:SetText(text)
+    fs:Show()
+    y = y + heightOf(fs, text) + 10
+  end
+
+  local function tableRow(values)
+    local rowH = 13
+    for c, spec in ipairs(COLS) do
+      cells = cells + 1
+      local fs = f.grid[cells]
+      if not fs then
+        fs = f.child:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        f.grid[cells] = fs
+      end
+      local value = VP.Clean(values[c] or "")
+      fs:ClearAllPoints()
+      fs:SetPoint("TOPLEFT", f.child, "TOPLEFT", spec.x, -y)
+      fs:SetWidth(spec.w - 3)
+      fs._w = spec.w - 3
+      fs:SetJustifyH(spec.align)
+      fs:SetJustifyV("TOP")
+      fs:SetText(value)
+      fs:Show()
+      rowH = math.max(rowH, heightOf(fs, value))
+    end
+    f.renderedRows = f.renderedRows + 1
+    y = y + rowH + 3
+  end
+
+  f.renderedRows = 0
+  local plain = {}
+  local pos = 1
+  while pos <= #content do
+    local a, b, key = content:find("\1(%w+)\1", pos)
+    local chunk = content:sub(pos, a and (a - 1) or #content)
+    textBlock(chunk)
+    plain[#plain + 1] = chunk
+    if not a then break end
+    local t = tables[key]
+    if t then
+      local header = {}
+      for c, spec in ipairs(COLS) do header[c] = "|cffffd100" .. spec.title .. "|r" end
+      if #t.rows > 0 then
+        -- Keep the heading directly attached to its table.
+        y = math.max(0, y - 7)
+        tableRow(header)
+        for _, r in ipairs(t.rows) do
+          local c = VP.Tooltip.RowColor(r)
+          local function v(x) return c .. tostring(x) .. "|r" end
+          local price = r.price and (VP.Money(r.price)) or "цена ?"
+          tableRow({ v(r.name), v(r.need), v(r.have), v(r.mail), v(r.buy), price })
+          plain[#plain + 1] = VP.Tooltip.RowText(r, true) .. "\n"
+        end
+        local sum, unknown = 0, false
+        for _, r in ipairs(t.rows) do
+          if r.buy > 0 then
+            if r.price then sum = sum + r.price * r.buy else unknown = true end
+          end
+        end
+        local foot = "  Примерно: " .. VP.Money(sum) .. (unknown and " + ?" or "")
+        textBlock(foot)
+        plain[#plain + 1] = foot .. "\n"
+      else
+        textBlock("  ничего")
+        plain[#plain + 1] = "  ничего\n"
+      end
+    end
+    pos = b + 1
+  end
+  for i = blocks + 1, #f.blocks do f.blocks[i]:Hide() end
+  for i = cells + 1, #f.grid do f.grid[i]:Hide() end
+  f.fullText = VP.Clean(table.concat(plain))
+
+  local screenH = UIParent:GetHeight()
+  if type(screenH) ~= "number" or screenH <= 0 then screenH = 700 end
+  local maxH = math.max(300, math.min(700, screenH - 60))
+  local desired = y + 80
+  local winH = math.min(maxH, math.max(260, desired))
+  f:SetHeight(winH)
+  f.contentHeight = y
+  f.viewHeight = winH - 80
+  f.child:SetHeight(math.max(1, y))
+  UI.ScrollWindow(f.offset or 0)
+  f.scrollHint:SetText(y > f.viewHeight and "Колесо мыши: прокрутка" or "")
 end
 
 function UI.UpdateWindow(d, plan)
@@ -706,7 +927,7 @@ function UI.UpdateWindow(d, plan)
   end
   if plan.current then
     local st = plan.current
-    s = s .. "Шаг " .. st.index .. ": навык " .. st.step.from .. "–" .. st.step.to .. ", " .. stepName(st)
+    s = s .. "Шаг " .. st.index .. ": навык " .. st.step.from .. "-" .. st.step.to .. ", " .. stepName(st)
     if #st.step.options > 1 then
       s = s .. "  |cffaaaaaa(вариант " .. st.optionIndex .. "/" .. #st.step.options .. (st.reason == "manual" and ", выбран" or ", авто") .. ")|r"
     end
@@ -724,28 +945,32 @@ function UI.UpdateWindow(d, plan)
   elseif VP.Auction.status then
     s = s .. "|cffffd100Аукцион:|r " .. VP.Auction.status .. "\n"
   end
-  s = s .. "\n" .. listText(plan, plan.buyNow, "|cffffd100Купить для этого шага|r ")
-  s = s .. "\n" .. listText(plan, plan.buyTotal, "|cffffd100Купить до " .. prof.target .. "|r")
+  local tables = {
+    now = { rows = tableRows(plan, false) },
+    total = { rows = tableRows(plan, true) },
+  }
+  s = s .. "\n|cffffd100Материалы для этого шага|r\n\1now\1"
+  s = s .. "\n|cffffd100Материалы до " .. prof.target .. "|r\n\1total\1"
   if plan.extraCrafts then
     for id, n in pairs(plan.extraCrafts) do
-      if n > 0 then s = s .. "Дополнительно сделать: " .. VP.Planner.ItemName(prof, id) .. " ×" .. n .. "\n" end
+      if n > 0 then s = s .. "Дополнительно сделать: " .. VP.Planner.ItemName(prof, id) .. " x" .. n .. "\n" end
     end
   end
   if plan.next then
-    s = s .. "\n|cffffd100Дальше:|r шаг " .. plan.next.index .. " (" .. plan.next.step.from .. "–" .. plan.next.step.to .. "): " .. stepName(plan.next) .. "\n"
+    s = s .. "\n|cffffd100Дальше:|r шаг " .. plan.next.index .. " (" .. plan.next.step.from .. "-" .. plan.next.step.to .. "): " .. stepName(plan.next) .. "\n"
   end
   if (prof.tool) and (plan.owned[prof.tool] or 0) == 0 then
     s = s .. "\n|cffff4040Нет предмета:|r " .. VP.Planner.ItemName(prof, prof.tool) .. " (продаёт торговец товаров для ювелиров)\n"
   end
   if plan.bankCachedAt then
-    s = s .. "\n|cff888888Банк учтён по последнему открытию (+Nб).|r"
+    s = s .. "\n|cff888888Есть = сумки + банк. Банк учтён по последнему открытию.|r"
   else
     s = s .. "\n|cff888888Банк ещё не открывался: вещи в банке не учтены.|r"
   end
   s = s .. "\n|cffffd100Можно продать торговцу|r (готовые вещи от прокачки):\n"
   if plan.sellList and #plan.sellList > 0 then
     for _, e in ipairs(plan.sellList) do
-      s = s .. "  " .. e.name .. " ×" .. e.count .. "  " .. VP.Money(e.total) .. "\n"
+      s = s .. "  " .. e.name .. " x" .. e.count .. "  " .. VP.Money(e.total) .. "\n"
     end
     s = s .. "  Всего: " .. plan.sellItems .. " шт. примерно за " .. VP.Money(plan.sellValue) .. "\n"
   else
@@ -754,8 +979,14 @@ function UI.UpdateWindow(d, plan)
   if VP.Auction.spent > 0 then
     s = s .. "\n|cff888888Потрачено на аукционе: " .. VP.Money(VP.Auction.spent) .. "|r"
   end
-  f.body:SetText(s)
-  f.act:SetText(d.click == "window" and "Обновить" or (d.label:gsub("^ЛКМ: ", ""):sub(1, 40)))
+  layoutWindow(f, s, tables)
+  local action = VP.Clean((d.label or ""):gsub("^ЛКМ: ", ""):gsub("\n", " "))
+  local ac = utf8chars(action)
+  if #ac > 20 then
+    for i = #ac, 21, -1 do ac[i] = nil end
+    action = table.concat(ac) .. "..."
+  end
+  f.act:SetText(d.click == "window" and "Подсказка" or action)
   if plan.current and #plan.current.step.options > 1 then f.alt:Show() else f.alt:Hide() end
 end
 
@@ -772,63 +1003,19 @@ function UI.ToggleWindow()
   if f:IsShown() then f:Hide() else UI.ShowWindow() end
 end
 
--- Side panels ---------------------------------------------------------------
-
-local function makePanel(name, anchor, title)
-  local p = CreateFrame("Frame", name, UIParent)
-  p:SetSize(250, 92)
-  p:SetFrameStrata("HIGH")
-  backdrop(p, 0.92)
-  p:SetPoint("TOPLEFT", anchor, "TOPRIGHT", 4, -10)
-  local t = p:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  t:SetPoint("TOPLEFT", p, "TOPLEFT", 8, -6)
-  t:SetText(title)
-  local info = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  info:SetPoint("TOPLEFT", t, "BOTTOMLEFT", 0, -4)
-  info:SetPoint("RIGHT", p, "RIGHT", -8, 0)
-  info:SetJustifyH("LEFT")
-  p.info = info
-  local b = makeButton(p, "Действие", 110, 22)
-  b:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", 8, 8)
-  b:SetScript("OnClick", function() UI.Perform(VP.decision) end)
-  p.btn = b
-  p:Hide()
-  return p
-end
-
-function UI.UpdatePanels(d, plan)
-  if VP.Craft.TradeSkillOpen(plan.prof) and TradeSkillFrame then
-    if not UI.tsPanel then UI.tsPanel = makePanel("VibeProfTSPanel", TradeSkillFrame, "|cffffb347VibeProf|r - профессия") end
-    local p = UI.tsPanel
-    p.info:SetText(d.todo or "")
-    p.btn:SetText(d.click == "craft" and "Сделать" or "Окно")
-    p:Show()
-  elseif UI.tsPanel then
-    UI.tsPanel:Hide()
-  end
-
-  if VP.Craft.TrainerOpen() and ClassTrainerFrame then
-    if not UI.trPanel then UI.trPanel = makePanel("VibeProfTrainerPanel", ClassTrainerFrame, "|cffffb347VibeProf|r - тренер") end
-    local p = UI.trPanel
-    p.info:SetText(d.todo or "")
-    p.btn:SetText(d.click == "learn" and "Выучить нужное" or "Окно")
-    p:Show()
-  elseif UI.trPanel then
-    UI.trPanel:Hide()
-  end
-
-end
-
 -- State ---------------------------------------------------------------------
 
 function UI.ApplyState()
   local db = VP.InitDB()
   local active = VP.IsActive()
   if not active then
-    if UI.button then UI.button.hovered = false; UI.button:Hide() end
+    if UI.hint then UI.hint:Hide() end
+    if UI.button then
+      if UI.HideLauncherTooltip and UI.button.hovered then UI.HideLauncherTooltip() end
+      UI.button.hovered = false
+      UI.button:Hide()
+    end
     if UI.window then UI.window:Hide() end
-    if UI.tsPanel then UI.tsPanel:Hide() end
-    if UI.trPanel then UI.trPanel:Hide() end
     return
   end
   if not UI.button then

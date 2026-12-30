@@ -22,7 +22,11 @@ local function newRegion(kind, name)
   methods.IsEventRegistered = function(self, e) return self._events[e] or false end
   methods.CreateTexture = function() return newRegion("tex") end
   methods.CreateFontString = function() return newRegion("fs") end
-  setmetatable(methods, { __index = function() return function() end end })
+  setmetatable(methods, { __index = function(_, k)
+    -- Only WoW widget methods are stubbed; unknown data fields are nil as in game.
+    if type(k) == "string" and k:match("^[A-Z]") then return function() end end
+    return nil
+  end })
   setmetatable(r, { __index = methods })
   if name then _G[name] = r end
   table.insert(frames, r)
@@ -102,9 +106,43 @@ function MOCK.tick(dt)
   if f._shown and f._scripts.OnUpdate then f._scripts.OnUpdate(f, dt or 1) end
 end
 function MOCK.load()
-  for _, file in ipairs({ "Core.lua", "Data_JC.lua", "Planner.lua", "Auction.lua", "Craft.lua", "Sell.lua", "UI.lua" }) do
+  for _, file in ipairs({ "Core.lua", "Data_JC.lua", "Mail.lua", "Planner.lua", "Auction.lua", "Craft.lua", "Recipes.lua", "Sell.lua", "UI.lua", "Tooltip.lua" }) do
     assert(loadfile(file))()
   end
   MOCK.fire("ADDON_LOADED", "VibeProf")
   MOCK.fire("PLAYER_LOGIN")
+end
+
+-- Mailbox mock
+MOCK.mail = {} -- { { cod=, items={ {id=,count=}, ... } } }
+MOCK.taken = {}
+function GetInboxNumItems() return #MOCK.mail, #MOCK.mail end
+function GetInboxHeaderInfo(i)
+  local m = MOCK.mail[i]
+  if not m then return end
+  return nil, nil, "Аукцион", "Покупка", 0, m.cod or 0, 30, #m.items > 0
+end
+function GetInboxItem(i, a)
+  local m = MOCK.mail[i]
+  local it = m and m.items[a]
+  if not it then return end
+  local prof = VibeProf and VibeProf.professions.jc
+  local name = MOCK.itemNames[it.id] or (prof and prof.items[it.id]) or ("item:" .. it.id)
+  return name, "tex", it.count, 1, true
+end
+function GetInboxItemLink(i, a)
+  local m = MOCK.mail[i]
+  local it = m and m.items[a]
+  if it then return "|Hitem:" .. it.id .. ":0|h[x]|h" end
+end
+function TakeInboxItem(i, a)
+  local it = MOCK.mail[i].items[a]
+  table.insert(MOCK.taken, { id = it.id, count = it.count })
+  if MOCK.deferMail then return end
+  MOCK.mail[i].items[a] = false
+  local b = MOCK.bags[0] or {}
+  MOCK.bags[0] = b
+  b[#b + 1] = { id = it.id, count = it.count }
+  MOCK.fire("MAIL_INBOX_UPDATE")
+  MOCK.fire("BAG_UPDATE", 0)
 end

@@ -136,8 +136,11 @@ A.results = A.Scan(prof, 2840, 110)
 MOCK.auctions[4] = { id = 818, name = "Тигровый глаз", count = 5, buyout = 100 }
 -- After change the scan picks a different lot, so simulate stale index by direct check:
 local before = #MOCK.bids
+VP.Mail.DiscardPending()
 A.Buy(prof, 110)
 check(#MOCK.bids == before + 1 and MOCK.bids[#MOCK.bids].i ~= 4, "changed lot at index 4 is not bought")
+
+VP.Mail.DiscardPending()
 
 -- No reference price -> confirmation required
 AUCTIONATOR_PRICE_DATABASE = nil
@@ -150,6 +153,8 @@ ok = A.Buy(prof, 110)
 check(ok and #MOCK.bids == before + 1, "second click confirms")
 
 -- Dormancy in raid
+VP.Mail.DiscardPending()
+VP.db.mail = {}
 MOCK.instance = "raid"
 MOCK.fire("ZONE_CHANGED_NEW_AREA")
 check(VP.dormant, "dormant in raid")

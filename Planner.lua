@@ -83,7 +83,19 @@ function P.GetInventory()
   local total = {}
   for id, n in pairs(bags) do total[id] = (total[id] or 0) + n end
   for id, n in pairs(bank) do total[id] = (total[id] or 0) + n end
-  return bags, bank, total
+  local storedMail = VP.Mail and VP.Mail.Counts() or {}
+  local mail = {}
+  for id, n in pairs(storedMail) do mail[id] = n end
+  -- Attachments already removed from the inbox but not yet visible in bags.
+  if VP.Mail and VP.Mail.IsOpen() and VP.Mail.credited then
+    for id, n in pairs(VP.Mail.credited) do
+      if n > 0 then mail[id] = (mail[id] or 0) + n end
+    end
+  end
+  for id, n in pairs(mail) do
+    if (tonumber(n) or 0) > 0 then total[id] = (total[id] or 0) + n end
+  end
+  return bags, bank, total, mail
 end
 
 -- Profession skill ----------------------------------------------------------
@@ -306,8 +318,16 @@ function P.Build(profKey)
   local plan = { prof = prof, steps = {}, buyNow = {}, buyTotal = {}, notes = {} }
   local learned, skill, maxRank = P.GetSkill(prof)
   plan.learned, plan.skill, plan.maxRank = learned, skill, maxRank
-  local bags, bank, owned = P.GetInventory()
+  local bags, bank, owned, mail = P.GetInventory()
   plan.bags, plan.bank, plan.owned = bags, bank, owned
+  plan.mail = {}
+  plan.mailTotal = 0
+  for id, n in pairs(mail or {}) do
+    if (tonumber(n) or 0) > 0 then
+      plan.mail[id] = n
+      plan.mailTotal = plan.mailTotal + n
+    end
+  end
   local db = VP.InitDB()
   plan.bankCachedAt = db.bank and db.bank.updatedAt or nil
 
@@ -369,7 +389,8 @@ function P.Build(profKey)
   -- Pass 2: consume reagents in route order; missing crafted intermediates are crafted extra.
   local buy = {}
   local extraCrafts = {}
-  local function need(id, count, buyList)
+  local function need(id, count, buyList, gross)
+    if count > 0 then gross[id] = (gross[id] or 0) + count end
     local have = stock[id] or 0
     local use = math.min(have, count)
     stock[id] = have - use
@@ -379,7 +400,7 @@ function P.Build(profKey)
     if spell then
       extraCrafts[id] = (extraCrafts[id] or 0) + missing
       local r = prof.recipes[spell]
-      for _, rg in ipairs(r.reagents) do need(rg[1], rg[2] * missing, buyList) end
+      for _, rg in ipairs(r.reagents) do need(rg[1], rg[2] * missing, buyList, gross) end
     else
       buyList[id] = (buyList[id] or 0) + missing
     end
@@ -387,15 +408,19 @@ function P.Build(profKey)
 
   for idx, sp in ipairs(stepPlans) do
     sp.buy = {}
+    sp.gross = {}
     for _, part in ipairs(sp.parts) do
       for _, rg in ipairs(part.recipe.reagents) do
-        need(rg[1], rg[2] * part.crafts, sp.buy)
+        need(rg[1], rg[2] * part.crafts, sp.buy, sp.gross)
       end
       -- Design recipe not known: the design has to be obtained.
       local r = part.recipe
       if r.design and part.crafts > 0 and P.KnowsRecipe(prof, part.spell) == nil and (owned[r.design] or 0) == 0 then
         sp.buy[r.design] = (sp.buy[r.design] or 0) + 1
+        sp.gross[r.design] = 1
         sp.designNeeded = r
+      elseif r.design and part.crafts > 0 and (owned[r.design] or 0) > 0 and P.KnowsRecipe(prof, part.spell) == nil then
+        sp.gross[r.design] = 1
       end
     end
     for id, n in pairs(sp.buy) do buy[id] = (buy[id] or 0) + n end
@@ -404,6 +429,10 @@ function P.Build(profKey)
   end
   plan.buyTotal = buy
   plan.extraCrafts = extraCrafts
+  plan.grossTotal = {}
+  for _, sp in ipairs(stepPlans) do
+    for id, n in pairs(sp.gross) do plan.grossTotal[id] = (plan.grossTotal[id] or 0) + n end
+  end
 
   -- Current step = first remaining step.
   plan.current = plan.steps[1]

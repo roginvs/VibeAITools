@@ -146,13 +146,17 @@ end
 -- Buy the cheapest valid lot (call only from a click handler).
 -- Returns true if a purchase was placed.
 function A.Buy(prof, needed)
+  if VP.Mail and VP.Mail.HasPending() then
+    A.status = "Жду подтверждения предыдущей покупки."
+    return false
+  end
   if not A.results or #A.results == 0 then return false end
   -- Re-scan: indices may have changed since the last scan.
   local lots = A.Scan(prof, A.itemID, needed)
   A.results = lots
   local lot = lots[1]
   if not lot then
-    A.status = "Подходящих лотов больше нет, нажми «Найти»."
+    A.status = "Подходящих лотов больше нет, нажми Найти."
     return false
   end
   -- Verify the lot at that index is still the same item, count and buyout.
@@ -183,11 +187,12 @@ function A.Buy(prof, needed)
     return false
   end
   A.confirm = nil
+  if VP.Mail then VP.Mail.BeginPurchase(A.itemID, lot) end
   PlaceAuctionBid("list", lot.index, lot.buyout)
   A.spent = A.spent + lot.buyout
   A.bought[A.itemID] = (A.bought[A.itemID] or 0) + lot.count
   A.lastBuy = { name = lot.name, count = lot.count, buyout = lot.buyout }
-  A.status = "Куплено: " .. lot.name .. " ×" .. lot.count .. " за " .. VP.Money(lot.buyout)
+  A.status = "Куплено: " .. lot.name .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
   -- The list is stale after a purchase: next click searches again.
   A.results = nil
   A.requery = true

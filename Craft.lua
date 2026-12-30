@@ -37,21 +37,30 @@ local function expandHeaders()
 end
 
 -- Find recipe index in the open trade skill window. Returns index, colour, numAvailable
-function C.FindRecipe(spell)
-  expandHeaders()
+local function findVisible(spell)
+  local d = VP.InitDB()
+  local prof = VP.professions[d.prof] or VP.professions.jc
   local n = VP.Safe(GetNumTradeSkills) or 0
   for i = 1, n do
-    local _, skillType, numAvailable = VP.Safe(GetTradeSkillInfo, i)
+    local name, skillType, numAvailable = VP.Safe(GetTradeSkillInfo, i)
     if skillType ~= "header" and skillType ~= "subheader" then
       local link = VP.Safe(GetTradeSkillRecipeLink, i)
       local s = type(link) == "string" and (tonumber(link:match("enchant:(%d+)")) or tonumber(link:match("spell:(%d+)")))
-      if not s then
-        -- Fallback: match by created item.
+      if not s and VP.Recipes and prof and name then
+        s = VP.Recipes.TradeSpell(prof, i)
       end
       if s == spell then return i, skillType, tonumber(numAvailable) or 0 end
     end
   end
   return nil
+end
+C.FindVisible = findVisible
+
+function C.FindRecipe(spell)
+  local i, kind, avail = findVisible(spell)
+  if i then return i, kind, avail end
+  expandHeaders()
+  return findVisible(spell)
 end
 
 -- How many crafts are still wanted for this recipe in the current plan.
@@ -100,19 +109,31 @@ function C.DoCraft(plan)
   local spell, needed = C.TargetRecipe(plan)
   if not spell then return "Сейчас крафтить нечего." end
   local recipe = prof.recipes[spell]
-  local index, _, available = C.FindRecipe(spell)
-  if not index then
-    local where = recipe.source == "design" and (recipe.designWhere or "нужен эскиз") or ("выучи у тренера: " .. recipe.name)
-    return "Рецепт «" .. recipe.name .. "» не найден в окне профессии: " .. where .. "."
+  local result
+  local function craftVisible()
+    local index, _, available = findVisible(spell)
+    if not index then return false end
+    if SelectTradeSkill then pcall(SelectTradeSkill, index) end
+    local n = math.min(available or 0, math.max(needed or 0, 0))
+    if n <= 0 then
+      if (available or 0) <= 0 then result = "Не хватает материалов для " .. recipe.name .. "."
+      else result = "Для этого шага " .. recipe.name .. " больше не нужно." end
+      return true
+    end
+    DoTradeSkill(index, n)
+    result = "Делаю: " .. recipe.name .. " x" .. n
+    return true
   end
-  if SelectTradeSkill then pcall(SelectTradeSkill, index) end
-  local n = math.min(available or 0, math.max(needed or 0, 0))
-  if n <= 0 then
-    if (available or 0) <= 0 then return "Не хватает материалов для «" .. recipe.name .. "»." end
-    return "Для этого шага «" .. recipe.name .. "» больше не нужно."
+  expandHeaders()
+  if craftVisible() then return result end
+  -- The recipe may be hidden by the profession window filters.
+  if VP.Recipes then
+    local found = false
+    VP.Recipes.WithAllRecipes(function() found = craftVisible() end)
+    if found then return result end
   end
-  DoTradeSkill(index, n)
-  return "Делаю: " .. recipe.name .. " ×" .. n
+  local where = recipe.source == "design" and (recipe.designWhere or "нужен эскиз") or ("выучи " .. prof.trainerText)
+  return "Рецепт " .. recipe.name .. " не найден в окне профессии: " .. where .. "."
 end
 
 -- Trainer: find next service to learn. Returns index, label
@@ -144,7 +165,15 @@ function C.NextTrainerService(plan)
         else
           match = name == w.name
         end
-        if match then return i, w.label end
+        if match then
+          local already = false
+          if plan.current and not w.rank then
+            for _, p in ipairs(plan.current.parts) do
+              if p.recipe.name == w.name and VP.Planner.KnowsRecipe(prof, p.spell) == true then already = true end
+            end
+          end
+          if not already then return i, w.label end
+        end
       end
     end
   end
@@ -155,5 +184,7 @@ function C.Learn(plan)
   local i, label = C.NextTrainerService(plan)
   if not i then return "У этого тренера сейчас нечего учить по плану." end
   BuyTrainerService(i)
+  if VP.Recipes then VP.Recipes.ScanTrainer(true) end
+  VP.RequestUpdate()
   return "Учу: " .. tostring(label)
 end

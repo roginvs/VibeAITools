@@ -1,0 +1,489 @@
+-- VibeProf - Tooltip
+-- Live progress details for the launcher tooltip and shared material rows.
+
+local VP = _G.VibeProf
+local UI = VP.UI
+local T = {}
+VP.Tooltip = T
+
+local GREEN = "|cff40ff40"
+local YELLOW = "|cffffd100"
+local RED = "|cffff4040"
+local HEAD = "|cffffb347"
+local GREY = "|cffaaaaaa"
+
+local function col(c, s) return c .. tostring(s) .. "|r" end
+
+-- Rows for a set of materials: total needed, owned in bags+bank, in mail, still to buy.
+function T.MaterialRows(plan, total)
+  local rows = {}
+  if not plan then return rows end
+  local gross, buy
+  if total then
+    gross = plan.grossTotal or {}
+    buy = plan.buyTotal or {}
+  elseif plan.current then
+    gross = plan.current.gross or {}
+    buy = plan.buyNow or {}
+  else
+    return rows
+  end
+  local ids = {}
+  for id, n in pairs(gross) do if n > 0 then ids[id] = true end end
+  for id, n in pairs(buy) do if n > 0 then ids[id] = true end end
+  for id in pairs(ids) do
+    local have = (plan.bags[id] or 0) + (plan.bank[id] or 0)
+    local mail = plan.mail and plan.mail[id] or 0
+    local missing = buy[id] or 0
+    local crafted = plan.prof.crafted[id] ~= nil
+    if crafted then
+      local extra = (plan.extraCrafts and plan.extraCrafts[id]) or 0
+      missing = math.min(extra, math.max(0, (gross[id] or 0) - have - mail))
+    end
+    table.insert(rows, {
+      id = id, name = VP.Planner.ItemName(plan.prof, id),
+      need = gross[id] or missing, have = have, mail = mail, buy = missing,
+      crafted = crafted, price = VP.Planner.Price(plan.prof, id),
+    })
+  end
+  table.sort(rows, function(a, b) return a.id < b.id end)
+  return rows
+end
+
+function T.RowColor(r)
+  if r.buy <= 0 then return GREEN end
+  if r.have + r.mail > 0 then return YELLOW end
+  return RED
+end
+
+function T.RowText(r, withPrice)
+  local s = string.format("%s: нужно %d | есть %d | на почте %d | %s %d",
+    r.name, r.need, r.have, r.mail, r.crafted and "сделать" or "купить", r.buy)
+  s = T.RowColor(r) .. s .. "|r"
+  if withPrice and r.buy > 0 and not r.crafted then
+    s = s .. GREY .. " (" .. (r.price and (VP.Money(r.price) .. "/шт") or "цена ?") .. ")|r"
+  end
+  return s
+end
+
+local function sumLine(plan, rows, title)
+  local kinds, units, cost, unknown = 0, 0, 0, false
+  for _, r in ipairs(rows) do
+    if r.buy > 0 and not r.crafted then
+      kinds = kinds + 1
+      units = units + r.buy
+      if r.price then cost = cost + r.price * r.buy else unknown = true end
+    end
+  end
+  if kinds == 0 then return col(GREEN, title .. ": всё есть") end
+  return col(YELLOW, string.format("%s: купить %d шт., видов: %d, ~%s%s",
+    title, units, kinds, VP.Money(cost), unknown and " + неизвестные цены" or ""))
+end
+
+-- Read-only lookup in the trade skill window.
+local function tradeEntry(spell)
+  local n = VP.Safe(GetNumTradeSkills) or 0
+  for i = 1, n do
+    local link = VP.Safe(GetTradeSkillRecipeLink, i)
+    local s = type(link) == "string" and (tonumber(link:match("enchant:(%d+)")) or tonumber(link:match("spell:(%d+)")))
+    if s == spell then
+      local _, kind, avail = VP.Safe(GetTradeSkillInfo, i)
+      return true, tonumber(avail) or 0, kind
+    end
+  end
+  return false, 0, nil
+end
+
+function T.ExpectedSkill(plan, recipe, crafts, live)
+  local s = plan.skill
+  for i = 1, crafts do
+    local c = VP.Planner.ColourAt(recipe, math.floor(s + 1e-6))
+    if i == 1 and live then c = live end
+    s = s + (VP.Planner.GAIN[c] or 0)
+    if plan.maxRank and plan.maxRank > 0 and s >= plan.maxRank then
+      s = plan.maxRank
+      break
+    end
+  end
+  return math.floor(s + 1e-6)
+end
+
+local function recipesText(sp)
+  local names = {}
+  for _, p in ipairs(sp.parts) do table.insert(names, p.recipe.name) end
+  return table.concat(names, " + ")
+end
+
+function T.Context(d, plan)
+  local C, A, S, M = VP.Craft, VP.Auction, VP.Sell, VP.Mail
+  if d and d.click == "sell" then return "vendor" end
+  if d and (d.click == "mail") then return "mail" end
+  if C.TrainerOpen() then return "trainer" end
+  if A.IsOpen() then return "ah" end
+  if S.IsOpen() then return "vendor" end
+  if M and M.IsOpen() then return "mail" end
+  if C.TradeSkillOpen(plan.prof) then return "craft" end
+  return "other"
+end
+
+function T.Build(d, plan)
+  local lines = {}
+  local function add(s) lines[#lines + 1] = s end
+  add(col(HEAD, "VibeProf"))
+  if not plan then
+    add(col(GREY, "ЛКМ: окно / ПКМ: окно"))
+    return lines
+  end
+  local prof, P, A, C = plan.prof, VP.Planner, VP.Auction, VP.Craft
+  local ctx = T.Context(d, plan)
+
+  if plan.learned then
+    add(col(plan.skill >= prof.target and GREEN or YELLOW,
+      prof.name .. ": " .. plan.skill .. "/" .. plan.maxRank))
+  else
+    add(col(RED, prof.name .. ": не изучено"))
+  end
+  if plan.current then
+    local st = plan.current
+    add(col(YELLOW, "Шаг " .. st.index .. " (" .. st.step.from .. "-" .. st.step.to .. "): " .. recipesText(st)))
+    if st.crafts > 0 then
+      add(col(YELLOW, "Осталось сделать: ~" .. st.crafts .. " шт."))
+    else
+      add(col(GREEN, "Осталось сделать: 0"))
+    end
+  elseif plan.state == "done" then
+    add(col(GREEN, "Прокачка до " .. prof.target .. " завершена"))
+  end
+  if plan.next then
+    add(col(GREY, "Дальше (" .. plan.next.step.from .. "-" .. plan.next.step.to .. "): " .. recipesText(plan.next)))
+  elseif plan.current then
+    add(col(GREY, "Дальше: это последний шаг до " .. prof.target))
+  end
+
+  if ctx == "ah" then
+    add(" ")
+    add(col(HEAD, "Аукцион"))
+    local buy = UI.NextBuy(plan)
+    local rows = T.MaterialRows(plan, false)
+    if buy then
+      local name = P.ItemName(prof, buy.id)
+      local bought = A.bought[buy.id] or 0
+      add(col(YELLOW, name))
+      add(col(bought > 0 and YELLOW or RED,
+        string.format("Куплено %d из %d, осталось %d", bought, bought + buy.count, buy.count)))
+      for _, r in ipairs(rows) do
+        if r.id == buy.id then add(T.RowText(r, false)) end
+      end
+      local same = A.itemID == buy.id
+      if same and A.results and A.results[1] then
+        local lot = A.results[1]
+        add(col(GREEN, string.format("Самый дешёвый лот: %d шт. за %s (%s/шт)",
+          lot.count, VP.Money(lot.buyout), VP.Money(lot.unit))))
+      elseif same and A.scanInfo and A.scanInfo.over then
+        local o = A.scanInfo.over
+        add(col(RED, string.format("Самый дешёвый лот дороже потолка: %d шт. за %s (%s/шт)",
+          o.lot.count, VP.Money(o.lot.buyout), VP.Money(o.unit))))
+        add(col(YELLOW, "Поднять потолок: /vibeprof cap " .. math.min(o.needPercent, 1000)))
+      elseif same and A.waiting then
+        add(col(YELLOW, "Идёт поиск..."))
+      else
+        add(col(GREY, "Подходящий лот пока не выбран"))
+      end
+      local cap, ref = A.Cap(prof, buy.id)
+      local pct = VP.InitDB().capPercent or 200
+      if ref then
+        add("Цена Аукционатора: " .. VP.Money(ref) .. "/шт")
+        add("Потолок (" .. pct .. "%): " .. VP.Money(cap) .. "/шт")
+      else
+        add(col(YELLOW, "Цены Аукционатора нет: покупка с подтверждением"))
+      end
+      if same and A.scanInfo then
+        add(col(GREY, string.format("Пропущено лотов: дороже потолка %d, без выкупа %d",
+          A.scanInfo.expensive or 0, A.scanInfo.noBuyout or 0)))
+      end
+      if same and A.confirm then add(col(YELLOW, "Подтверди покупку ещё одним кликом")) end
+      if same and A.status and not (A.scanInfo and A.scanInfo.over) then
+        add(col(GREY, A.status))
+      end
+      local shown = false
+      for _, r in ipairs(rows) do
+        if r.id ~= buy.id then
+          if not shown then add(col(HEAD, "Другие материалы шага")); shown = true end
+          add(T.RowText(r, false))
+        end
+      end
+    else
+      add(col(GREEN, "Для этого шага покупать больше ничего не нужно"))
+      for _, r in ipairs(rows) do add(T.RowText(r, false)) end
+    end
+    add("Потрачено на аукционе за сессию: " .. VP.Money(A.spent))
+
+  elseif ctx == "craft" then
+    add(" ")
+    add(col(HEAD, "Изготовление"))
+    local spell, needed, extraId = C.TargetRecipe(plan)
+    local recipe = spell and prof.recipes[spell]
+    if recipe then
+      add(col(YELLOW, recipe.name .. (extraId and " (дополнительно)" or "")))
+      local found, avail, kind = tradeEntry(spell)
+      local live = ({ optimal = "orange", medium = "medium", easy = "easy", trivial = "trivial" })[kind or ""]
+      local reserve = prof.reserve or {}
+      local fromBags = nil
+      for _, rg in ipairs(recipe.reagents) do
+        local have = math.max(0, (plan.bags[rg[1]] or 0) - (reserve[rg[1]] or 0))
+        local n = math.floor(have / rg[2])
+        if not fromBags or n < fromBags then fromBags = n end
+      end
+      local can = found and avail or 0
+      if not found then can = 0 end
+      needed = needed or 0
+      local n = math.min(can, needed)
+      add(col(can > 0 and GREEN or RED, "Можно сделать сейчас: " .. can)
+        .. col(needed > 0 and YELLOW or GREEN, " | нужно для шага: " .. needed))
+      if not found then
+        if recipe.source == "design" then
+          add(col(RED, recipe.designWhere or "Нужен эскиз"))
+        else
+          add(col(RED, "Рецепт не найден в окне профессии: выучи у тренера или проверь фильтры"))
+        end
+      end
+      local material = {}
+      for _, r in ipairs(T.MaterialRows(plan, false)) do material[r.id] = r end
+      for _, rg in ipairs(recipe.reagents) do
+        local id, per = rg[1], rg[2]
+        local r = material[id]
+        if not r then
+          local have = (plan.bags[id] or 0) + (plan.bank[id] or 0)
+          local mail = plan.mail and plan.mail[id] or 0
+          r = { id = id, name = P.ItemName(prof, id), need = per * needed,
+            have = have, mail = mail, buy = (plan.buyNow and plan.buyNow[id]) or 0,
+            crafted = prof.crafted[id] ~= nil }
+        end
+        add(T.RowText(r, false))
+        if (plan.bank[id] or 0) > 0 then
+          add(col(GREY, "  в сумках " .. (plan.bags[id] or 0) .. ", в банке " .. plan.bank[id]))
+        end
+      end
+      local expected = T.ExpectedSkill(plan, recipe, n, live)
+      add(col(n > 0 and YELLOW or GREY,
+        string.format("За этот клик: %d шт., навык станет ~%d", n, expected)))
+      if not found and (fromBags or 0) > 0 then
+        add(col(GREY, "В сумках материалов на " .. fromBags .. " шт."))
+      end
+    else
+      add(col(GREEN, "Сейчас крафтить нечего"))
+    end
+
+  elseif ctx == "trainer" then
+    add(" ")
+    add(col(HEAD, "Тренер"))
+    local idx, nextLabel = C.NextTrainerService(plan)
+    if idx then
+      local cost = VP.Safe(GetTrainerServiceCost, idx)
+      add(col(YELLOW, "Следующее: " .. tostring(nextLabel)
+        .. ((type(cost) == "number" and cost > 0) and (" (" .. VP.Money(cost) .. ")") or "")))
+    else
+      add(col(GREEN, "У этого тренера для текущего шага учить нечего"))
+    end
+
+    local services = {}
+    for i = 1, (VP.Safe(GetNumTrainerServices) or 0) do
+      local name, sub, category = VP.Safe(GetTrainerServiceInfo, i)
+      if name and category ~= "header" then
+        services[name] = services[name] or category
+        if prof.skillNames[name] and sub and sub ~= "" then services[name .. "|" .. sub] = category end
+      end
+    end
+
+    local rest, seen = {}, {}
+    local function addLearn(key, text, skill, category)
+      if seen[key] then return end
+      seen[key] = true
+      if idx and nextLabel and (text == nextLabel or key == nextLabel) then return end
+      rest[#rest + 1] = { text = text, skill = skill, category = category }
+    end
+    if plan.learned then
+      for _, r in ipairs(prof.ranks) do
+        if r.max > (plan.maxRank or 0) and r.req < prof.target then
+          addLearn(r.name, "Ранг " .. r.name, r.req, services[prof.name .. "|" .. r.name])
+        end
+      end
+    end
+    for _, sp in ipairs(plan.steps or {}) do
+      for _, p in ipairs(sp.parts) do
+        local r = p.recipe
+        if p.crafts > 0 and not P.KnowsRecipe(prof, p.spell) then
+          local category = services[r.name]
+          if category ~= "used" then
+            local where = r.source == "design" and " (эскиз)" or ""
+            addLearn(p.spell, r.name .. where, r.colours[1], category)
+          end
+        end
+      end
+    end
+    -- Skip the next item if it was added under a spell key.
+    if idx and nextLabel then
+      for i = #rest, 1, -1 do
+        if rest[i].text == nextLabel then table.remove(rest, i) end
+      end
+    end
+    if #rest > 0 then
+      add(col(HEAD, "Ещё предстоит выучить: " .. #rest))
+      for i, e in ipairs(rest) do
+        if i > 6 then
+          add(col(GREY, "и ещё " .. (#rest - 6)))
+          break
+        end
+        local available = e.category == "available"
+        local status = available and "можно выучить" or ("с навыка " .. tostring(e.skill))
+        add(col(available and YELLOW or RED, e.text .. " - " .. status))
+      end
+    else
+      add(col(GREEN, "Других рецептов по маршруту учить не нужно"))
+    end
+
+  elseif ctx == "vendor" then
+    add(" ")
+    add(col(HEAD, "Продажа торговцу"))
+    if plan.sellList and #plan.sellList > 0 then
+      for _, e in ipairs(plan.sellList) do
+        add(col(YELLOW, e.name .. " x" .. e.count .. " - " .. VP.Money(e.total)))
+      end
+      add(col(GREEN, "Всего: " .. plan.sellItems .. " шт., ~" .. VP.Money(plan.sellValue)))
+    else
+      add(col(GREEN, "Нечего продавать из вещей от прокачки"))
+    end
+    if (VP.Sell.earned or 0) > 0 then
+      add(col(GREY, "Получено за сессию: ~" .. VP.Money(VP.Sell.earned)))
+    end
+
+  elseif ctx == "mail" then
+    add(" ")
+    add(col(HEAD, "Почта"))
+    local rows = T.MaterialRows(plan, false)
+    for _, r in ipairs(rows) do add(T.RowText(r, true)) end
+
+  else
+    add(" ")
+    if d and d.label then
+      add(col(HEAD, "Что делать: ") .. col(YELLOW, (d.label:gsub("\n", ", "))))
+    end
+    local rows = T.MaterialRows(plan, false)
+    add(col(HEAD, "Материалы для текущего шага"))
+    if #rows == 0 then add(col(GREEN, "Покупать нечего")) end
+    for _, r in ipairs(rows) do add(T.RowText(r, true)) end
+    if #rows > 0 then
+      add(sumLine(plan, rows, "Этот шаг"))
+    end
+    if plan.current then
+      add(sumLine(plan, T.MaterialRows(plan, true), "До " .. prof.target))
+    end
+  end
+
+  if (plan.mailTotal or 0) > 0 and ctx ~= "other" then
+    local ids = {}
+    for id in pairs(plan.mail) do ids[#ids + 1] = id end
+    table.sort(ids)
+    add(col(HEAD, "На почте: " .. plan.mailTotal .. " шт."))
+    for i, id in ipairs(ids) do
+      if i > 6 then add(col(GREY, "и ещё " .. (#ids - 6) .. " видов")); break end
+      add(col(YELLOW, P.ItemName(prof, id) .. " x" .. plan.mail[id]))
+    end
+  end
+
+  local left = "показать, что делать"
+  if d and d.click and d.click ~= "window" then
+    if d.click == "buy" then
+      left = A.confirm and "подтвердить покупку" or "купить лот"
+    elseif d.click == "search" then left = "найти на аукционе"
+    elseif d.click == "craft" then left = "сделать"
+    elseif d.click == "learn" then left = "выучить"
+    elseif d.click == "sell" then left = "продать"
+    elseif d.click == "mail" then left = "забрать с почты"
+    elseif d.click == "wait" then left = "ожидание"
+    end
+  end
+  add(col(GREY, "ЛКМ: " .. left .. " / ПКМ: окно"))
+  return lines
+end
+
+-- Rendering -----------------------------------------------------------------
+
+local function visible(btn)
+  if not btn or not btn.hovered or not btn:IsShown() then return false end
+  if not GameTooltip:IsShown() then return false end
+  if GameTooltip.IsOwned then
+    local owned = GameTooltip:IsOwned(btn)
+    if owned == false then return false end
+  end
+  return true
+end
+
+local updater
+
+local function stopUpdater()
+  if updater then updater:Hide() end
+end
+
+function UI.HideLauncherTooltip()
+  local btn = UI.button
+  if btn then
+    local owned = GameTooltip.IsOwned and GameTooltip:IsOwned(btn)
+    if (btn.hovered or owned) and (not GameTooltip.IsOwned or owned ~= false) then
+      GameTooltip:Hide()
+    end
+    btn.hovered = false
+  end
+  stopUpdater()
+end
+
+function UI.RenderLauncherTooltip(initial)
+  local btn = UI.button
+  if not btn or not VP.IsActive() then return end
+  local lines = T.Build(VP.decision, VP.plan)
+  local signature = table.concat(lines, "\n")
+  if not initial and signature == btn.tooltipSignature then return end
+  btn.tooltipSignature = signature
+  if btn.label and btn.label.side == "LEFT" then
+    GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
+  else
+    GameTooltip:SetOwner(btn, "ANCHOR_LEFT")
+  end
+  for _, l in ipairs(lines) do
+    GameTooltip:AddLine(VP.Clean(l), 1, 1, 1, true)
+  end
+  GameTooltip:Show()
+end
+
+function UI.ShowLauncherTooltip()
+  if not VP.IsActive() then return end
+  local btn = UI.button
+  if not btn then return end
+  if not updater then
+    updater = CreateFrame("Frame", "VibeProfTooltipUpdater")
+    updater.elapsed = 0
+    updater:SetScript("OnUpdate", function(self, elapsed)
+      if not VP.IsActive() or not visible(UI.button) then
+        self:Hide()
+        if UI.button and not VP.IsActive() then UI.button.hovered = false end
+        return
+      end
+      self.elapsed = self.elapsed + (elapsed or 0)
+      if self.elapsed < 0.5 then return end
+      self.elapsed = 0
+      local ok, err = pcall(VP.Refresh)
+      if not ok then
+        self:Hide()
+        VP.Print("|cffff4040Ошибка обновления подсказки:|r " .. tostring(err))
+      end
+    end)
+  end
+  btn.hovered = true
+  updater.elapsed = 0
+  UI.RenderLauncherTooltip(true)
+  updater:Show()
+end
+
+function UI.RefreshLauncherTooltip()
+  if visible(UI.button) then UI.RenderLauncherTooltip(false) end
+end
