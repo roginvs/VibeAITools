@@ -1,0 +1,434 @@
+-- VibeProf - Planner
+-- Reads the profession skill, bags and cached bank, works out the current step,
+-- remaining crafts and what still has to be bought. Pure logic, no frames.
+
+local VP = _G.VibeProf
+local P = {}
+VP.Planner = P
+
+-- Expected skill points per craft by difficulty colour.
+P.GAIN = { orange = 1, medium = 0.5, easy = 0.25, trivial = 0 }
+local COLOUR_BY_TRADE = { optimal = "orange", medium = "medium", easy = "easy", trivial = "trivial" }
+
+-- Inventory -----------------------------------------------------------------
+
+local BANK_CONTAINER = -1
+
+local function scanBags(includeBank)
+  local counts = {}
+  local function scan(bag)
+    local slots = VP.Safe(GetContainerNumSlots, bag) or 0
+    for slot = 1, slots do
+      local link = VP.Safe(GetContainerItemLink, bag, slot)
+      if link then
+        local id = tonumber(link:match("item:(%d+)"))
+        local _, count = VP.Safe(GetContainerItemInfo, bag, slot)
+        if id then counts[id] = (counts[id] or 0) + (tonumber(count) or 1) end
+      end
+    end
+    return slots
+  end
+  for bag = 0, (NUM_BAG_SLOTS or 4) do scan(bag) end
+  if includeBank then
+    local main = scan(BANK_CONTAINER)
+    if (main or 0) > 0 then
+      for bag = (NUM_BAG_SLOTS or 4) + 1, (NUM_BAG_SLOTS or 4) + (NUM_BANKBAGSLOTS or 7) do scan(bag) end
+      return counts, true
+    end
+    return counts, false
+  end
+  return counts, false
+end
+P.ScanBags = scanBags
+
+function P.BankIsOpen()
+  if VP.bankOpen then return true end
+  if BankFrame and BankFrame.IsShown and BankFrame:IsShown() then return true end
+  return false
+end
+
+-- Snapshot the bank into SavedVariables while it is open.
+function P.SnapshotBank()
+  if not P.BankIsOpen() then return false end
+  local db = VP.InitDB()
+  local counts = {}
+  local main = VP.Safe(GetContainerNumSlots, BANK_CONTAINER) or 0
+  if main <= 0 then return false end
+  local function scan(bag)
+    local slots = VP.Safe(GetContainerNumSlots, bag) or 0
+    for slot = 1, slots do
+      local link = VP.Safe(GetContainerItemLink, bag, slot)
+      if link then
+        local id = tonumber(link:match("item:(%d+)"))
+        local _, count = VP.Safe(GetContainerItemInfo, bag, slot)
+        if id then counts[id] = (counts[id] or 0) + (tonumber(count) or 1) end
+      end
+    end
+  end
+  scan(BANK_CONTAINER)
+  for bag = (NUM_BAG_SLOTS or 4) + 1, (NUM_BAG_SLOTS or 4) + (NUM_BANKBAGSLOTS or 7) do scan(bag) end
+  db.bank = { updatedAt = time(), items = counts }
+  return true
+end
+
+-- Returns bags, bank, total (itemID -> count). Bank is the live bank if open, else the cache.
+function P.GetInventory()
+  local db = VP.InitDB()
+  local bags = scanBags(false)
+  local bank = {}
+  if P.BankIsOpen() then
+    P.SnapshotBank()
+  end
+  if db.bank and type(db.bank.items) == "table" then bank = db.bank.items end
+  local total = {}
+  for id, n in pairs(bags) do total[id] = (total[id] or 0) + n end
+  for id, n in pairs(bank) do total[id] = (total[id] or 0) + n end
+  return bags, bank, total
+end
+
+-- Profession skill ----------------------------------------------------------
+
+-- Returns learned, rank, maxRank
+function P.GetSkill(prof)
+  local n = VP.Safe(GetNumSkillLines) or 0
+  for i = 1, n do
+    local name, isHeader, _, rank, _, _, maxRank = VP.Safe(GetSkillLineInfo, i)
+    if name and not isHeader and prof.skillNames[name] then
+      return true, tonumber(rank) or 0, tonumber(maxRank) or 0
+    end
+  end
+  return false, 0, 0
+end
+
+-- Item names ----------------------------------------------------------------
+
+function P.ItemName(prof, id)
+  local name = VP.Safe(GetItemInfo, id)
+  if type(name) == "string" and name ~= "" then return name end
+  return (prof.items and prof.items[id]) or ("item:" .. tostring(id))
+end
+
+-- Prices (Auctionator 3.3.5 price database: name -> copper per unit) -----------
+
+function P.Price(prof, id)
+  local db = _G.AUCTIONATOR_PRICE_DATABASE
+  if type(db) ~= "table" then return nil end
+  local name = P.ItemName(prof, id)
+  local realm = VP.Safe(GetRealmName) or ""
+  local faction = VP.Safe(UnitFactionGroup, "player") or ""
+  local keys = { realm .. "_" .. faction, realm }
+  for _, k in ipairs(keys) do
+    local t = db[k]
+    if type(t) == "table" and type(t[name]) == "number" and t[name] > 0 then return t[name] end
+  end
+  -- Unknown key layout: look through sub-tables.
+  for _, t in pairs(db) do
+    if type(t) == "table" and type(t[name]) == "number" and t[name] > 0 then return t[name] end
+  end
+  return nil
+end
+
+-- Known recipes -------------------------------------------------------------
+
+-- Cache recipes visible in the open trade skill window.
+function P.CacheTradeSkill(prof)
+  if not TradeSkillFrame or not TradeSkillFrame:IsShown() then return end
+  if VP.Safe(IsTradeSkillLinked) then return end
+  local line = VP.Safe(GetTradeSkillLine)
+  if line and not prof.skillNames[line] then return end
+  local db = VP.InitDB()
+  db.recipes[prof.key] = db.recipes[prof.key] or {}
+  local cache = db.recipes[prof.key]
+  local n = VP.Safe(GetNumTradeSkills) or 0
+  for i = 1, n do
+    local _, skillType = VP.Safe(GetTradeSkillInfo, i)
+    if skillType ~= "header" and skillType ~= "subheader" then
+      local link = VP.Safe(GetTradeSkillRecipeLink, i)
+      local spell = type(link) == "string" and (tonumber(link:match("enchant:(%d+)")) or tonumber(link:match("spell:(%d+)")))
+      if spell then cache[spell] = true end
+    end
+  end
+end
+
+-- true / false / nil (unknown)
+function P.KnowsRecipe(prof, spell)
+  if VP.Safe(IsSpellKnown, spell) then return true end
+  local db = VP.InitDB()
+  local cache = db.recipes[prof.key]
+  if cache and cache[spell] then return true end
+  -- Recipes learned automatically with the profession are known.
+  local r = prof.recipes[spell]
+  if r and r.source == "auto" then return true end
+  return nil
+end
+
+-- Difficulty colour ---------------------------------------------------------
+
+function P.ColourAt(recipe, skill)
+  local c = recipe.colours
+  if skill < c[2] then return "orange" end
+  if skill < c[3] then return "medium" end
+  if skill < c[4] then return "easy" end
+  return "trivial"
+end
+
+-- Live colour from the open trade skill window, if available.
+function P.LiveColour(prof, spell)
+  if not TradeSkillFrame or not TradeSkillFrame:IsShown() then return nil end
+  local n = VP.Safe(GetNumTradeSkills) or 0
+  for i = 1, n do
+    local _, skillType = VP.Safe(GetTradeSkillInfo, i)
+    if skillType ~= "header" and skillType ~= "subheader" then
+      local link = VP.Safe(GetTradeSkillRecipeLink, i)
+      local s = type(link) == "string" and (tonumber(link:match("enchant:(%d+)")) or tonumber(link:match("spell:(%d+)")))
+      if s == spell then return COLOUR_BY_TRADE[skillType], i end
+    end
+  end
+  return nil
+end
+
+-- Expected crafts to go from skill to target with this recipe.
+-- liveColour applies only at the starting skill.
+function P.CraftsToReach(recipe, skill, target, liveColour)
+  local s = skill
+  local n = 0
+  local guard = 0
+  while s < target and guard < 2000 do
+    guard = guard + 1
+    local colour = P.ColourAt(recipe, math.floor(s + 1e-6))
+    if n == 0 and liveColour then colour = liveColour end
+    local gain = P.GAIN[colour] or 0
+    if gain <= 0 then break end
+    s = s + gain
+    n = n + 1
+  end
+  return n, s
+end
+
+-- Options -------------------------------------------------------------------
+
+local function optionCost(prof, step, option, skill)
+  -- Rough cost: crafts * raw reagent prices (crafted intermediates priced by their own reagents).
+  local total = 0
+  local s = math.max(skill, step.from)
+  for _, part in ipairs(option.parts) do
+    local recipe = prof.recipes[part[1]]
+    local n = P.CraftsToReach(recipe, s, part[2])
+    s = part[2]
+    for _, rg in ipairs(recipe.reagents) do
+      local id, cnt = rg[1], rg[2]
+      local price = P.Price(prof, id)
+      local craftedSpell = prof.crafted[id]
+      if craftedSpell then
+        local sub = prof.recipes[craftedSpell]
+        price = 0
+        for _, sr in ipairs(sub.reagents) do
+          price = price + (P.Price(prof, sr[1]) or 0) * sr[2]
+        end
+      end
+      if not price then return nil end
+      total = total + price * cnt * n
+    end
+    if recipe.design then
+      total = total + (P.Price(prof, recipe.design) or 0)
+    end
+  end
+  return total
+end
+
+-- Returns option, index, reason
+function P.ChooseOption(prof, step, skill, owned)
+  local db = VP.InitDB()
+  local choices = db.choices[prof.key] or {}
+  local forced = choices[step.id]
+  if forced then
+    for i, o in ipairs(step.options) do
+      if o.id == forced then return o, i, "manual" end
+    end
+  end
+  if #step.options == 1 then return step.options[1], 1, "only" end
+  if step.pickCheapest then
+    -- Prefer a gem the player already owns, otherwise the cheapest by Auctionator price.
+    local bestOwned, bestOwnedN = nil, 0
+    for i, o in ipairs(step.options) do
+      local gem = prof.recipes[o.parts[1][1]].reagents[1][1]
+      local have = (owned and owned[gem]) or 0
+      if prof.reserve and prof.reserve[gem] then have = have - prof.reserve[gem] end
+      if have > bestOwnedN then bestOwned, bestOwnedN = i, have end
+    end
+    if bestOwned then return step.options[bestOwned], bestOwned, "owned" end
+    local best, bestCost = nil, nil
+    for i, o in ipairs(step.options) do
+      local gem = prof.recipes[o.parts[1][1]].reagents[1][1]
+      local price = P.Price(prof, gem)
+      if price and (not bestCost or price < bestCost) then best, bestCost = i, price end
+    end
+    if best then return step.options[best], best, "price" end
+  else
+    local best, bestCost = nil, nil
+    for i, o in ipairs(step.options) do
+      local c = optionCost(prof, step, o, skill)
+      if c and (not bestCost or c < bestCost) then best, bestCost = i, c end
+    end
+    if best then return step.options[best], best, "price" end
+  end
+  return step.options[1], 1, "default"
+end
+
+function P.CycleOption(prof, stepId)
+  local db = VP.InitDB()
+  db.choices[prof.key] = db.choices[prof.key] or {}
+  local step
+  for _, s in ipairs(prof.steps) do if s.id == stepId then step = s end end
+  if not step or #step.options < 2 then return end
+  local cur = db.choices[prof.key][stepId]
+  local idx = 0
+  for i, o in ipairs(step.options) do if o.id == cur then idx = i end end
+  local nextIdx = idx + 1
+  if nextIdx > #step.options then
+    db.choices[prof.key][stepId] = nil -- back to automatic
+  else
+    db.choices[prof.key][stepId] = step.options[nextIdx].id
+  end
+end
+
+-- Plan ----------------------------------------------------------------------
+
+local function copy(t)
+  local r = {}
+  for k, v in pairs(t) do r[k] = v end
+  return r
+end
+
+-- Simulate the remaining route. Returns a plan table.
+function P.Build(profKey)
+  local prof = VP.professions[profKey or VP.InitDB().prof or "jc"]
+  local plan = { prof = prof, steps = {}, buyNow = {}, buyTotal = {}, notes = {} }
+  local learned, skill, maxRank = P.GetSkill(prof)
+  plan.learned, plan.skill, plan.maxRank = learned, skill, maxRank
+  local bags, bank, owned = P.GetInventory()
+  plan.bags, plan.bank, plan.owned = bags, bank, owned
+  local db = VP.InitDB()
+  plan.bankCachedAt = db.bank and db.bank.updatedAt or nil
+
+  if not learned then
+    plan.state = "learn"
+    return plan
+  end
+
+  -- Rank needed?
+  if skill >= maxRank and skill < prof.target then
+    for _, r in ipairs(prof.ranks) do
+      if r.max > maxRank and skill >= r.req then
+        plan.rankNeeded = r
+        break
+      end
+    end
+  end
+
+  if skill >= prof.target then
+    plan.state = "done"
+    return plan
+  end
+  plan.state = "level"
+
+  -- Stock available for consumption (reserves removed).
+  local stock = copy(owned)
+  if prof.reserve then
+    for id, n in pairs(prof.reserve) do stock[id] = math.max(0, (stock[id] or 0) - n) end
+  end
+
+  -- Pass 1: decide crafts per step and simulate production of intermediates.
+  local simSkill = skill
+  local produced = {}
+  local stepPlans = {}
+  for si, step in ipairs(prof.steps) do
+    if step.to > skill then
+      local option, oi, reason = P.ChooseOption(prof, step, math.max(skill, step.from), owned)
+      local sp = { step = step, index = si, option = option, optionIndex = oi, reason = reason, parts = {}, crafts = 0 }
+      local s = math.max(simSkill, step.from)
+      for _, part in ipairs(option.parts) do
+        local spell = part[1]
+        local recipe = prof.recipes[spell]
+        local live = nil
+        if s == skill then live = P.LiveColour(prof, spell) end
+        local n = P.CraftsToReach(recipe, s, part[2], live)
+        table.insert(sp.parts, { spell = spell, recipe = recipe, crafts = n, to = part[2], from = s })
+        sp.crafts = sp.crafts + n
+        if prof.crafted[recipe.item] then
+          stock[recipe.item] = (stock[recipe.item] or 0) + n
+          produced[recipe.item] = (produced[recipe.item] or 0) + n
+        end
+        s = math.max(s, part[2])
+      end
+      simSkill = s
+      table.insert(stepPlans, sp)
+    end
+  end
+
+  -- Pass 2: consume reagents in route order; missing crafted intermediates are crafted extra.
+  local buy = {}
+  local extraCrafts = {}
+  local function need(id, count, buyList)
+    local have = stock[id] or 0
+    local use = math.min(have, count)
+    stock[id] = have - use
+    local missing = count - use
+    if missing <= 0 then return end
+    local spell = prof.crafted[id]
+    if spell then
+      extraCrafts[id] = (extraCrafts[id] or 0) + missing
+      local r = prof.recipes[spell]
+      for _, rg in ipairs(r.reagents) do need(rg[1], rg[2] * missing, buyList) end
+    else
+      buyList[id] = (buyList[id] or 0) + missing
+    end
+  end
+
+  for idx, sp in ipairs(stepPlans) do
+    sp.buy = {}
+    for _, part in ipairs(sp.parts) do
+      for _, rg in ipairs(part.recipe.reagents) do
+        need(rg[1], rg[2] * part.crafts, sp.buy)
+      end
+      -- Design recipe not known: the design has to be obtained.
+      local r = part.recipe
+      if r.design and part.crafts > 0 and P.KnowsRecipe(prof, part.spell) == nil and (owned[r.design] or 0) == 0 then
+        sp.buy[r.design] = (sp.buy[r.design] or 0) + 1
+        sp.designNeeded = r
+      end
+    end
+    for id, n in pairs(sp.buy) do buy[id] = (buy[id] or 0) + n end
+    sp.extra = extraCrafts
+    table.insert(plan.steps, sp)
+  end
+  plan.buyTotal = buy
+  plan.extraCrafts = extraCrafts
+
+  -- Current step = first remaining step.
+  plan.current = plan.steps[1]
+  plan.next = plan.steps[2]
+  if plan.current then
+    plan.buyNow = plan.current.buy
+    -- Current craft part: first part with crafts left.
+    for _, part in ipairs(plan.current.parts) do
+      if part.crafts > 0 then plan.part = part; break end
+    end
+    if not plan.part then plan.part = plan.current.parts[#plan.current.parts] end
+  end
+  return plan
+end
+
+-- Bank events
+VP.On("BANKFRAME_OPENED", function()
+  VP.bankOpen = true
+  if VP.IsActive() then P.SnapshotBank(); VP.RequestUpdate() end
+end)
+VP.On("BANKFRAME_CLOSED", function()
+  if VP.bankOpen and VP.IsActive() then P.SnapshotBank() end
+  VP.bankOpen = false
+  VP.RequestUpdate()
+end)
+VP.On("PLAYERBANKSLOTS_CHANGED", function()
+  if P.BankIsOpen() and VP.IsActive() then P.SnapshotBank() end
+end)

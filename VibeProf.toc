@@ -1,0 +1,14 @@
+## Interface: 30300
+## Title: |cffffb347VibeProf|r
+## Notes: Profession leveling helper: tells what to do now, what to buy, helps buy at the auction house and craft.
+## Notes-ruRU: Помощник прокачки профессий: пишет, что делать сейчас и что купить, помогает покупать на аукционе и крафтить.
+## Author: roginvs
+## Version: 0.1.0
+## SavedVariablesPerCharacter: VibeProfDB
+
+Core.lua
+Data_JC.lua
+Planner.lua
+Auction.lua
+Craft.lua
+UI.lua
