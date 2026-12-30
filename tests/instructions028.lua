@@ -203,7 +203,7 @@ local states = {
   { "wrong trainer", function() reset(nil); ClassTrainerFrame:Show() end, "Тимоти Джонс" },
   { "missing mats", function() reset(120,{known=jade}) end, "купи" },
   { "needs design", function() reset(120,{}) end, "купи эскиз" },
-  { "design in bags", function() reset(120,{bags={[20970]=1}}) end, "нажми ПКМ" },
+  { "design in bags", function() reset(120,{bags={[20970]=1}}) end, "ЛКМ: выучи Эскиз:" },
   { "design in bank", function() reset(120,{bank={[20970]=1}}) end, "банк" },
   { "design in mail", function() reset(120,{}); VP.db.mail[20970]=1 end, "забери" },
   { "design in transit", function() reset(120,{}); VP.Mail.AddRecord(20970,1,"design") end, "Дождись" },
@@ -252,7 +252,7 @@ local states = {
   { "375 quest", function() reset(375,{max=450,bags={[36923]=1}}) end, "Недостающий камень" },
   { "375 no materials", function() reset(375,{max=450}) end, "Тимоти Джонсу" },
   { "375 tokens", function() reset(375,{max=450,bags={[41596]=2}}) end, "Тиффани Картье" },
-  { "375 design owned", function() reset(375,{max=450,bags={[42306]=1}}) end, "нажми ПКМ" },
+  { "375 design owned", function() reset(375,{max=450,bags={[42306]=1}}) end, "ЛКМ: выучи Эскиз:" },
   { "375 dragon eye", function() reset(375,{max=450,known={56081},bags={[42225]=1}}) end, "Ясное око дракона" },
   { "combat", function() reset(120,{known=jade}); MOCK.combat=true end, "окончания боя" },
   { "instance", function() reset(120,{known=jade}); MOCK.instance="party" end, "Выйди из подземелья" },
@@ -323,6 +323,120 @@ for _, c in ipairs(contexts) do
   check(lines[2]=="Золото: 0з 1с 0м",c[1]..": gold updates: "..tostring(lines[2]))
   check(has(lines[5],"Не хватит:"),c[1]..": not enough: "..tostring(lines[5]))
 end
+
+
+-- Complete design flow: AH purchase -> transit -> mailbox -> bags -> learn.
+local function designSetup()
+  reset(120,{})
+  local btn=UI.button
+  local attrs={}
+  btn.SetAttribute=function(self,k,v) attrs[k]=v end
+  btn.GetAttribute=function(self,k) return attrs[k] end
+  MOCK.used={}
+  UseContainerItem=function(bag,slot)
+    local it=MOCK.bags[bag] and MOCK.bags[bag][slot]
+    assert(it,"use empty slot")
+    table.insert(MOCK.used,{bag=bag,slot=slot,id=it.id})
+    MOCK.bags[bag][slot]=false
+  end
+  VP.Refresh()
+  return btn,attrs
+end
+
+reset(120,{})
+AuctionFrame:Show()
+AUCTIONATOR_PRICE_DATABASE={["WoW Circle 3.3.5a x1_Alliance"]={["Эскиз: подвеска Агатового Щита"]=10000}}
+MOCK.auctions={{id=20970,name="Эскиз: подвеска Агатового Щита",count=1,buyout=12000}}
+VP.Refresh()
+UI.Perform(VP.decision)
+MOCK.fire("AUCTION_ITEM_LIST_UPDATE")
+VP.Refresh()
+UI.Perform(VP.decision)
+check(#MOCK.bids==1,"design flow: bid placed")
+MOCK.fire("CHAT_MSG_SYSTEM","Вы выиграли торги по предмету Эскиз: подвеска Агатового Щита")
+AuctionFrame:Hide()
+VP.Refresh()
+check(VP.Mail.TransitPending()[20970]==1,"design flow: purchase tracked in transit")
+check(has(tip(),"в пути: Эскиз: подвеска Агатового Щита"),"design flow: transit instruction: "..tip())
+check((VP.plan.buyNow[20970] or 0)==0,"design flow: no rebuy in transit")
+
+MailFrame:Show()
+MOCK.mail={{items={{id=20970,count=1}},subject="Аукцион выигран: Эскиз: подвеска Агатового Щита"}}
+MOCK.fire("MAIL_SHOW")
+VP.Refresh()
+MailFrame:Hide()
+MOCK.fire("MAIL_CLOSED")
+VP.Refresh()
+check((VP.plan.mail[20970] or 0)>=1,"design flow: arrived design tracked as mail")
+check(tip()=="Иди на почту: забери Эскиз: подвеска Агатового Щита x1","design flow: collect instruction: "..tip())
+
+MailFrame:Show()
+MOCK.fire("MAIL_SHOW")
+VP.Refresh()
+check(VP.decision.click=="mail","design flow: open mailbox collects design")
+UI.button._scripts.PostClick(UI.button,"LeftButton")
+for i=1,5 do MOCK.tick(2) end
+
+local designBtn,attrs=UI.button,{}
+VP.Refresh()
+check((VP.plan.bags[20970] or 0)==1,"design flow: design moved to bags")
+MailFrame:Hide()
+MOCK.fire("MAIL_CLOSED")
+
+-- Reuse the acquired inventory to test the secure launcher action.
+designBtn.SetAttribute=function(self,k,v) attrs[k]=v end
+designBtn.GetAttribute=function(self,k) return attrs[k] end
+VP.Refresh()
+check(VP.decision.click=="design","design flow: learn decision: "..tostring(VP.decision.label))
+check(attrs.type1=="item" and attrs.item1=="0 1","design flow: secure item attributes: "..tostring(attrs.type1).." "..tostring(attrs.item1))
+check(tip()=="ЛКМ: выучи Эскиз: подвеска Агатового Щита x1 из сумок","design flow: learn instruction: "..tip())
+
+local secureUses=0
+UseContainerItem=function(bag,slot)
+ secureUses=secureUses+1
+ MOCK.bags[bag][slot]=false
+end
+-- Simulate the secure template using the item, then PostClick.
+UseContainerItem(0,1)
+designBtn._scripts.PostClick(designBtn,"LeftButton")
+check(secureUses==1,"design flow: launcher does not use design twice")
+MOCK.fire("CHAT_MSG_SYSTEM","Вы получили новый рецепт: Подвеска Агатового Щита.")
+VP.Refresh()
+check(VP.db.recipes.jc[25610]==true,"design flow: learned message marks recipe known")
+check(VP.decision.click~="design" and attrs.item1==nil and attrs.type1~="item","design flow: secure design cleared after learning")
+
+-- NPC vendor purchase goes straight into bags.
+designBtn,attrs=designSetup()
+MerchantFrame:Show()
+MOCK.prices={[30420]=100}
+MOCK.bags[0][1]={id=30420,count=1}
+MOCK.bags[0][2]={id=20970,count=1}
+MOCK.fire("BAG_UPDATE",0)
+VP.Refresh()
+check(VP.decision.click=="design","NPC design: learn at vendor: "..tostring(VP.decision.label))
+check(attrs.type1=="item" and attrs.item1=="0 2","NPC design: correct bag slot")
+-- Main window uses the hardware-click fallback; close merchant and move item first.
+MerchantFrame:Hide()
+MOCK.bags[0][3]=MOCK.bags[0][2]
+MOCK.bags[0][2]=false
+MOCK.combat=true
+UI.UpdateSecure({click="window"},VP.plan)
+UI.Perform(VP.decision)
+check(#MOCK.used==0,"NPC design: no use in combat")
+check(attrs.type1=="item","NPC design: secure attributes unchanged during combat")
+MOCK.combat=false
+UI.Perform(VP.decision)
+check(#MOCK.used==1 and MOCK.used[1].bag==0 and MOCK.used[1].slot==3 and MOCK.used[1].id==20970,"NPC design: uses current slot")
+MOCK.fire("CHAT_MSG_SYSTEM","Вы получили новый рецепт: Подвеска Агатового Щита.")
+VP.Refresh()
+check(VP.Planner.KnowsRecipe(VP.plan.prof,25610)==true,"NPC design: recipe known")
+
+-- Owned NPC design is learned even when another known recipe is cheaper/available.
+designBtn,attrs=designSetup()
+VP.db.recipes.jc[36524]=true
+MOCK.bags[0][1]={id=20970,count=1}
+VP.Refresh()
+check(VP.decision.click=="design","owned design is learned with known alternative")
 
 print(string.format("%d checks, %d failures",count,fails))
 if fails>0 then os.exit(1) end

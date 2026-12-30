@@ -70,14 +70,48 @@ local function acquired(plan, id)
   local prof = plan.prof
   local name = VP.Planner.ItemName(prof, id)
   if count(plan.bags, id) > 0 then
-    return "Открой сумки: нажми ПКМ по предмету " .. name .. " x1, чтобы выучить рецепт"
+    return "ЛКМ: выучи " .. name .. " x1 из сумок"
   elseif count(plan.bank, id) > 0 then
-    return "Иди в банк: забери " .. name .. " x1, затем используй его из сумок"
+    return "Иди в банк: забери " .. name .. " x1, затем выучи его левым кликом по VibeProf"
+  elseif count(plan.mail, id) > count(plan.transit, id) then
+    return "Иди на почту: забери " .. name .. " x1"
   elseif count(plan.transit, id) > 0 then
-    return "Дождись письма: " .. name .. " x1, затем иди к почтовому ящику и забери его"
+    return "Дождись письма в пути: " .. name .. " x1, затем иди на почту: забери " .. name .. " x1"
   elseif count(plan.mail, id) > 0 then
-    return "Иди к почтовому ящику: забери " .. name .. " x1, затем используй его из сумок"
+    return "Иди на почту: забери " .. name .. " x1"
   end
+end
+
+function UI.FindDesign(id)
+  for bag = 0, (NUM_BAG_SLOTS or 4) do
+    local slots = tonumber(VP.Safe(GetContainerNumSlots, bag)) or 0
+    for slot = 1, slots do
+      local link = VP.Safe(GetContainerItemLink, bag, slot)
+      local found = type(link) == "string" and tonumber(link:match("item:(%d+)"))
+      if found == id then
+        local _, _, locked = VP.Safe(GetContainerItemInfo, bag, slot)
+        if not locked then return bag, slot end
+      end
+    end
+  end
+end
+
+local function setDesignUse(d, plan, spell, recipe)
+  local id = recipe.design
+  if not id or count(plan.bags, id) == 0 or VP.Planner.KnowsRecipe(plan.prof, spell) then return end
+  local bag, slot = UI.FindDesign(id)
+  d.designRecipe = recipe
+  d.needsRecipe = true
+  if bag then
+    d.click = "design"
+    d.useDesign = { id = id, spell = spell, bag = bag, slot = slot }
+    d.instruction = acquired(plan, id)
+  else
+    d.click = "window"
+    d.instruction = "Подожди пару секунд: " .. VP.Planner.ItemName(plan.prof, id)
+      .. " x1 в сумках занят, затем нажми ЛКМ, чтобы выучить его"
+  end
+  d.label, d.todo = d.instruction, d.instruction
 end
 
 local function designDecision(d, plan, spell, recipe)
@@ -89,6 +123,8 @@ local function designDecision(d, plan, spell, recipe)
   if have then
     d.click = "window"
     d.instruction = have
+    setDesignUse(d, plan, spell, recipe)
+    if count(plan.bags, id) > 0 then return d end
   elseif id then
     local name = recipe.name
     if A.IsOpen() and (count(plan.buyNow, id) > 0) then
@@ -165,6 +201,10 @@ local function finishDecision(d, plan)
     elseif e and r and acquired(plan, e.design) then
       text = acquired(plan, e.design)
       nxt = { "сделай " .. r.name, daily }
+      if count(plan.bags, e.design) > 0 then
+        setDesignUse(d, plan, e.recipe, r)
+        text = d.instruction
+      end
     else
       if e and tokens >= 2 then
         text = "Иди к Тиффани Картье (Даларан): купи " .. P.ItemName(prof, e.design) .. " x1 за 2 " .. P.ItemName(prof, f.token)
@@ -267,6 +307,29 @@ function UI.Decide(plan)
   local step = plan.current
   local part = plan.part
   local buy = UI.NextBuy(plan)
+
+  -- Learn any unlearned design already in the bags, whether bought at the AH or from an NPC.
+  local ownedDesigns = {}
+  if part and part.recipe.design then ownedDesigns[part.spell] = part.recipe end
+  for spell, recipe in pairs(prof.recipes) do
+    if recipe.design then ownedDesigns[spell] = recipe end
+  end
+  local order = {}
+  for spell in pairs(ownedDesigns) do order[#order + 1] = spell end
+  table.sort(order, function(a, b)
+    local current = part and part.spell
+    if (a == current) ~= (b == current) then return a == current end
+    return a < b
+  end)
+  for _, spell in ipairs(order) do
+    local recipe = ownedDesigns[spell]
+    local req = recipe.colours and recipe.colours[1] or 0
+    if count(plan.bags, recipe.design) > 0 and not P.KnowsRecipe(prof, spell)
+        and ((part and part.spell == spell) or (plan.skill or 0) >= req) then
+      setDesignUse(d, plan, spell, recipe)
+      return d
+    end
+  end
 
   -- Obtain or learn the current recipe before buying its materials.
   if part and part.crafts > 0 then
@@ -524,6 +587,7 @@ function UI.MailDecision(d, plan)
     end
   end
   if d.click == "sell" then return d end
+  if d.click == "design" then return d end
   if C.TrainerOpen() and (d.click == "learn" or plan.state == "learn" or plan.rankNeeded) then return d end
 
   if A.IsOpen() and plan.state == "level" and not plan.rankNeeded then
@@ -549,6 +613,12 @@ function UI.MailDecision(d, plan)
 
   -- 2. Mail waiting elsewhere.
   local n, estimated = mailForStep(plan)
+  if d.designRecipe and d.designRecipe.design
+      and count(plan.bags, d.designRecipe.design) == 0
+      and count(plan.bank, d.designRecipe.design) == 0
+      and count(plan.mail, d.designRecipe.design) > 0 then
+    return d
+  end
   if d.designRecipe and d.designRecipe.design and count(plan.bags, d.designRecipe.design) > 0 then
     return d
   end
@@ -847,7 +917,7 @@ function VP.Refresh()
   local d = UI.Decide(plan)
   -- At a vendor: left click sells finished leveling products.
   plan.sellList, plan.sellItems, plan.sellValue, plan.sellStacks = VP.Sell.BuildList(plan)
-  if VP.Sell.IsOpen() and plan.sellStacks > 0 then
+  if VP.Sell.IsOpen() and plan.sellStacks > 0 and not d.useDesign then
     d = { click = "sell", todo = d.todo,
       label = "ЛКМ: продать " .. plan.sellItems .. " вещей от прокачки (~" .. VP.Money(plan.sellValue) .. ")" }
     if plan.sellStacks > VP.Sell.MAX_PER_CLICK then
@@ -950,6 +1020,9 @@ function UI.Instruction(d, plan)
     return "Открой окно ювелирного дела: проверь текущий навык и рецепты"
   end
 
+  if d.click == "design" and d.useDesign then
+    return "ЛКМ: выучи " .. VP.Planner.ItemName(prof, d.useDesign.id) .. " x1 из сумок"
+  end
   if d.space then
     local n = plan.sellItems or 0
     if n > 0 then
@@ -973,6 +1046,16 @@ function UI.Instruction(d, plan)
     return "Подожди до 10 сек. у аукциона: покупка ещё подтверждается, затем нажми ЛКМ"
   end
   if d.click == "estimate" and d.buy then
+    for _, recipe in pairs(prof.recipes) do
+      if recipe.design == d.buy.id then
+        local name = P.ItemName(prof, d.buy.id)
+        if count(plan.mail, d.buy.id) > count(plan.transit, d.buy.id) then
+          return "Иди на почту: забери " .. name .. " x1"
+        end
+        return "Дождись письма в пути: " .. name .. " x1, затем иди на почту: забери " .. name
+          .. " x1. Если письма нет, нажми ЛКМ ещё раз, чтобы купить снова"
+      end
+    end
     return "Иди к почтовому ящику: проверь, пришёл ли " .. P.ItemName(prof, d.buy.id) .. " x" .. d.buy.count
       .. ". Если письма нет, нажми ЛКМ ещё раз, чтобы купить на аукционе"
   end
@@ -1079,7 +1162,23 @@ function UI.Perform(d)
   local prof = plan.prof
   local msg
   UI.ShowHint(UI.Instruction(d, plan))
-  if d.click == "search" then
+  if d.click == "design" then
+    local use = d.useDesign
+    if use then
+      local name = VP.Planner.ItemName(prof, use.id)
+      if VP.Planner.KnowsRecipe(prof, use.spell) then
+        UI.ShowHint("Открой окно ювелирного дела: " .. prof.recipes[use.spell].name .. " уже изучено")
+      else
+        local bag, slot = UI.FindDesign(use.id)
+        if not bag then
+          UI.ShowHint("Проверь сумки, банк и почту: найди " .. name .. " x1, чтобы выучить рецепт")
+        else
+          UseContainerItem(bag, slot)
+          UI.ShowHint("Дождись сообщения об изучении: " .. name .. ", затем нажми ЛКМ по VibeProf")
+        end
+      end
+    end
+  elseif d.click == "search" then
     local buy = d.buy or UI.NextBuy(plan)
     if buy then
       local ok = VP.Auction.Search(prof, buy.id)
@@ -1221,6 +1320,14 @@ function UI.CreateButton()
     local ok, err = pcall(function()
       if mouseButton == "RightButton" then
         UI.ToggleWindow()
+      elseif self.secureDesign then
+        local use = self.secureDesign
+        local plan = VP.plan
+        UI.DesignPending = { id = use.id, spell = use.spell }
+        local name = plan and VP.Planner.ItemName(plan.prof, use.id) or "эскиз"
+        UI.ShowHint("Дождись сообщения об изучении: " .. name .. ", затем нажми ЛКМ по VibeProf")
+        VP.RequestUpdate()
+        return
       elseif self.secureOpen and VP.decision and VP.decision.openJC then
         -- The secure attribute opens the profession window.
         local plan = VP.plan
@@ -1305,7 +1412,7 @@ end
 function UI.HasAction(d)
   local c = d and d.click
   return c == "search" or c == "buy" or c == "craft" or c == "learn" or c == "sell" or c == "mail"
-    or (d and d.openJC) or c == "estimate"
+    or (d and d.openJC) or c == "estimate" or c == "design"
 end
 
 -- Secure attributes: left click opens Jewelcrafting only when that is the next action.
@@ -1314,6 +1421,26 @@ function UI.UpdateSecure(d, plan)
   if not btn or not btn.SetAttribute then return end
   if InCombatLockdown and InCombatLockdown() then return end
   if VP.InCombat() then return end
+
+  local use = d and d.click == "design" and d.useDesign and VP.IsActive() and d.useDesign
+  if use then
+    local bag, slot = UI.FindDesign(use.id)
+    if bag then
+      btn:SetAttribute("spell1", nil)
+      btn:SetAttribute("type1", "item")
+      btn:SetAttribute("item1", tostring(bag) .. " " .. tostring(slot))
+      btn.secureOpen = false
+      btn.secureSpell = nil
+      btn.secureDesign = { id = use.id, spell = use.spell, bag = bag, slot = slot }
+      return
+    end
+  end
+  if btn.secureDesign or btn:GetAttribute("item1") ~= nil then
+    btn:SetAttribute("item1", nil)
+    btn:SetAttribute("type1", nil)
+    btn.secureDesign = nil
+  end
+
   local want = d and d.openJC and VP.IsActive()
   if want then
     local name = VP.Safe(GetSpellInfo, 25229)
