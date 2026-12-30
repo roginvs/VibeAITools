@@ -583,7 +583,7 @@ function UI.MailDecision(d, plan)
     local n, hidden = M.OpenAllCount and M.OpenAllCount() or 0, 0
     if M.OpenAllCount then n, hidden = M.OpenAllCount() end
     if n > 0 or hidden > 0 then
-      return { click = "mail", label = "ЛКМ: забрать всю почту (" .. (n + hidden) .. " писем)",
+      return { click = "mail", label = "ЛКМ: забрать всю почту (" .. (n + hidden) .. " " .. VP.Plural(n + hidden, "письмо", "письма", "писем") .. ")",
         todo = "Забери всю почту левым кликом. Повторный клик останавливает." }
     end
   end
@@ -654,7 +654,7 @@ function UI.MailDecision(d, plan)
     end
     local function short(list)
       if #list <= 2 then return table.concat(list, ", ") end
-      return list[1] .. ", " .. list[2] .. " и ещё " .. (#list - 2) .. " вида"
+      return list[1] .. ", " .. list[2] .. " и ещё " .. (#list - 2) .. " " .. VP.Plural(#list - 2, "вид", "вида", "видов")
     end
     local text
     if #inbox > 0 then
@@ -942,7 +942,7 @@ function VP.Refresh()
   plan.sellList, plan.sellItems, plan.sellValue, plan.sellStacks = VP.Sell.BuildList(plan)
   if VP.Sell.IsOpen() and plan.sellStacks > 0 and not d.useDesign then
     d = { click = "sell", todo = d.todo,
-      label = "ЛКМ: продать " .. plan.sellItems .. " вещей от прокачки (~" .. VP.Money(plan.sellValue) .. ")" }
+      label = "ЛКМ: продать " .. plan.sellItems .. " " .. VP.Plural(plan.sellItems, "вещь", "вещи", "вещей") .. " от прокачки (~" .. VP.Money(plan.sellValue) .. ")" }
     if plan.sellStacks > VP.Sell.MAX_PER_CLICK then
       d.label = d.label .. ", за раз до " .. VP.Sell.MAX_PER_CLICK .. " стопок"
     end
@@ -1019,7 +1019,7 @@ local function auctionInstruction(d, plan)
     if A.status and not A.lastSearchOK then
       if A.lastSearchOK == false and A.scanInfo then
         if alternative then return "На аукционе нет лотов: " .. item .. ". " .. alternative end
-        return (A.status or ("На аукционе нет " .. name .. " с ценой выкупа")) .. ". Нажми ЛКМ позже, чтобы искать снова"
+        return (A.status or ("На аукционе нет лотов с ценой выкупа: " .. name)) .. ". Нажми ЛКМ позже, чтобы искать снова"
       end
       if design then
         return "Нажми ЛКМ: найди на аукционе эскиз: " .. design.name .. " x1"
@@ -1426,7 +1426,7 @@ function UI.LauncherText(d, plan)
     local first = plan.sellList[1]
     local second = first.name .. " x" .. first.count
     if #plan.sellList > 1 then second = second .. " и ещё " .. (#plan.sellList - 1) end
-    return "ЛКМ: продать " .. plan.sellItems .. " вещей от прокачки\n~" .. VP.Money(plan.sellValue) .. ": " .. second
+    return "ЛКМ: продать " .. plan.sellItems .. " " .. VP.Plural(plan.sellItems, "вещь", "вещи", "вещей") .. " от прокачки\n~" .. VP.Money(plan.sellValue) .. ": " .. second
   end
   return text
 end
@@ -1482,13 +1482,19 @@ function UI.UpdateSecure(d, plan)
   end
 end
 
+function UI.WaitState(d)
+  local wait = VP.Auction and VP.Auction.WaitState and VP.Auction.WaitState()
+  if wait then return wait end
+  if d and d.designLocked then
+    return { left = "...", why = "слот с эскизом заблокирован" }
+  end
+  return nil
+end
+
 function UI.UpdateLauncher(d, plan)
   local btn = UI.button
   if not btn then return end
-  local wait = VP.Auction and VP.Auction.WaitState and VP.Auction.WaitState()
-  if not wait and d and d.designLocked then
-    wait = { left = "...", why = "слот с эскизом заблокирован" }
-  end
+  local wait = UI.WaitState(d)
   if wait then
     btn.actionAvailable = false
     btn.waiting = true
@@ -1507,10 +1513,16 @@ function UI.UpdateLauncher(d, plan)
     if not btn.waitPulse then
       btn.waitPulse = true
       btn:SetScript("OnUpdate", function(self)
-        if not self.waiting then return end
-        local w = VP.Auction and VP.Auction.WaitState and VP.Auction.WaitState()
+        if not self.waiting then
+          self.waitPulse = nil
+          self:SetScript("OnUpdate", nil)
+          return
+        end
+        local w = UI.WaitState(VP.decision)
         if not w then
           self.waiting = nil
+          self.waitPulse = nil
+          self:SetScript("OnUpdate", nil)
           if self.waitText then self.waitText:Hide() end
           UI.UpdateLauncher(VP.decision, VP.plan)
           return
@@ -1523,6 +1535,10 @@ function UI.UpdateLauncher(d, plan)
     return
   end
   btn.waiting = nil
+  if btn.waitPulse then
+    btn.waitPulse = nil
+    btn:SetScript("OnUpdate", nil)
+  end
   if btn.waitText then btn.waitText:Hide() end
   local available = UI.HasAction(d)
   btn.actionAvailable = available

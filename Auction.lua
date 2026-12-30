@@ -97,10 +97,14 @@ local function log(msg)
 end
 
 local function ensurePoll()
-  if A.poll then A.poll:Show(); return end
+  if A.poll then A.poll.elapsed = 0; A.poll:Show(); return end
   if not CreateFrame then return end
   local f = CreateFrame("Frame", "VibeProfAuctionPoll")
-  f:SetScript("OnUpdate", function()
+  f.elapsed = 0
+  f:SetScript("OnUpdate", function(self, elapsed)
+    self.elapsed = (self.elapsed or 0) + (elapsed or 0)
+    if self.elapsed < 0.1 then return end
+    self.elapsed = 0
     A.Poll()
   end)
   A.poll = f
@@ -141,6 +145,7 @@ function A.QueuePage(page)
 end
 
 function A.Search(prof, itemID)
+  A.CheckTimeout()
   if (A.waiting or A.queued) and A.itemID == itemID then
     log("search click ignored: already scanning " .. tostring(A.itemName))
     return true
@@ -178,7 +183,8 @@ function A.WaitState()
     return { left = left, why = "идёт поиск на аукционе, стр. " .. page }
   end
   if VP.Mail and VP.Mail.HasPending and VP.Mail.HasPending() then
-    return { left = 10, why = "покупка ещё подтверждается" }
+    local rem = VP.Mail.PendingRemaining and VP.Mail.PendingRemaining() or 10
+    return { left = math.max(1, math.ceil(rem)), why = "покупка ещё подтверждается" }
   end
   return nil
 end
@@ -255,6 +261,13 @@ function A.ClearSession()
   A.page = nil
   A.loadedPage = nil
   A.retries = 0
+  A.sortedByUnit = nil
+  A.needed = nil
+  A.found = nil
+  A.pagesSeen = nil
+  A.skippedExpensive = nil
+  A.skippedNoBuyout = nil
+  A.cheapestOver = nil
   if A.poll then A.poll:Hide() end
 end
 
@@ -316,7 +329,7 @@ local function finishScan(prof, needed)
       A.status = "Все лоты дороже потолка (" .. info.expensive .. " шт.), не покупаю. Дешевле всего: "
         .. VP.Money(o.unit) .. "/шт, на " .. VP.Money(o.excess) .. " выше потолка. Поднять потолок: /vibeprof cap " .. math.min(o.needPercent, 1000)
     else
-      A.status = "На аукционе нет " .. tostring(A.itemName) .. " с ценой выкупа (просмотрено " .. tostring(info.pages) .. " стр.)"
+      A.status = "На аукционе нет лотов с ценой выкупа: " .. tostring(A.itemName) .. " (просмотрено " .. tostring(info.pages) .. " стр.)"
     end
   else
     A.lastSearchOK = true

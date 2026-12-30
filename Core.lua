@@ -7,7 +7,7 @@ local VP = {}
 _G.VibeProf = VP
 
 VP.name = ADDON_NAME
-VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.3.0"
+VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.4.0"
 VP.professions = {}   -- data modules register here (Data_JC.lua, later others)
 VP.profOrder = {}
 
@@ -33,11 +33,27 @@ function VP.Print(msg)
   end
 end
 
+-- Pack preserving nil holes: WoW 3.3.5a APIs return nil for false booleans in the middle of tuples.
+local function pack(...)
+  return { n = select("#", ...), ... }
+end
+
 function VP.Safe(fn, ...)
   if type(fn) ~= "function" then return nil end
-  local res = { pcall(fn, ...) }
+  local res = pack(pcall(fn, ...))
   if not res[1] then return nil end
-  return unpack(res, 2, res.n or #res)
+  return unpack(res, 2, res.n)
+end
+
+-- Russian pluralization: VP.Plural(n, "вещь", "вещи", "вещей")
+function VP.Plural(n, one, few, many)
+  n = math.abs(math.floor(tonumber(n) or 0))
+  local m100 = n % 100
+  local m10 = n % 10
+  if m100 >= 11 and m100 <= 19 then return many end
+  if m10 == 1 then return one end
+  if m10 >= 2 and m10 <= 4 then return few end
+  return many
 end
 
 function VP.RegisterProfession(data)
@@ -257,6 +273,22 @@ function VP.ValidateDB(d)
       end
     end
     d.mailPending = out
+  end)
+  section("debug", function()
+    if d.debug == nil then return end
+    if type(d.debug) ~= "table" then d.debug = {}; return end
+    local limit = (VP.Debug and VP.Debug.LIMIT) or 100
+    local out = {}
+    for _, line in ipairs(d.debug) do
+      if type(line) == "string" then out[#out + 1] = line end
+    end
+    while #out > limit do table.remove(out, 1) end
+    d.debug = out
+  end)
+  section("lastError", function()
+    if d.lastError ~= nil and type(d.lastError) ~= "string" then d.lastError = nil end
+    if d.lastErrorAt ~= nil and type(d.lastErrorAt) ~= "number" then d.lastErrorAt = nil end
+    if d.lastErrorStack ~= nil and type(d.lastErrorStack) ~= "string" then d.lastErrorStack = nil end
   end)
   d.schema = VP.SCHEMA
   return fixed
@@ -533,7 +565,7 @@ SlashCmdList["VIBEPROF"] = function(msg)
   elseif cmd == "resetspent" then
     VP.ResetSpent()
   elseif cmd == "help" then
-    VP.Print("/vibeprof - показать/скрыть окно; /vibeprof reset - вернуть кнопку и окно на место; /vibeprof cap <процент> - потолок цены от цены Аукционатора (по умолчанию 200); /vibeprof button - показать/скрыть кнопку; /vibeprof resetspent - сбросить счётчик расходов; /vibeprof help - эта справка.")
+    VP.Print("/vibeprof - показать/скрыть окно; /vibeprof cap <процент> - потолок цены (100-1000, по умолчанию 200); /vibeprof resetspent - сбросить счётчик расходов; /vibeprof button - показать/скрыть кнопку; /vibeprof debug - последние 20 записей журнала; /vibeprof reset - полный сброс положения и состояния; /vibeprof help - эта справка.")
   elseif cmd == "button" then
     db.hidden = not db.hidden
     VP.ApplyState()

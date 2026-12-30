@@ -272,15 +272,24 @@ function M.Expire()
   end
 end
 
--- Pending blocks another purchase only for a few seconds.
-function M.HasPending()
+-- Remaining seconds before pending bids stop blocking clicks (0 if none).
+function M.PendingRemaining()
   M.Expire()
   local t = clock()
+  local maxLeft = 0
   for _, p in ipairs(db().mailPending) do
     local age = t - (tonumber(p.t) or t)
-    if age >= 0 and age <= M.PENDING_TIMEOUT then return true end
+    if age >= 0 and age <= M.PENDING_TIMEOUT then
+      local left = M.PENDING_TIMEOUT - age
+      if left > maxLeft then maxLeft = left end
+    end
   end
-  return false
+  return maxLeft
+end
+
+-- Pending blocks another purchase only for a few seconds.
+function M.HasPending()
+  return M.PendingRemaining() > 0
 end
 
 local FAIL_KEYS = {
@@ -361,19 +370,20 @@ function M.StartTimer()
   if not CreateFrame then return end
   if not timer then
     timer = CreateFrame("Frame", "VibeProfMailTimer")
-    timer:SetScript("OnUpdate", function(self)
-      local d = db()
-      if #d.mailPending == 0 then self:Hide(); return end
+    timer.elapsed = 0
+    timer:SetScript("OnUpdate", function(self, elapsed)
+      self.elapsed = (self.elapsed or 0) + (elapsed or 0)
+      if self.elapsed < 0.25 then return end
+      self.elapsed = 0
       if not VP.IsActive() then return end
-      local before = M.HasPending()
-      if not before then
+      if not M.HasPending() then
+        -- Pending block ended; late confirmations arrive via events.
+        self:Hide()
         VP.RequestUpdate()
-        -- Keep the timer until late confirmations can no longer arrive.
-        local any = #db().mailPending > 0
-        if not any then self:Hide() end
       end
     end)
   end
+  timer.elapsed = 0
   timer:Show()
 end
 

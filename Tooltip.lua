@@ -162,12 +162,12 @@ function T.MoneyLines(plan)
     local now, nowUnknown = purchaseCost(plan, plan.buyNow)
     lines[#lines + 1] = col(YELLOW, "Ещё нужно (оценка): " .. VP.MoneyFull(total)
       .. " до " .. tostring(plan.prof.target) .. " (текущий шаг: " .. VP.MoneyFull(now) .. ")"
-      .. (unknown > 0 and (" + нет цены для " .. unknown .. " вида") or ""))
+      .. (unknown > 0 and (" + нет цены для " .. unknown .. " " .. VP.Plural(unknown, "товара", "товаров", "товаров")) or ""))
     if gold < total then
       lines[#lines + 1] = col(RED, "Не хватит: недостаёт " .. VP.MoneyFull(total - gold)
         .. (unknown > 0 and " и стоимость товаров без цены" or "") .. ". Возьми деньги из банка или заработай золото")
     elseif unknown > 0 then
-      lines[#lines + 1] = col(YELLOW, "Хватит на товары с известной ценой, но проверь на аукционе цены ещё " .. unknown .. " вида")
+      lines[#lines + 1] = col(YELLOW, "Хватит на товары с известной ценой, но проверь на аукционе цены ещё " .. unknown .. " " .. VP.Plural(unknown, "товара", "товаров", "товаров"))
     else
       lines[#lines + 1] = col(GREEN, "Хватит: после покупок останется " .. VP.MoneyFull(gold - total))
     end

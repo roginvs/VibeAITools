@@ -77,7 +77,7 @@ check(#MOCK.sold == 17, "second click sells the rest (got " .. #MOCK.sold .. ")"
 MOCK.bags[0] = { { id = 25439, count = 3 } }
 MOCK.bags[1] = {}
 VP.Refresh()
-check(VP.decision.click == "sell" and VP.decision.label:find("ЛКМ: продать 3 вещей", 1, true) ~= nil, "merchant label: " .. tostring(VP.decision.label))
+check(VP.decision.click == "sell" and VP.decision.label:find("ЛКМ: продать 3 вещи", 1, true) ~= nil, "merchant label: " .. tostring(VP.decision.label))
 MerchantFrame:Hide()
 VP.Refresh()
 check(VP.decision.click ~= "sell", "no sell click when merchant closed")
