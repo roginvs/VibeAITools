@@ -43,22 +43,20 @@ UI.Perform(VP.decision)
 check(UI.hint and plain(UI.hint.text:GetText()):find("Иди к аукционеру: купить Камень теней x36", 1, true) ~= nil, "left click shows where to go")
 
 local anchor
-GameTooltip.SetOwner = function(_, _, a) anchor = a end
 UI.RenderLauncherTooltip(true)
-check(anchor == "ANCHOR_LEFT", "tooltip left of button on right side")
+anchor = UI.launcherTooltip.side
+check(anchor == "LEFT", "tooltip left of button on right side")
 bx = 100
 btn._scripts.OnDragStop(btn)
 UI.RenderLauncherTooltip(true)
-check(anchor == "ANCHOR_RIGHT", "tooltip right of button after dragging left")
+anchor = UI.launcherTooltip.side
+check(anchor == "RIGHT", "tooltip right of button after dragging left")
 btn.justDragged = nil
 bx = 1800
 
-local tip = {}
-GameTooltip.AddLine = function(_, t) tip[#tip + 1] = t end
 local function tipText()
-  tip = {}
   btn._scripts.OnEnter(btn)
-  return table.concat(tip, "\n")
+  return UI.launcherTooltip.fullText
 end
 
 AUCTIONATOR_PRICE_DATABASE = { ["WoW Circle 3.3.5a x1_Alliance"] = { ["Камень теней"] = 20000 } }

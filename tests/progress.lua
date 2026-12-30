@@ -22,6 +22,7 @@ GameTooltip.IsOwned = function(self, owner) return self.owner == owner end
 local function tipText()
   VP.Refresh()
   if not btn.hovered then btn._scripts.OnEnter(btn) end
+  tip = UI.launcherTooltip and UI.launcherTooltip.lines or {}
   return table.concat(tip, "\n")
 end
 local function left() btn._scripts.PostClick(btn, "LeftButton") end

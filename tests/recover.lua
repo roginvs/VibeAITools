@@ -20,11 +20,11 @@ local btn = UI.button
 local function left() btn._scripts.PostClick(btn, "LeftButton") end
 
 local tip = {}
-GameTooltip.AddLine = function(_, t) tip[#tip + 1] = t end
+
 local function tipText()
-  tip = {}
   VP.Refresh()
   UI.RenderLauncherTooltip(true)
+  tip = UI.launcherTooltip.lines
   return table.concat(tip, "\n")
 end
 

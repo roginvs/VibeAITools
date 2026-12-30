@@ -5,6 +5,11 @@ MOCK = { events = {}, created = 0, combat = false, instance = nil, queries = {},
 local function newRegion(kind, name)
   local r = { _kind = kind, _name = name, _scripts = {}, _shown = true, _text = nil, _points = {}, _events = {} }
   local methods = {}
+  methods.SetWidth = function(self, w) self._width = w end
+  methods.SetHeight = function(self, h) self._height = h end
+  methods.SetSize = function(self, w, h) self._width = w; self._height = h end
+  methods.GetWidth = function(self) return self._width end
+  methods.GetHeight = function(self) return self._height end
   methods.GetPoint = function(self) local p = self._points[1]; if p then return unpack(p) end return "CENTER", nil, "CENTER", 0, 0 end
   methods.SetPoint = function(self, ...) self._points = { {...} } end
   methods.ClearAllPoints = function(self) self._points = {} end

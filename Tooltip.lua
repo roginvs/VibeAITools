@@ -432,14 +432,45 @@ end
 
 -- Rendering -----------------------------------------------------------------
 
+local TIP_WIDTH = 500
+local TIP_PAD = 10
+local TIP_MARGIN = 4
+
+local function num(v, fallback)
+  if type(v) == "number" then return v end
+  return fallback
+end
+
+local function clamp(v, lo, hi)
+  if hi < lo then return lo end
+  return math.max(lo, math.min(v, hi))
+end
+
+local function createTooltip()
+  if UI.launcherTooltip then return UI.launcherTooltip end
+  -- A dedicated frame keeps a fixed width; GameTooltip sizes itself to its content.
+  local f = CreateFrame("Frame", "VibeProfLauncherTooltip", UIParent)
+  f:SetFrameStrata("TOOLTIP")
+  f:EnableMouse(false)
+  f:SetClampedToScreen(true)
+  f:SetBackdrop({
+    bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+    tile = true, tileSize = 16, edgeSize = 12,
+    insets = { left = 3, right = 3, top = 3, bottom = 3 },
+  })
+  f:SetBackdropColor(0.05, 0.05, 0.1, 0.95)
+  f:SetWidth(TIP_WIDTH)
+  f.fontStrings = {}
+  f.lines = {}
+  f:Hide()
+  UI.launcherTooltip = f
+  return f
+end
+
 local function visible(btn)
   if not btn or not btn.hovered or not btn:IsShown() then return false end
-  if not GameTooltip:IsShown() then return false end
-  if GameTooltip.IsOwned then
-    local owned = GameTooltip:IsOwned(btn)
-    if owned == false then return false end
-  end
-  return true
+  return UI.launcherTooltip ~= nil and UI.launcherTooltip:IsShown()
 end
 
 local updater
@@ -449,45 +480,134 @@ local function stopUpdater()
 end
 
 function UI.HideLauncherTooltip()
+  if UI.launcherTooltip then UI.launcherTooltip:Hide() end
   local btn = UI.button
   if btn then
-    local owned = GameTooltip.IsOwned and GameTooltip:IsOwned(btn)
-    if (btn.hovered or owned) and (not GameTooltip.IsOwned or owned ~= false) then
-      GameTooltip:Hide()
-    end
+    if GameTooltip.IsOwned and GameTooltip:IsOwned(btn) then GameTooltip:Hide() end
     btn.hovered = false
   end
   stopUpdater()
 end
 
+local function screenSize()
+  local w = num(UIParent:GetWidth(), 0)
+  local h = num(UIParent:GetHeight(), 0)
+  if w <= 0 then w = 1024 end
+  if h <= 0 then h = 768 end
+  return w, h
+end
+
+local function positionTooltip(f, btn)
+  local sw, sh = screenSize()
+  local bs = num(btn:GetEffectiveScale(), 1)
+  local us = num(UIParent:GetEffectiveScale(), 1)
+  if us <= 0 then us = 1 end
+  local ratio = bs / us
+  local cx, cy = btn:GetCenter()
+  local hasCenter = type(cx) == "number" and type(cy) == "number"
+  if hasCenter then
+    cx, cy = cx * ratio, cy * ratio
+  else
+    cx, cy = sw - 20, 40
+    local saved = VP.InitDB().button
+    if type(saved) == "table" and type(saved.point) == "string" and saved.point:find("LEFT", 1, true) then
+      cx = 20
+    end
+  end
+  local bw = num(btn:GetWidth(), 32) * ratio
+  local bh = num(btn:GetHeight(), 32) * ratio
+
+  -- If the content is taller than the screen, scale the whole tooltip to fit.
+  local contentH = f.contentHeight or 30
+  local scale = 1
+  if contentH > sh - 2 * TIP_MARGIN then
+    scale = (sh - 2 * TIP_MARGIN) / contentH
+  end
+  if f.tipScale ~= scale then
+    f:SetScale(scale)
+    f.tipScale = scale
+  end
+
+  local w = (f.tipWidth or TIP_WIDTH) * scale
+  local h = contentH * scale
+  local leftSide = cx < sw / 2
+  local x
+  if leftSide then
+    x = cx + bw / 2 + 6
+  else
+    x = cx - bw / 2 - 6 - w
+  end
+  local y
+  -- Grow upward near the bottom of the screen and downward near the top.
+  if cy < sh / 2 then
+    y = cy - bh / 2
+  else
+    y = cy + bh / 2 - h
+  end
+  x = clamp(x, TIP_MARGIN, sw - w - TIP_MARGIN)
+  y = clamp(y, TIP_MARGIN, sh - h - TIP_MARGIN)
+
+  local pos = f.position
+  if not pos or pos.x ~= x or pos.y ~= y or pos.scale ~= scale or pos.leftSide ~= leftSide then
+    f:ClearAllPoints()
+    f:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x / scale, y / scale)
+    f.position = { x = x, y = y, scale = scale, leftSide = leftSide }
+  end
+  f.side = leftSide and "RIGHT" or "LEFT"
+end
+
 function UI.RenderLauncherTooltip(initial)
   local btn = UI.button
   if not btn or not VP.IsActive() then return end
+  local f = createTooltip()
   local lines = T.Build(VP.decision, VP.plan)
   local signature = table.concat(lines, "\n")
-  if not initial and signature == btn.tooltipSignature then return end
-  btn.tooltipSignature = signature
-  local cx = btn:GetCenter()
-  local width = UIParent:GetWidth()
-  local leftSide = false
-  if type(cx) == "number" and type(width) == "number" and width > 0 then
-    local bs = btn:GetEffectiveScale() or 1
-    local us = UIParent:GetEffectiveScale() or 1
-    if us <= 0 then us = 1 end
-    leftSide = cx * bs / us < width / 2
-  else
-    local saved = VP.InitDB().button
-    leftSide = type(saved) == "table" and type(saved.point) == "string" and saved.point:find("LEFT", 1, true) ~= nil
+  local sw = screenSize()
+  local width = math.min(TIP_WIDTH, math.max(100, sw - 2 * TIP_MARGIN))
+
+  if initial or signature ~= btn.tooltipSignature or f.tipWidth ~= width then
+    btn.tooltipSignature = signature
+    f.tipWidth = width
+    f:SetWidth(width)
+    local inner = width - 2 * TIP_PAD
+    local y = TIP_PAD
+    f.lines = {}
+    for i, l in ipairs(lines) do
+      local fs = f.fontStrings[i]
+      if not fs then
+        fs = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        fs:SetJustifyH("LEFT")
+        fs:SetJustifyV("TOP")
+        f.fontStrings[i] = fs
+      end
+      local text = VP.Clean(l)
+      fs:SetWidth(inner)
+      fs:SetText(text)
+      fs:SetTextColor(1, 1, 1)
+      local h = fs:GetStringHeight()
+      if type(h) ~= "number" or h <= 0 then
+        local plain = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+        local count = #(plain:gsub("[\128-\191]", ""))
+        h = math.max(1, math.ceil(count * 6 / inner)) * 12
+      end
+      fs:ClearAllPoints()
+      fs:SetPoint("TOPLEFT", f, "TOPLEFT", TIP_PAD, -y)
+      fs:Show()
+      y = y + h + 2
+      f.lines[i] = text
+    end
+    for i = #lines + 1, #f.fontStrings do
+      f.fontStrings[i]:Hide()
+    end
+    f.contentHeight = y - 2 + TIP_PAD
+    f:SetHeight(f.contentHeight)
+    f.fullText = table.concat(f.lines, "\n")
   end
-  if leftSide then
-    GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
-  else
-    GameTooltip:SetOwner(btn, "ANCHOR_LEFT")
+  positionTooltip(f, btn)
+  if GameTooltip:IsShown() and GameTooltip.IsOwned and GameTooltip:IsOwned(btn) then
+    GameTooltip:Hide()
   end
-  for _, l in ipairs(lines) do
-    GameTooltip:AddLine(VP.Clean(l), 1, 1, 1, true)
-  end
-  GameTooltip:Show()
+  f:Show()
 end
 
 function UI.ShowLauncherTooltip()
@@ -500,7 +620,7 @@ function UI.ShowLauncherTooltip()
     updater:SetScript("OnUpdate", function(self, elapsed)
       if not VP.IsActive() or not visible(UI.button) then
         self:Hide()
-        if UI.button and not VP.IsActive() then UI.button.hovered = false end
+        if UI.button and not VP.IsActive() then UI.HideLauncherTooltip() end
         return
       end
       self.elapsed = self.elapsed + (elapsed or 0)
