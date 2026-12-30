@@ -1574,7 +1574,7 @@ function UI.CreateWindow()
 
   local scroll = CreateFrame("ScrollFrame", "VibeProfScrollFrame", f)
   scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -30)
-  scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 50)
+  scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 146)
   local child = CreateFrame("Frame", nil, scroll)
   child:SetSize(536, 480)
   scroll:SetScrollChild(child)
@@ -1587,7 +1587,7 @@ function UI.CreateWindow()
   end)
 
   local hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  hint:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 36)
+  hint:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 132)
   hint:SetText("")
   f.scrollHint = hint
 
@@ -1621,6 +1621,8 @@ function UI.CreateWindow()
     if not ok then VP.RecordError("клик", err) end
   end)
   f.alt = alt
+
+  UI.CreateOptions(f)
 
   f:Hide()
   if UISpecialFrames then table.insert(UISpecialFrames, "VibeProfFrame") end
@@ -1771,11 +1773,11 @@ local function layoutWindow(f, content, tables)
   local screenH = UIParent:GetHeight()
   if type(screenH) ~= "number" or screenH <= 0 then screenH = 700 end
   local maxH = math.max(300, math.min(700, screenH - 60))
-  local desired = y + 80
-  local winH = math.min(maxH, math.max(260, desired))
+  local desired = y + 176
+  local winH = math.min(maxH, math.max(340, desired))
   f:SetHeight(winH)
   f.contentHeight = y
-  f.viewHeight = winH - 80
+  f.viewHeight = winH - 176
   f.child:SetHeight(math.max(1, y))
   UI.ScrollWindow(f.offset or 0)
   f.scrollHint:SetText(y > f.viewHeight and "Колесо мыши: прокрутка" or "")
@@ -1784,6 +1786,7 @@ end
 function UI.UpdateWindow(d, plan)
   local f = UI.window
   if not f then return end
+  UI.RefreshOptions()
   local prof = plan.prof
   local s = ""
   if plan.learned then
@@ -1929,6 +1932,132 @@ function UI.ApplyState()
   end
   if db.hidden then UI.button:Hide() else UI.button:Show() end
   VP.RequestUpdate()
+end
+
+
+-- Options section inside the main window (right-click on the launcher).
+local function optionsAllowed()
+  return VP.IsActive() and true or false
+end
+
+function UI.RefreshOptions()
+  local f = UI.window
+  if not f or not f.optCap then return end
+  local db = VP.InitDB()
+  f.optCap:SetText("Потолок цены: " .. tostring(db.capPercent or 200) .. "% от цены Аукционатора")
+  if f.optEdit and f.optEdit:HasFocus() ~= true then
+    f.optEdit:SetText(tostring(db.capPercent or 200))
+  end
+end
+
+function UI.ApplyCapFromOptions(value)
+  if not optionsAllowed() then return end
+  local n = tonumber(value)
+  if not n then UI.RefreshOptions(); return end
+  n = math.max(100, math.min(1000, math.floor(n)))
+  VP.SetCap(n)
+  local f = UI.window
+  if f and f.optEdit then f.optEdit:ClearFocus() end
+  UI.RefreshOptions()
+end
+
+function UI.CreateOptions(f)
+  if f.options then return end
+  local box = CreateFrame("Frame", nil, f)
+  box:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 10, 38)
+  box:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -10, 38)
+  box:SetHeight(90)
+  f.options = box
+
+  local title = box:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  title:SetPoint("TOPLEFT", box, "TOPLEFT", 2, 0)
+  title:SetText("|cffffd100Опции|r")
+
+  local cap = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  cap:SetPoint("TOPLEFT", box, "TOPLEFT", 2, -20)
+  f.optCap = cap
+
+  local minus = makeButton(box, "-", 24, 20)
+  minus:SetPoint("TOPLEFT", box, "TOPLEFT", 250, -16)
+  minus:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    UI.ApplyCapFromOptions((VP.InitDB().capPercent or 200) - 50)
+  end)
+
+  local edit = CreateFrame("EditBox", "VibeProfCapEdit", box, "InputBoxTemplate")
+  edit:SetSize(46, 20)
+  edit:SetPoint("LEFT", minus, "RIGHT", 8, 0)
+  edit:SetAutoFocus(false)
+  edit:SetNumeric(true)
+  edit:SetMaxLetters(4)
+  edit:SetScript("OnEnterPressed", function(self)
+    UI.ApplyCapFromOptions(self:GetText())
+  end)
+  edit:SetScript("OnEscapePressed", function(self)
+    self:ClearFocus()
+    UI.RefreshOptions()
+  end)
+  f.optEdit = edit
+
+  local plus = makeButton(box, "+", 24, 20)
+  plus:SetPoint("LEFT", edit, "RIGHT", 8, 0)
+  plus:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    UI.ApplyCapFromOptions((VP.InitDB().capPercent or 200) + 50)
+  end)
+
+  local apply = makeButton(box, "OK", 36, 20)
+  apply:SetPoint("LEFT", plus, "RIGHT", 6, 0)
+  apply:SetScript("OnClick", function()
+    UI.ApplyCapFromOptions(edit:GetText())
+  end)
+
+  local spent = makeButton(box, "Сбросить потраченное", 170, 22)
+  spent:SetPoint("TOPLEFT", box, "TOPLEFT", 2, -42)
+  spent:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    VP.ResetSpent()
+  end)
+
+  local corner = makeButton(box, "Вернуть кнопку в угол", 180, 22)
+  corner:SetPoint("LEFT", spent, "RIGHT", 6, 0)
+  corner:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    VP.ReturnButton()
+  end)
+
+  local dbg = makeButton(box, "Журнал отладки", 140, 22)
+  dbg:SetPoint("LEFT", corner, "RIGHT", 6, 0)
+  dbg:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    if VP.Debug then VP.Debug.PrintLast(20) end
+  end)
+
+  local reset = makeButton(box, "Полный сброс", 120, 22)
+  reset:SetPoint("TOPLEFT", box, "TOPLEFT", 2, -66)
+  reset:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    if StaticPopup_Show then StaticPopup_Show("VIBEPROF_FULL_RESET") else VP.FullReset() end
+  end)
+
+  if StaticPopupDialogs and not StaticPopupDialogs["VIBEPROF_FULL_RESET"] then
+    StaticPopupDialogs["VIBEPROF_FULL_RESET"] = {
+      text = "Полный сброс VibeProf: вернуть кнопку и окно на место и сбросить состояние аукциона и почты?",
+      button1 = "Да",
+      button2 = "Нет",
+      OnAccept = function()
+        if VP.IsActive() then VP.FullReset() end
+      end,
+      timeout = 0,
+      whileDead = 1,
+      hideOnEscape = 1,
+    }
+  end
+  UI.RefreshOptions()
+end
+
+function UI.PlaceButtonDefault()
+  if UI.button then applyPos(UI.button, nil, DEFAULT_BUTTON) end
 end
 
 function UI.ResetPositions()

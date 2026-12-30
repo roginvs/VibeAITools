@@ -115,7 +115,17 @@ function A.SendPage(page)
   A.resultsReady = nil
   A.queryAt = GetTime and GetTime() or 0
   A.status = "Ищу: " .. tostring(A.itemName) .. ", стр. " .. tostring(page + 1)
-  log("QueryAuctionItems " .. tostring(A.itemName) .. " page=" .. tostring(page))
+  -- Sort by unit buyout ascending so cheap lots come first and paging can stop early.
+  A.sortedByUnit = false
+  if SortAuctionClearSort and SortAuctionSetSort then
+    local ok = pcall(function()
+      SortAuctionClearSort("list")
+      SortAuctionSetSort("list", "unitprice", false)
+      if SortAuctionApplySort then SortAuctionApplySort("list") end
+    end)
+    A.sortedByUnit = ok and true or false
+  end
+  log("QueryAuctionItems " .. tostring(A.itemName) .. " page=" .. tostring(page) .. (A.sortedByUnit and " sorted=unitprice" or ""))
   QueryAuctionItems(A.itemName, nil, nil, nil, nil, nil, page, nil, nil)
   ensurePoll()
   return true
@@ -315,6 +325,78 @@ local function finishScan(prof, needed)
   log("scan done pages=" .. tostring(info.pages) .. " lots=" .. tostring(#lots))
 end
 
+-- With results sorted by unit price, later pages cannot be cheaper.
+-- Stop once matching lots under the cap cover the needed count.
+function A.EnoughCollected(needed)
+  if not A.sortedByUnit then return false end
+  local lots = A.collected or {}
+  if #lots == 0 then return false end
+  local sum = 0
+  for _, lot in ipairs(lots) do sum = sum + (lot.count or 0) end
+  needed = tonumber(needed) or 1
+  return sum >= needed
+end
+
+local function sameLot(a, b)
+  return a and b and a.count == b.count and a.buyout == b.buyout
+    and (a.name == nil or b.name == nil or a.name == b.name)
+end
+
+-- A single page was reloaded. Update indices of cached lots on that page
+-- from what is on screen now, and drop cached lots of that page that are gone.
+function A.RemapPage(fresh)
+  local page = A.loadedPage or 0
+  local cache = A.found or A.results or {}
+  local used = {}
+  local kept = {}
+  for _, lot in ipairs(cache) do
+    if lot.page ~= page then
+      kept[#kept + 1] = lot
+    else
+      local hit
+      for _, f in ipairs(fresh) do
+        if not used[f.index] and sameLot(lot, f) and f.index == lot.index then hit = f; break end
+      end
+      if not hit then
+        for _, f in ipairs(fresh) do
+          if not used[f.index] and sameLot(lot, f) then hit = f; break end
+        end
+      end
+      if hit then
+        used[hit.index] = true
+        lot.index = hit.index
+        kept[#kept + 1] = lot
+      end
+    end
+  end
+  -- Lots on this page that were not cached (for example appeared later) are added if valid.
+  for _, f in ipairs(fresh) do
+    if not used[f.index] then
+      f.page = page
+      kept[#kept + 1] = f
+    end
+  end
+  sortLots(kept, A.needed)
+  A.found = kept
+  A.results = kept
+  if #kept > 0 then A.lastSearchOK = true; A.status = nil end
+end
+
+function A.LoadPage(page, mode)
+  A.mode = mode
+  if canQuery() then A.SendPage(page) else A.QueuePage(page) end
+end
+
+-- Cache is empty or invalid: scan again from page 0 without waiting for a click.
+function A.RestartScan(prof)
+  local id = A.itemID
+  if not id then return end
+  log("cache empty, full rescan")
+  A.waiting = false
+  A.queued = nil
+  A.Search(prof or A.prof, id)
+end
+
 function A.CollectResults(prof, needed)
   if not (A.resultsReady and A.itemID) then return end
   A.resultsReady = nil
@@ -323,18 +405,13 @@ function A.CollectResults(prof, needed)
   batch = tonumber(batch) or 0
   total = tonumber(total) or batch
   local lots, info = A.Scan(prof, A.itemID, needed)
-  if A.mode == "buyPage" then
-    for _, lot in ipairs(lots) do lot.page = A.loadedPage end
-    A.results = lots
+  if A.mode == "buyPage" or A.mode == "refreshPage" then
+    A.RemapPage(lots)
     A.mode = nil
-    if #lots == 0 then
-      A.lastSearchOK = false
-      A.status = "На аукционе нет " .. tostring(A.itemName) .. " с ценой выкупа (просмотрено " .. tostring(A.pagesSeen or 1) .. " стр.)"
-    else
-      A.lastSearchOK = true
-      A.status = nil
+    log("page " .. tostring(A.loadedPage) .. " reloaded, cached lots=" .. tostring(A.results and #A.results or 0))
+    if not A.results or #A.results == 0 then
+      A.RestartScan(prof)
     end
-    log("buy page loaded, lots=" .. tostring(#lots))
     return
   end
   for _, lot in ipairs(lots) do
@@ -354,7 +431,7 @@ function A.CollectResults(prof, needed)
   local pages = math.max(1, math.ceil((total > 0 and total or batch) / A.PAGE_SIZE))
   local nextPage = (A.page or 0) + 1
   log("page " .. tostring(A.loadedPage) .. " batch=" .. tostring(batch) .. " total=" .. tostring(total) .. " matched=" .. tostring(#lots))
-  if nextPage < pages and nextPage < A.MAX_PAGES then
+  if nextPage < pages and nextPage < A.MAX_PAGES and not A.EnoughCollected(needed) then
     if canQuery() then A.SendPage(nextPage) else A.QueuePage(nextPage) end
     return
   end
@@ -368,61 +445,104 @@ function A.Buy(prof, needed)
     A.status = "Жду подтверждения предыдущей покупки."
     return false
   end
-  if not A.results or #A.results == 0 then return false end
   if A.waiting or A.queued then
     A.status = "Жди: поиск на аукционе ещё идёт"
     return false
   end
-  -- Re-scan the page that is currently loaded.
-  local lots = A.Scan(prof, A.itemID, needed)
-  A.results = lots
-  local lot = lots[1]
-  if not lot then
-    A.status = "Подходящих лотов больше нет, нажми Найти."
-    return false
-  end
-  -- Verify the lot at that index is still the same item, count and buyout.
-  local now = lotFromIndex(lot.index)
-  if not now or now.name ~= lot.name or now.count ~= lot.count or now.buyout ~= lot.buyout
-      or (now.itemID and now.itemID ~= A.itemID) then
-    -- The list changed under us. Re-scan what is on screen now.
-    local fresh = A.Scan(prof, A.itemID, needed)
-    A.results = fresh
-    if #fresh > 0 then
-      A.status = "Список лотов изменился, проверь новый лот и нажми ещё раз."
-    else
-      A.results = nil
-      A.status = "Лот изменился, нажми ещё раз, чтобы искать заново."
-    end
-    A.confirm = nil
-    return false
-  end
-  local cap, ref = A.Cap(prof, A.itemID)
-  if not ref then
-    -- No reference price: require a second click to confirm.
-    local c = A.confirm
-    if not (c and c.index == lot.index and c.buyout == lot.buyout and c.count == lot.count) then
-      A.confirm = { index = lot.index, buyout = lot.buyout, count = lot.count }
-      A.status = "Нет цены Аукционатора для сравнения. Нажми ещё раз, чтобы подтвердить покупку за " .. VP.Money(lot.buyout) .. "."
+  A.needed = needed
+  local guard = 0
+  while A.results and #A.results > 0 and guard < 60 do
+    guard = guard + 1
+    sortLots(A.results, needed)
+    local lot = A.results[1]
+    local page = lot.page or 0
+    if page ~= (A.loadedPage or 0) then
+      -- Next cached lot is on another page: load only that page.
+      log("next cached lot is on page " .. tostring(page) .. ", loading it")
+      A.LoadPage(page, "refreshPage")
       return false
     end
+    local now = lotFromIndex(lot.index)
+    local ok = now and now.name == lot.name and now.count == lot.count and now.buyout == lot.buyout
+      and (now.itemID == nil or now.itemID == A.itemID)
+    if not ok then
+      -- Index shifted: look for the same lot elsewhere on the current page.
+      local n = VP.Safe(GetNumAuctionItems, "list") or 0
+      local found
+      for i = 1, n do
+        local cand = lotFromIndex(i)
+        if cand and cand.name == lot.name and cand.count == lot.count and cand.buyout == lot.buyout
+            and (cand.itemID == nil or cand.itemID == A.itemID) then
+          local taken = false
+          for _, other in ipairs(A.results) do
+            if other ~= lot and other.page == page and other.index == i and sameLot(other, cand) then taken = true end
+          end
+          if not taken then found = i; break end
+        end
+      end
+      if found then
+        lot.index = found
+        ok = true
+      else
+        -- Lot is gone. Drop it and try the next cached lot.
+        log("cached lot gone: " .. tostring(lot.name) .. " x" .. tostring(lot.count))
+        table.remove(A.results, 1)
+        A.confirm = nil
+      end
+    end
+    if ok then
+      local cap, ref = A.Cap(prof, A.itemID)
+      if not ref then
+        local c = A.confirm
+        if not (c and c.buyout == lot.buyout and c.count == lot.count) then
+          A.confirm = { index = lot.index, buyout = lot.buyout, count = lot.count }
+          A.status = "Нет цены Аукционатора для сравнения. Нажми ещё раз, чтобы подтвердить покупку за " .. VP.Money(lot.buyout) .. "."
+          return false
+        end
+      end
+      if cap and lot.unit and lot.unit > cap then
+        table.remove(A.results, 1)
+      else
+        if GetMoney and GetMoney() < lot.buyout then
+          A.status = "Не хватает денег на этот лот."
+          return false
+        end
+        A.confirm = nil
+        if VP.Mail then VP.Mail.BeginPurchase(A.itemID, lot) end
+        PlaceAuctionBid("list", lot.index, lot.buyout)
+        A.spent = A.spent + lot.buyout
+        A.bought[A.itemID] = (A.bought[A.itemID] or 0) + lot.count
+        A.lastBuy = { name = lot.name, count = lot.count, buyout = lot.buyout }
+        A.status = "Куплено: " .. lot.name .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
+        local boughtIndex, boughtPage = lot.index, page
+        table.remove(A.results, 1)
+        -- Lots below the bought one on the same page move up by one.
+        for _, other in ipairs(A.results) do
+          if other.page == boughtPage and other.index and other.index > boughtIndex then
+            other.index = other.index - 1
+          end
+        end
+        A.found = A.results
+        A.requery = nil
+        if #A.results == 0 then
+          -- Nothing cached left: rescan automatically.
+          A.results = nil
+          A.RestartScan(prof)
+        else
+          local nxt = A.results[1]
+          if (nxt.page or 0) ~= (A.loadedPage or 0) then
+            A.LoadPage(nxt.page or 0, "refreshPage")
+          end
+        end
+        return true
+      end
+    end
   end
-  if cap and lot.unit > cap then return false end
-  if GetMoney and GetMoney() < lot.buyout then
-    A.status = "Не хватает денег на этот лот."
-    return false
-  end
-  A.confirm = nil
-  if VP.Mail then VP.Mail.BeginPurchase(A.itemID, lot) end
-  PlaceAuctionBid("list", lot.index, lot.buyout)
-  A.spent = A.spent + lot.buyout
-  A.bought[A.itemID] = (A.bought[A.itemID] or 0) + lot.count
-  A.lastBuy = { name = lot.name, count = lot.count, buyout = lot.buyout }
-  A.status = "Куплено: " .. lot.name .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
-  -- The list is stale after a purchase: next click searches again.
+  -- Cache ran out or every cached lot became invalid: rescan automatically.
   A.results = nil
-  A.requery = true
-  return true
+  A.RestartScan(prof)
+  A.status = "Подходящих лотов в списке больше нет, ищу заново."
+  return false
 end
 
 -- What the AH left-click should do for the current target item.

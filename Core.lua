@@ -7,7 +7,7 @@ local VP = {}
 _G.VibeProf = VP
 
 VP.name = ADDON_NAME
-VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.2.9"
+VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.3.0"
 VP.professions = {}   -- data modules register here (Data_JC.lua, later others)
 VP.profOrder = {}
 
@@ -470,39 +470,68 @@ end
 
 -- Slash commands ------------------------------------------------------------
 
+-- Shared actions for slash commands and the options section of the window.
+function VP.SetCap(n)
+  local db = VP.InitDB()
+  n = tonumber(n)
+  if not n or n < 100 or n > 1000 then return false end
+  db.capPercent = math.floor(n)
+  -- Re-evaluate the auction list already on screen (no new query, no purchase).
+  local A = VP.Auction
+  local plan = VP.plan
+  if A and plan and VP.IsActive() and A.IsOpen() and A.itemID and (A.results or A.scanInfo) and not A.waiting then
+    local buy = VP.UI and VP.UI.NextBuy(plan)
+    if buy and buy.id == A.itemID then
+      A.resultsReady = true
+      A.confirm = nil
+    end
+  end
+  VP.Print("Потолок цены: " .. db.capPercent .. "% от цены Аукционатора.")
+  VP.RequestUpdate()
+  return true
+end
+
+function VP.ResetSpent()
+  if VP.Spend then VP.Spend.Reset() end
+  VP.Print("Счётчик расходов на прокачку сброшен.")
+  VP.RequestUpdate()
+end
+
+-- Move the launcher back to its corner and show it. Does not touch mail or auction state.
+function VP.ReturnButton()
+  local db = VP.InitDB()
+  db.button = nil
+  db.hidden = false
+  if VP.UI and VP.UI.PlaceButtonDefault then VP.UI.PlaceButtonDefault() end
+  VP.ApplyState()
+  VP.Print("Кнопка VibeProf возвращена в угол.")
+end
+
+function VP.FullReset()
+  if VP.UI and VP.UI.ResetPositions then VP.UI.ResetPositions() end
+  VP.Print("Положение кнопки и окна сброшено.")
+end
+
 SLASH_VIBEPROF1 = "/vibeprof"
 SlashCmdList["VIBEPROF"] = function(msg)
   msg = (msg or ""):gsub("^%s+", ""):gsub("%s+$", "")
   local cmd, arg = msg:match("^(%S*)%s*(.-)$")
   cmd = string.lower(cmd or "")
   local db = VP.InitDB()
+  if cmd ~= "help" and cmd ~= "" and not VP.IsActive() then
+    VP.Print(VP.State() == "instance" and "VibeProf выключен в подземелье и рейде." or "VibeProf: дождись окончания боя.")
+    return
+  end
   if cmd == "reset" then
-    if VP.UI and VP.UI.ResetPositions then VP.UI.ResetPositions() end
-    VP.Print("Положение кнопки и окна сброшено.")
+    VP.FullReset()
   elseif cmd == "cap" then
-    local n = tonumber(arg)
-    if n and n >= 100 and n <= 1000 then
-      db.capPercent = math.floor(n)
-      -- Re-evaluate the auction list already on screen (no new query, no purchase).
-      local A = VP.Auction
-      local plan = VP.plan
-      if A and plan and VP.IsActive() and A.IsOpen() and A.itemID and (A.results or A.scanInfo) and not A.waiting then
-        local buy = VP.UI and VP.UI.NextBuy(plan)
-        if buy and buy.id == A.itemID then
-          A.resultsReady = true
-          A.confirm = nil
-        end
-      end
-      VP.Print("Потолок цены: " .. db.capPercent .. "% от цены Аукционатора.")
-      VP.RequestUpdate()
-    else
+    if not VP.SetCap(arg) then
       VP.Print("Сейчас потолок цены: " .. tostring(db.capPercent) .. "%. Изменить: /vibeprof cap 200 (от 100 до 1000).")
     end
   elseif cmd == "debug" then
     if VP.Debug then VP.Debug.PrintLast(20) end
   elseif cmd == "resetspent" then
-    if VP.Spend then VP.Spend.Reset() end
-    VP.Print("Счётчик расходов на прокачку сброшен.")
+    VP.ResetSpent()
   elseif cmd == "help" then
     VP.Print("/vibeprof - показать/скрыть окно; /vibeprof reset - вернуть кнопку и окно на место; /vibeprof cap <процент> - потолок цены от цены Аукционатора (по умолчанию 200); /vibeprof button - показать/скрыть кнопку; /vibeprof resetspent - сбросить счётчик расходов; /vibeprof help - эта справка.")
   elseif cmd == "button" then
