@@ -177,8 +177,11 @@ VP.Refresh()
 UI.Perform(VP.decision)
 MOCK.fire("AUCTION_ITEM_LIST_UPDATE")
 VP.Refresh()
-check(#MOCK.bids == 0 and VP.decision.click == "search", "design respects price cap")
-check(has(tip(), "Нилу Аллену"), "overpriced design points to vendor: " .. tip())
+-- Since 0.6.6 the reference price is at least the current scan market, so a single
+-- 90z lot with no cheaper lots sets the market itself and is within the cap.
+check(VP.Auction.Reference(VP.plan.prof, 20970) == 900000, "single design lot sets scan market reference")
+check(#MOCK.bids == 0 and VP.decision.click == "buy", "design within scan-based cap is offered for one click: " .. tostring(VP.decision.click))
+check(has(tip(), "купи эскиз") and has(select(2, tip()), "Нил Аллен, Гавань Менетил"), "design tooltip still names cheaper vendor: " .. select(2, tip()))
 
 -- Every state: tooltip first line and left-click hint are instructions.
 local function ah(items, price)
@@ -224,10 +227,17 @@ local states = {
   { "AH search", function() reset(120,{known=jade,bags=onlyOther}); ah() end, "найди" },
   { "AH waiting", function() reset(120,{known=jade,bags=onlyOther}); ah(); VP.Refresh(); UI.Perform(VP.decision) end, "Ищу" },
   { "AH throttled", function() reset(120,{known=jade,bags=onlyOther}); ah(); MOCK.canQuery=false; VP.Refresh(); UI.Perform(VP.decision) end, "Ищу" },
-  { "AH above cap", function() reset(120,{known=jade,bags=onlyOther}); ah(jadeAuction(10000),1000); search() end, "дороже потолка" },
+  { "AH above cap", function() reset(120,{known=jade,bags=onlyOther}); ah(jadeAuction(10000),1000); search() end, nil, function()
+      -- 0.6.6+: the scan itself defines the market when it is above the Auctionator price.
+      check(VP.decision.click == "buy" and VP.Auction.Reference(VP.plan.prof, 1529) == 10000, "AH above Auctionator price: scan market sets reference, lot offered")
+    end },
   { "AH no lots", function() reset(120,{known=jade,bags=onlyOther}); ah({},1000); search() end, "с ценой выкупа" },
   { "AH buy", function() reset(120,{known=jade,bags=onlyOther}); ah(jadeAuction(1000),1000); search() end, "купи" },
-  { "AH confirmation", function() reset(120,{known=jade,bags=onlyOther}); ah(jadeAuction(1000)); search(); UI.Perform(VP.decision) end, "купи" },
+  { "AH confirmation", function() reset(120,{known=jade,bags=onlyOther}); ah(jadeAuction(1000)); search(); UI.Perform(VP.decision) end, nil, function()
+      -- The click placed one bid; until the server confirms it the addon waits and does not buy again.
+      check(#MOCK.bids == 1 and VP.Mail.HasPending(), "AH purchase: one bid placed, waiting for server confirmation")
+      check(VP.decision.click == "wait", "AH purchase: waiting state, got " .. tostring(VP.decision.click))
+    end },
   { "AH no money", function() reset(120,{known=jade,bags=onlyOther,money=1}); MOCK.money=0; ah(jadeAuction(1000),1000); search() end, "ещё" },
   { "purchase confirmation pending", function() reset(120,{known=jade,bags=onlyOther}); ah(jadeAuction(1000),1000); search(); UI.Perform(VP.decision) end, nil },
   { "open profession", function() reset(120,{known=jade,bags=jadeMats}) end, "Главное: сделай Тяжелое нефритовое кольцо x17 (ювелирное дело)" },
@@ -237,7 +247,7 @@ local states = {
       reset(120,{known=jade,bags={ [1529]=40,[20817]=40,[3575]=80,[3577]=80,[20816]=80 }})
       TradeSkillFrame:Show(); MOCK.trade={{spell=36524,colour="optimal",avail=16}}
       VP.Space.CraftLimit=function() return 0 end
-    end, "Освободи" },
+    end, "освободи место" },
   { "vendor", function() reset(120,{known=jade,bags={[30420]=2}}); MOCK.prices={[30420]=100}; MerchantFrame:Show() end, nil },
   { "step finished", function()
       reset(120,{known=jade,bags=jadeMats})
@@ -261,7 +271,7 @@ local states = {
 for _, st in ipairs(states) do
   local ok, err = pcall(function()
     st[2]()
-    if st[4] then st[4]() else VP.Refresh() end
+    if st[4] then VP.Refresh(); st[4]() else VP.Refresh() end
     local line, whole = tip()
     if VP.IsActive() then
       check(has(whole, "Дальше:"), st[1] .. ": next actions missing: " .. whole)
@@ -405,3 +415,5 @@ UseContainerItem=function(bag,slot)
  MOCK.bags[bag][slot]=false
 end
 -- Simulate the secure template using the item, then PostClick.
+
+if fails > 0 then os.exit(1) end
