@@ -113,6 +113,10 @@ function C.DoCraft(plan)
       pcall(SelectTradeSkill, index)
     end
     DoTradeSkill(index, n)
+    if VP.UI then
+      VP.UI.craftBusyUntil = (GetTime and GetTime() or 0) + 4
+      VP.UI.craftBusyName = recipe.name .. " x" .. n
+    end
     result = "Дождись изготовления в окне ювелирного дела: " .. recipe.name .. " x" .. n .. ", затем нажми ЛКМ по VibeProf."
     return true
   end
@@ -183,3 +187,16 @@ function C.Learn(plan)
   VP.RequestUpdate()
   return "Дождись подтверждения обучения у тренера ювелиров: " .. tostring(label) .. ", затем нажми ЛКМ по VibeProf."
 end
+
+VP.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit)
+  if unit == "player" and VP.UI then VP.UI.craftBusyUntil = nil end
+end)
+VP.On("UNIT_SPELLCAST_STOP", function(_, unit)
+  if unit == "player" and VP.UI then VP.UI.craftBusyUntil = nil end
+end)
+VP.On("UNIT_SPELLCAST_FAILED", function(_, unit)
+  if unit == "player" and VP.UI then VP.UI.craftBusyUntil = nil end
+end)
+VP.On("UNIT_SPELLCAST_INTERRUPTED", function(_, unit)
+  if unit == "player" and VP.UI then VP.UI.craftBusyUntil = nil end
+end)

@@ -62,7 +62,8 @@ local w2 = A.WaitState()
 check(w2 and w2.left == 6, "wait countdown decreases to 6, got " .. tostring(w2 and w2.left))
 clock = clock + 7
 check(M.HasPending() == false, "pending expires after 10s")
-check(#VP.InitDB().mailPending == 1, "record still kept for late confirmation")
+check(#VP.InitDB().mailPending == 0, "timed out pending leaves the pending list")
+check((M.TransitPending()[1529] or 0) == 5, "timed out purchase is recorded as in transit")
 if VibeProfMailTimer and VibeProfMailTimer._scripts.OnUpdate then
   VibeProfMailTimer._scripts.OnUpdate(VibeProfMailTimer, 0.3)
 end

@@ -1042,6 +1042,33 @@ function T.BuildStable(d, plan, width, measure)
     put(col(HEAD, "Дальше: ") .. col(YELLOW, table.concat(parts, "  ")), 2)
   else put(nil, 2) end
 
+  -- Sell destinations: always present
+  begin("sell")
+  if plan and VP.Sell and VP.Sell.Surplus then
+    local ah, vendor = VP.Sell.Surplus(plan)
+    local parts = {}
+    local function collect(list, dest)
+      local seen = {}
+      for _, st in ipairs(list) do
+        if not seen[st.id] and st.where ~= "keep" then
+          seen[st.id] = true
+          local n = 0
+          for _, o in ipairs(list) do if o.id == st.id and o.where ~= "keep" then n = n + (o.sell or o.count or 0) end end
+          parts[#parts + 1] = st.name .. " x" .. n .. " - " .. dest
+        end
+      end
+    end
+    collect(ah, "аукцион")
+    collect(vendor, "торговец")
+    if #parts == 0 then
+      put(col(HEAD, "Продать: ") .. col(GREY, "нечего"), 2)
+    else
+      put(col(HEAD, "Продать: ") .. col(YELLOW, table.concat(parts, "; ")), 2)
+    end
+  else
+    put(col(HEAD, "Продать: ") .. col(GREY, "нечего"), 2)
+  end
+
   -- 8. Warnings
   begin("warnings")
   local warningSlots = 3

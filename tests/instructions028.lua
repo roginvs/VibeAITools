@@ -12,7 +12,7 @@ local function has(s, sub) return type(s) == "string" and s:find(sub, 1, true) ~
 local verbs = { "жди", "иди", "купи", "открой", "сделай", "выучи", "зажми", "нажми", "забери", "заберите",
   "используй", "подожди", "дождись", "проверь", "продай", "освободи", "закрой", "выйди",
   "возьми", "введи", "сдай", "раскрой", "собери", "сбрось", "подтверди", "найди", "выполни",
-  "отнеси", "вернись", "перейди", "выбери", "достигни" }
+  "отнеси", "вернись", "ищу", "забираю", "куплено", "покупка", "выставляю", "делаю", "хватит", "перейди", "выбери", "достигни" }
 local function hasVerb(s)
   for _, v in ipairs(verbs) do
     if has(s, v) then return true end
@@ -222,12 +222,12 @@ local states = {
   { "in transit", function() reset(120,{known=jade,bags=onlyOther}); VP.Mail.AddRecord(1529,40,"jade") end, "Дождись" },
   { "in transit at AH", function() reset(120,{known=jade,bags=onlyOther}); VP.Mail.AddRecord(1529,40,"jade"); ah() end, nil },
   { "AH search", function() reset(120,{known=jade,bags=onlyOther}); ah() end, "найди" },
-  { "AH waiting", function() reset(120,{known=jade,bags=onlyOther}); ah(); VP.Refresh(); UI.Perform(VP.decision) end, "Жди" },
-  { "AH throttled", function() reset(120,{known=jade,bags=onlyOther}); ah(); MOCK.canQuery=false; VP.Refresh(); UI.Perform(VP.decision) end, "Жди" },
+  { "AH waiting", function() reset(120,{known=jade,bags=onlyOther}); ah(); VP.Refresh(); UI.Perform(VP.decision) end, "Ищу" },
+  { "AH throttled", function() reset(120,{known=jade,bags=onlyOther}); ah(); MOCK.canQuery=false; VP.Refresh(); UI.Perform(VP.decision) end, "Ищу" },
   { "AH above cap", function() reset(120,{known=jade,bags=onlyOther}); ah(jadeAuction(10000),1000); search() end, "дороже потолка" },
   { "AH no lots", function() reset(120,{known=jade,bags=onlyOther}); ah({},1000); search() end, "с ценой выкупа" },
   { "AH buy", function() reset(120,{known=jade,bags=onlyOther}); ah(jadeAuction(1000),1000); search() end, "купи" },
-  { "AH confirmation", function() reset(120,{known=jade,bags=onlyOther}); ah(jadeAuction(1000)); search(); UI.Perform(VP.decision) end, "подтверди" },
+  { "AH confirmation", function() reset(120,{known=jade,bags=onlyOther}); ah(jadeAuction(1000)); search(); UI.Perform(VP.decision) end, "купи" },
   { "AH no money", function() reset(120,{known=jade,bags=onlyOther,money=1}); MOCK.money=0; ah(jadeAuction(1000),1000); search() end, "ещё" },
   { "purchase confirmation pending", function() reset(120,{known=jade,bags=onlyOther}); ah(jadeAuction(1000),1000); search(); UI.Perform(VP.decision) end, nil },
   { "open profession", function() reset(120,{known=jade,bags=jadeMats}) end, "Открой окно ювелирного дела" },

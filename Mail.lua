@@ -281,13 +281,52 @@ function M.Expire()
   end
 end
 
+local function pendingAge(p)
+  local nowWall = wall()
+  local wallAge = nowWall - (tonumber(p.at) or nowWall)
+  local t = tonumber(p.t)
+  local clockAge
+  if t then
+    clockAge = clock() - t
+  end
+  -- GetTime resets on reload, and older records may have no t.
+  -- Wall time keeps the wait bounded at 10 seconds from the bid.
+  if clockAge and clockAge >= 0 and wallAge >= 0 then
+    return math.max(clockAge, wallAge)
+  end
+  if wallAge >= 0 then return wallAge end
+  if clockAge and clockAge >= 0 then return clockAge end
+  return M.PENDING_TIMEOUT + 1
+end
+
+-- After the confirmation window, an unconfirmed bid is treated as bought
+-- and recorded as in transit. The same key prevents a later confirmation
+-- from counting the purchase twice.
+function M.SettlePending()
+  local d = db()
+  M.Expire()
+  local i = 1
+  local moved = false
+  while i <= #d.mailPending do
+    local p = d.mailPending[i]
+    if pendingAge(p) > M.PENDING_TIMEOUT then
+      table.remove(d.mailPending, i)
+      M.AddRecord(p.id, p.count, p.key or (tostring(p.id) .. ":" .. tostring(p.at) .. ":" .. tostring(p.buyout) .. ":" .. tostring(p.count)))
+      if VP.Debug then VP.Debug.Add("purchase assumed in transit after timeout: " .. tostring(p.name) .. " x" .. tostring(p.count)) end
+      moved = true
+    else
+      i = i + 1
+    end
+  end
+  if moved then VP.RequestUpdate() end
+end
+
 -- Remaining seconds before pending bids stop blocking clicks (0 if none).
 function M.PendingRemaining()
-  M.Expire()
-  local t = clock()
+  M.SettlePending()
   local maxLeft = 0
   for _, p in ipairs(db().mailPending) do
-    local age = t - (tonumber(p.t) or t)
+    local age = pendingAge(p)
     if age >= 0 and age <= M.PENDING_TIMEOUT then
       local left = M.PENDING_TIMEOUT - age
       if left > maxLeft then maxLeft = left end
@@ -898,7 +937,7 @@ end
 function M.ToggleOpenAll()
   if M.OpenAllRunning() then
     local st = M.openAll
-    local msg = "Забираю почту: " .. tostring(st.done) .. "/" .. tostring(st.total) .. ", подожди"
+    local msg = "Забираю почту: " .. tostring(st.done) .. "/" .. tostring(st.total)
     if VP.UI then
       if VP.UI.ShowHint then VP.UI.ShowHint(msg) end
       if VP.UI.UpdateLauncher then VP.UI.UpdateLauncher(VP.decision, VP.plan) end
@@ -968,6 +1007,9 @@ end)
 
 VP.On("UI_ERROR_MESSAGE", function(_, msg)
   if type(msg) ~= "string" then return end
+  if VP.Debug then VP.Debug.Add("ошибка игры: " .. msg) end
+  VP.lastGameError = msg
+  VP.lastGameErrorAt = GetTime and GetTime() or 0
   local full = _G.ERR_INV_FULL
   if (type(full) == "string" and msg == full) or msg == "Инвентарь полон." or msg == "Inventory is full." then
     M.bagsFull = true

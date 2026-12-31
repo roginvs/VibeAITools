@@ -20,11 +20,20 @@ function A.IsOpen()
 end
 
 local function lotFromIndex(i)
-  local name, _, count, _, _, _, _, _, buyout = VP.Safe(GetAuctionItemInfo, "list", i)
+  -- 3.3.5: name, texture, count, quality, canUse, level, minBid, minIncrement,
+  -- buyoutPrice, bidAmount, highBidder, owner
+  local name, _, count, _, _, _, _, _, buyout, _, _, owner = VP.Safe(GetAuctionItemInfo, "list", i)
   if not name then return nil end
   local link = VP.Safe(GetAuctionItemLink, "list", i)
   local id = type(link) == "string" and tonumber((link:match("item:(%d+)"))) or nil
-  return { index = i, name = name, itemID = id, count = tonumber(count) or 0, buyout = tonumber(buyout) or 0 }
+  return { index = i, name = name, itemID = id, count = tonumber(count) or 0, buyout = tonumber(buyout) or 0,
+    owner = owner }
+end
+
+function A.OwnLot(lot)
+  if not lot or not lot.owner or not UnitName then return false end
+  local me = UnitName("player")
+  return me ~= nil and lot.owner == me
 end
 
 -- Accept a result page regardless of price: expensive lots must still be reported as over the cap.
@@ -280,6 +289,16 @@ function A.Poll()
     A.rejectedBatch = nil
     log("auction list became relevant page " .. tostring(A.page))
   end
+  if A.sell and A.sell.waiting and A.sell.at then
+    local age = (GetTime and GetTime() or 0) - A.sell.at
+    if age >= (A.QUERY_TIMEOUT or 5) or age < 0 then
+      A.sell.waiting = false
+      A.sell.scanned = true
+      A.status = "Аукцион не ответил на поиск цены продажи. Цена по Аукционатору."
+      log("sell scan timeout")
+      VP.RequestUpdate()
+    end
+  end
   if A.sell and A.sell.queued and A.sell.id and canQuery() then
     A.sell.queued = false
     A.sell.waiting = true
@@ -292,7 +311,7 @@ function A.Poll()
     A.SendPage(page)
   end
   if VP.IsActive() then VP.RequestUpdate() end
-  if not A.waiting and not A.queued and A.poll then A.poll:Hide() end
+  if not A.waiting and not A.queued and not (A.sell and (A.sell.waiting or A.sell.queued)) and A.poll then A.poll:Hide() end
 end
 
 VP.On("AUCTION_ITEM_LIST_UPDATE", function()
@@ -582,19 +601,57 @@ function A.ResetVisit()
   A.visitLimit = A.VISIT_LIMIT
   A.safetyRequest = nil
   A.safetyApproval = nil
+  A.itemApprovals = nil
+  A.spendApprovedUntil = nil
   if StaticPopup_Hide then StaticPopup_Hide("VIBEPROF_CONFIRM_PURCHASE") end
 end
 
+-- Lots of the current item that fill the remaining need, cheapest first.
+local function remainingPlan(lot)
+  local prof = A.prof or VP.professions.jc
+  local need = A.RemainingNeed(prof, A.itemID)
+  if not need or need < 1 then need = lot.count or 1 end
+  local lots = {}
+  for _, l in ipairs(A.results or {}) do lots[#lots + 1] = l end
+  if #lots == 0 then lots[1] = lot end
+  sortLots(lots, need)
+  local count, total, maxUnit, n = 0, 0, 0, 0
+  for _, l in ipairs(lots) do
+    if count >= need then break end
+    local c = tonumber(l.count) or 0
+    local b = tonumber(l.buyout) or 0
+    if c > 0 and b > 0 then
+      count = count + c
+      total = total + b
+      n = n + 1
+      local u = b / c
+      if u > maxUnit then maxUnit = u end
+    end
+  end
+  local unit = (lot.count and lot.count > 0) and (lot.buyout / lot.count) or 0
+  if count < need then maxUnit = math.max(maxUnit, unit * 1.25) end
+  if maxUnit <= 0 then maxUnit = unit * 1.25 end
+  if total <= 0 then total = lot.buyout or 0 end
+  if n == 0 then n = 1 end
+  return need, count, total, maxUnit, n
+end
+
 local function requestSafety(prof, lot, reasons)
+  if A.safetyRequest and A.safetyRequest.itemID == A.itemID and A.safetyRequest.visit == A.visit then
+    A.status = "Подтверди покупку кнопкой в окне рядом с VibeProf"
+    return
+  end
   if not StaticPopupDialogs or not StaticPopup_Show then
     A.status = "Покупка отменена: не удалось показать окно подтверждения."
     return
   end
-  local request = { key = lotKey(A.itemID, lot), prof = prof, visit = A.visit }
+  local need, planned, total, maxUnit, nLots = remainingPlan(lot)
+  local request = { key = lotKey(A.itemID, lot), prof = prof, visit = A.visit,
+    itemID = A.itemID, maxUnit = maxUnit, total = total, need = need }
   A.safetyRequest = request
   StaticPopupDialogs["VIBEPROF_CONFIRM_PURCHASE"] = {
     text = "%s",
-    button1 = "Купить 1 лот",
+    button1 = "Купить",
     button2 = "Отмена",
     timeout = 0,
     whileDead = true,
@@ -604,6 +661,13 @@ local function requestSafety(prof, lot, reasons)
       A.safetyRequest = nil
       if not VP.IsActive() or not A.IsOpen() or request.visit ~= A.visit then return end
       A.safetyApproval = request
+      A.itemApprovals = A.itemApprovals or {}
+      A.itemApprovals[request.itemID] = { visit = request.visit, maxUnit = request.maxUnit }
+      local spent = A.visitSpent or 0
+      A.spendApprovedUntil = math.max(A.spendApprovedUntil or 0, spent + (request.total or 0))
+      local limit = A.visitLimit or A.VISIT_LIMIT
+      while limit < (A.spendApprovedUntil or 0) do limit = limit + A.VISIT_LIMIT end
+      if limit > (A.visitLimit or 0) then A.visitLimit = limit end
       local ok, err = pcall(A.Buy, request.prof, A.RemainingNeed(request.prof, A.itemID))
       A.safetyApproval = nil
       if not ok then VP.RecordError("покупка", err) end
@@ -617,13 +681,17 @@ local function requestSafety(prof, lot, reasons)
       if A.safetyRequest == request then A.safetyRequest = nil end
     end,
   }
-  local text = tostring(lot.name) .. " x" .. tostring(lot.count)
+  local text = tostring(lot.name) .. " x" .. tostring(need)
+    .. "\nЛотов: " .. tostring(nLots) .. ", всего " .. tostring(planned) .. " шт."
+    .. "\nИтого за всё нужное: " .. VP.MoneyFull(total)
+    .. " (до " .. VP.Money(maxUnit) .. " за шт.)"
     .. "\nИтого за лот: " .. VP.MoneyFull(lot.buyout)
     .. " (" .. VP.Money(lot.buyout / lot.count) .. " за шт.)"
     .. "\n" .. table.concat(reasons, "\n")
+    .. "\nПодтверждение действует на всё оставшееся количество этого предмета до конца визита."
   A.status = "Подтверди покупку в окне: " .. tostring(lot.name) .. " x" .. tostring(lot.count)
     .. ", итого " .. VP.MoneyFull(lot.buyout)
-  local dialog = StaticPopup_Show("VIBEPROF_CONFIRM_PURCHASE", text)
+  local dialog = VP.UI.ShowConfirmPopup("VIBEPROF_CONFIRM_PURCHASE", text)
   if not dialog then
     A.safetyRequest = nil
     A.status = "Покупка отменена: не удалось показать окно подтверждения."
@@ -704,13 +772,10 @@ local function buyOne(prof, needed)
     end
     if ok then
       local cap, ref = A.Cap(prof, A.itemID)
-      if not ref then
-        local c = A.confirm
-        if not (c and c.buyout == lot.buyout and c.count == lot.count) then
-          A.confirm = { index = lot.index, buyout = lot.buyout, count = lot.count }
-          A.status = "Нет цены Аукционатора для сравнения. Нажми ещё раз, чтобы подтвердить покупку за " .. VP.Money(lot.buyout) .. "."
-          return false
-        end
+      if not ref and not (A.safetyApproval and A.safetyApproval.visit == A.visit) then
+        -- Spam clicks must not confirm a purchase: only the popup button can.
+        requestSafety(prof, lot, { "Нет цены Аукционатора для сравнения." })
+        return false
       end
       if cap and lot.unit and lot.unit > cap then
         table.remove(A.results, 1)
@@ -743,10 +808,16 @@ local function buyOne(prof, needed)
         local key = lotKey(A.itemID, lot)
         local approval = A.safetyApproval
         A.safetyApproval = nil
-        local approved = approval and approval.key == key and approval.visit == A.visit
+        local approved = approval and approval.visit == A.visit
+          and (approval.itemID == nil or approval.itemID == A.itemID)
         if approval and not approved then
           A.status = "Лот изменился после подтверждения. Покупка отменена."
           return false
+        end
+        local remembered = A.itemApprovals and A.itemApprovals[A.itemID]
+        local unitNow = lot.buyout / lot.count
+        if remembered and remembered.visit == A.visit and unitNow <= (remembered.maxUnit or 0) + 0.01 then
+          approved = true
         end
 
         local bulkState = A.BulkState()
@@ -775,6 +846,14 @@ local function buyOne(prof, needed)
         if lot.count > remaining + maxOvershoot then
           A.status = "Покупка отменена: лот превышает нужное количество."
           return false
+        end
+        local bulkCovered = false
+        if VP.Planner.BulkOn() and bulkPlan and VP.UI.BulkShopping(bulkPlan) and A.BulkAuthorized(bulkPlan) then
+          if (bulkState.spent or 0) + lot.buyout <= (bulkState.budget or 0) then bulkCovered = true end
+        end
+        if bulkCovered then approved = true end
+        if overLimit and A.spendApprovedUntil and spent + lot.buyout <= A.spendApprovedUntil then
+          overLimit = false
         end
         if overLimit then
           reasons[#reasons + 1] = "За этот визит на аукцион уже потрачено " .. VP.MoneyFull(spent)
@@ -877,7 +956,27 @@ local function sellSlot()
   return { name = name, count = tonumber(count) or 0 }
 end
 
+function A.CachedSellScan(id)
+  local c = A.sellCache and A.sellCache[id]
+  if not c then return nil end
+  local now = time and time() or 0
+  if now - (c.at or 0) > 60 or now < (c.at or 0) then return nil end
+  return c
+end
+
 function A.SellScan(prof, id)
+  local cached = A.CachedSellScan(id)
+  if cached then
+    A.sell = { id = id, waiting = false, queued = false, scanned = true,
+      lowestUnit = cached.lowestUnit, scannedAt = cached.at }
+    A.itemID = id
+    A.itemName = VP.Planner.ItemName(prof, id)
+    A.prof = prof
+    A.status = "Цена продажи взята из недавнего поиска"
+    log("sell scan reused " .. tostring(A.itemName))
+    VP.RequestUpdate()
+    return true
+  end
   local S = A.sell
   A.sell = { id = id, waiting = false, queued = false }
   S = A.sell
@@ -886,11 +985,13 @@ function A.SellScan(prof, id)
   A.prof = prof
   if not canQuery() then
     S.queued = true
+    ensurePoll()
     A.status = "Жди: аукцион ещё не готов к поиску цены"
     return false
   end
   S.waiting = true
   S.at = GetTime and GetTime() or 0
+  ensurePoll()
   QueryAuctionItems(A.itemName, nil, nil, nil, nil, nil, 0, nil, nil)
   A.status = "Ищу цену для продажи: " .. tostring(A.itemName)
   log("sell scan " .. tostring(A.itemName))
@@ -906,7 +1007,8 @@ VP.On("AUCTION_ITEM_LIST_UPDATE", function()
   local n = tonumber((VP.Safe(GetNumAuctionItems, "list"))) or 0
   for i = 1, n do
     local lot = lotFromIndex(i)
-    if lot and lot.count > 0 and lot.buyout > 0 and (lot.itemID == S.id or (lot.itemID == nil and lot.name == name)) then
+    if lot and lot.count > 0 and lot.buyout > 0 and not A.OwnLot(lot)
+        and (lot.itemID == S.id or (lot.itemID == nil and lot.name == name)) then
       local unit = lot.buyout / lot.count
       if not lowest or unit < lowest then lowest = unit end
     end
@@ -914,6 +1016,9 @@ VP.On("AUCTION_ITEM_LIST_UPDATE", function()
   S.waiting = false
   S.scanned = true
   S.lowestUnit = lowest
+  S.scannedAt = time and time() or 0
+  A.sellCache = A.sellCache or {}
+  A.sellCache[S.id] = { lowestUnit = lowest, at = S.scannedAt }
   A.status = lowest and ("Минимальная цена выкупа: " .. VP.Money(lowest) .. "/шт") or "Других лотов нет, цена по Аукционатору"
   log("sell scan done lowest=" .. tostring(lowest))
   VP.RequestUpdate()
@@ -963,23 +1068,64 @@ function A.PostOne(prof, st)
     if ClearCursor then ClearCursor() end
     return false, "Не удалось положить предмет в ячейку продажи. Открой вкладку аукциона и нажми ЛКМ ещё раз"
   end
-  local buyout, unit = A.SellPrice(prof, st)
+  local _, unit = A.SellPrice(prof, st)
+  local stackSize = st.count
+  local numStacks = 1
+  local sellCount, stackCount, totalCount
+  if GetAuctionSellItemInfo then
+    local _, _, c, _, _, _, _, sc, tc = VP.Safe(GetAuctionSellItemInfo)
+    sellCount, stackCount, totalCount = tonumber(c), tonumber(sc), tonumber(tc)
+  end
+  local available = totalCount or sellCount or st.count
+  local maxStack = stackCount or VP.Space and VP.Space.StackSize(st.id) or st.count
+  if not maxStack or maxStack < 1 then maxStack = st.count end
+  -- Unknown stack size must not turn a material stack into single items.
+  if maxStack <= 1 and (sellCount or st.count or 1) > 1 then
+    maxStack = sellCount or st.count
+  end
+  if maxStack <= 1 then
+    stackSize = 1
+    numStacks = math.max(1, available)
+  else
+    stackSize = math.min(maxStack, available)
+    numStacks = math.max(1, math.floor(available / stackSize))
+    if numStacks < 1 then numStacks = 1 end
+  end
+  local buyout = unit * stackSize
   local bid = math.max(1, math.floor(buyout * 0.95))
   if bid > buyout then bid = buyout end
   local deposit = 0
-  if CalculateAuctionDeposit then deposit = tonumber((VP.Safe(CalculateAuctionDeposit, 2))) or 0 end
+  if CalculateAuctionDeposit then
+    deposit = tonumber((VP.Safe(CalculateAuctionDeposit, 2, stackSize, numStacks))) or 0
+  end
   if GetMoney and GetMoney() < deposit then
     ClickAuctionSellItemButton()
     if ClearCursor then ClearCursor() end
     return false, "Не хватает денег на залог " .. VP.Money(deposit)
   end
   -- 24 hours. WotLK 3.3.5 also accepts stack size and number of stacks.
-  StartAuction(bid, buyout, 2, st.count, 1)
+  if A.posting then
+    local age = (GetTime and GetTime() or 0) - (A.posting.at or 0)
+    if age >= 0 and age < 15 then
+      return false, "Выставляю " .. tostring(A.posting.stacks or 1) .. " лот(ов)"
+    end
+    A.posting = nil
+  end
+  StartAuction(bid, buyout, 2, stackSize, numStacks)
+  if numStacks > 1 then
+    A.posting = { id = st.id, stacks = numStacks, at = GetTime and GetTime() or 0 }
+  end
+  local postedCount = stackSize * numStacks
   local db = VP.InitDB()
   db.ahPosted = db.ahPosted or {}
-  db.ahPosted[#db.ahPosted + 1] = { id = st.id, count = st.count, buyout = buyout, at = time and time() or 0 }
-  A.status = "Выставлено: " .. st.name .. " x" .. st.count .. " за " .. VP.Money(buyout) .. " (" .. VP.Money(unit) .. "/шт), 24 ч"
-  log("posted " .. st.name .. " x" .. st.count .. " buyout=" .. tostring(buyout))
+  db.ahPosted[#db.ahPosted + 1] = { id = st.id, count = postedCount, buyout = buyout, at = time and time() or 0 }
+  A.status = "Выставлено: " .. st.name .. " x" .. postedCount .. " за " .. VP.Money(buyout) .. " (" .. VP.Money(unit) .. "/шт), 24 ч"
+  log("posted " .. st.name .. " x" .. postedCount .. " stacks=" .. tostring(numStacks) .. " buyout=" .. tostring(buyout))
+  -- Keep the scan so the same item is not rescanned within 60 seconds.
+  if A.sell and A.sell.scanned then
+    A.sellCache = A.sellCache or {}
+    A.sellCache[st.id] = { lowestUnit = A.sell.lowestUnit, at = A.sell.scannedAt or (time and time() or 0) }
+  end
   A.sell = nil
   return true, A.status
 end
@@ -1048,7 +1194,23 @@ function A.BulkNeedsConfirm(plan)
       VP.RequestUpdate()
     end,
   }
-  StaticPopup_Show("VIBEPROF_BULK_CONFIRM", text)
+  VP.UI.ShowConfirmPopup("VIBEPROF_BULK_CONFIRM", text)
   A.status = "Подтверди закупку в окне"
   return true
 end
+
+VP.On("AUCTION_MULTISELL_START", function()
+  if A.posting then A.posting.started = true end
+end)
+VP.On("AUCTION_MULTISELL_UPDATE", function(_, done, total)
+  if not A.posting then return end
+  if tonumber(done) and tonumber(total) and tonumber(done) >= tonumber(total) then
+    A.posting = nil
+    VP.RequestUpdate()
+  end
+end)
+VP.On("AUCTION_MULTISELL_FAILURE", function()
+  A.posting = nil
+  A.status = "Не получилось выставить лоты"
+  VP.RequestUpdate()
+end)

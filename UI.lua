@@ -631,7 +631,7 @@ function UI.ConfirmMissingMail(plan, est)
       VP.Refresh()
     end,
   }
-  StaticPopup_Show("VIBEPROF_MISSING_MAIL",
+  VP.UI.ShowConfirmPopup("VIBEPROF_MISSING_MAIL",
     name .. ": не учитывать " .. n .. " шт. в пути.\nСначала проверь почтовый ящик. Если письмо всё же придёт, получится лишний предмет.\nСейчас ничего не покупается.")
 end
 
@@ -664,7 +664,7 @@ function UI.MailDecision(d, plan)
     if M.OpenAllRunning and M.OpenAllRunning() then
       local done, total = M.OpenAllProgress()
       local text = "Забираю почту: " .. tostring(done) .. "/" .. tostring(total)
-      return { click = "mail", label = text .. ", подожди", todo = text .. "." }
+      return { click = "mail", label = text, todo = text .. "." }
     end
     local n, hidden = M.OpenAllCount and M.OpenAllCount() or 0, 0
     if M.OpenAllCount then n, hidden = M.OpenAllCount() end
@@ -812,19 +812,58 @@ end
 function UI.SellDecision(d, plan)
   local A = VP.Auction
   if not A.IsOpen() or not plan or not VP.Sell.AHEnabled() then return d end
-  if d.click == "search" or d.click == "buy" or d.click == "wait" or d.click == "learn" or d.click == "design" then return d end
-  if VP.Mail and VP.Mail.HasPending() then return d end
-  if UI.NextBuy(plan) then return d end
+  if d.click == "learn" or d.click == "design" then return d end
+  local buying = d.click == "search" or d.click == "buy" or d.click == "wait" or UI.NextBuy(plan) ~= nil
+  if buying then
+    local A2 = VP.Auction
+    local buyWaiting = A2.waiting or A2.queued or (VP.Mail and VP.Mail.HasPending and VP.Mail.HasPending())
+    local free = VP.Sell.FreeSlots and VP.Sell.FreeSlots()
+    local tight = free ~= nil and free <= 3
+    -- While a buy query is throttled or waiting, or bags are tight, post instead.
+    if not buyWaiting and not tight then return d end
+  end
   if plan.state == "learn" then return d end
+  if A.posting then
+    local age = (GetTime and GetTime() or 0) - (A.posting.at or 0)
+    if age >= 0 and age < 15 then
+      local left = math.max(1, math.ceil(15 - age))
+      return { click = "wait", waitPost = true, label = "Выставляю " .. tostring(A.posting.stacks or 1) .. " лот(ов)", todo = "Выставляю лот." }
+    end
+    A.posting = nil
+  end
   local ah = VP.Sell.Surplus(plan)
   local st = ah[1]
   if not st then return d end
   if A.waiting or A.queued then return d end
+  if (not A.sell or A.sell.id ~= st.id or not A.sell.scanned) and A.CachedSellScan and A.CachedSellScan(st.id) then
+    local c = A.CachedSellScan(st.id)
+    A.sell = { id = st.id, scanned = true, lowestUnit = c.lowestUnit, scannedAt = c.at }
+  end
   local S = A.sell
   if S and S.id == st.id and (S.waiting or S.queued) then
-    return { click = "wait", label = "Жди: идёт поиск цены продажи", todo = "Жди: идёт поиск цены продажи." }
+    return { click = "wait", waitSell = true, label = "Ищу цену продажи: " .. tostring(st.name), todo = "Ищу цену продажи." }
   end
   if S and S.id == st.id and S.scanned then
+    if S.lowestUnit and S.lowestUnit > 0 then
+      local where = VP.Sell.Where(plan.prof, st.id, st.sell or st.count, st.vendor, S.lowestUnit)
+      if where ~= "ah" then
+        -- The live market price is too close to the vendor price.
+        local rest = {}
+        for _, o in ipairs(ah) do
+          if o.id ~= st.id then rest[#rest + 1] = o end
+        end
+        if #rest == 0 then
+          local text = "На аукционе цена близка к цене торговца: продай " .. st.name .. " торговцу"
+          return { click = "window", label = text, instruction = text, todo = text }
+        end
+        st = rest[1]
+        if not (S and S.id == st.id and S.scanned) then
+          return { click = "sellscan", sell = st,
+            label = "ЛКМ: узнать цену для продажи " .. st.name .. " x" .. st.count,
+            todo = "Узнай цену на аукционе, затем выставь " .. st.name .. " x" .. st.count .. "." }
+        end
+      end
+    end
     local buyout, unit = A.SellPrice(plan.prof, st)
     return { click = "post", sell = st,
       label = "ЛКМ: выставить " .. st.name .. " x" .. st.count .. " за " .. VP.Money(buyout) .. " (" .. VP.Money(unit) .. "/шт)",
@@ -854,11 +893,86 @@ function UI.MarkOpenJC(d, plan)
   return d
 end
 
+local function craftIntent(d)
+  if not d then return false end
+  if d.click == "craft" or d.openJC then return true end
+  if d.click ~= "window" or d.space then return false end
+  local text = tostring(d.label or "") .. " " .. tostring(d.instruction or "") .. " " .. tostring(d.todo or "")
+  if text:find("сделать", 1, true) or text:find("сделай", 1, true) then return true end
+  if d.verifyRecipe and text:find("ювелирного дела", 1, true) then return true end
+  return false
+end
+
+local function slotsForNextCraft(plan)
+  local spell = VP.Craft.TargetRecipe(plan)
+  local recipe = spell and plan.prof.recipes[spell]
+  if not recipe or not VP.Space then return 1 end
+  return VP.Space.SlotsFor(recipe.item, 1) or 1
+end
+
+local function ahNames(plan)
+  local ah = VP.Sell.Surplus(plan)
+  local parts, seen = {}, {}
+  for _, st in ipairs(ah) do
+    if not st.partial and (st.sell or 0) > 0 and not seen[st.id] then
+      seen[st.id] = true
+      local n = 0
+      for _, o in ipairs(ah) do
+        if o.id == st.id and not o.partial then n = n + (o.sell or 0) end
+      end
+      parts[#parts + 1] = st.name .. " x" .. n
+    end
+  end
+  return parts
+end
+
+local function spaceText(plan, free, ahParts)
+  local n = plan.sellItems or 0
+  local ah = #ahParts > 0
+  local full = free ~= nil and free <= 0
+  if ah and n == 0 then
+    return "Сумки полны: иди на аукцион и выставь " .. table.concat(ahParts, ", ")
+  end
+  if VP.Sell.IsOpen() then
+    if n > 0 then
+      return "Мало места в сумках: продай " .. n .. " шт. торговцу, чтобы освободить место"
+    end
+    return "Сумки полны: освободи место - нечего продавать автоматически"
+  end
+  local text
+  if n > 0 then
+    text = (full and "Сумки полны: " or "Мало места в сумках: ") .. "иди к любому торговцу и продай " .. n .. " шт. изделий от прокачки"
+  else
+    text = "Сумки полны: освободи место - нечего продавать автоматически"
+  end
+  if ah and n > 0 then
+    text = text .. ". Или иди на аукцион и выставь " .. table.concat(ahParts, ", ")
+  end
+  if free ~= nil and not full then
+    text = text .. " (свободно " .. free .. ")"
+  end
+  return text
+end
+
 -- Bag space: warn when the next craft or mail collection would not fit.
 function UI.SpaceDecision(d, plan)
   local SP = VP.Space
   if not SP or not d or not plan then return d end
   if d.click == "sell" then return d end
+
+  local free = VP.Sell and VP.Sell.FreeSlots and VP.Sell.FreeSlots() or nil
+  local need = slotsForNextCraft(plan)
+  local low = free ~= nil and (free <= 3 or free < need)
+  local noRoom = free ~= nil and free <= 0
+  if (low and craftIntent(d)) or (noRoom and (d.click == "craft" or d.openJC or craftIntent(d))) then
+    local ahParts = ahNames(plan)
+    -- At the auction house, posting AH surplus frees space and stays the action.
+    if VP.Auction.IsOpen() and (d.click == "sellscan" or d.click == "post" or d.click == "wait") then
+      return d
+    end
+    local text = spaceText(plan, free, ahParts)
+    return { click = "window", space = true, label = text, instruction = text, todo = text .. ".", openJC = nil }
+  end
   local prof = plan.prof
   local problem = false
 
@@ -1121,11 +1235,14 @@ function VP.Refresh()
   local d = UI.Decide(plan)
   -- At a vendor: left click sells finished leveling products.
   plan.sellList, plan.sellItems, plan.sellValue, plan.sellStacks = VP.Sell.VendorList(plan)
-  if VP.Sell.IsOpen() and plan.sellStacks > 0 and not d.useDesign then
-    d = { click = "sell", todo = d.todo,
-      label = "ЛКМ: продать " .. plan.sellItems .. " " .. VP.Plural(plan.sellItems, "вещь", "вещи", "вещей") .. " от прокачки (~" .. VP.Money(plan.sellValue) .. ")" }
-    if plan.sellStacks > VP.Sell.MAX_PER_CLICK then
-      d.label = d.label .. ", за раз до " .. VP.Sell.MAX_PER_CLICK .. " стопок"
+  plan.sellEmergency = nil
+  if VP.Sell.IsOpen() and not d.useDesign then
+    if plan.sellStacks > 0 then
+      d = { click = "sell", todo = d.todo,
+        label = "ЛКМ: продать " .. plan.sellItems .. " " .. VP.Plural(plan.sellItems, "вещь", "вещи", "вещей") .. " от прокачки (~" .. VP.Money(plan.sellValue) .. ")" }
+      if plan.sellStacks > VP.Sell.MAX_PER_CLICK then
+        d.label = d.label .. ", за раз до " .. VP.Sell.MAX_PER_CLICK .. " стопок"
+      end
     end
   end
   VP.Auction.CheckTimeout()
@@ -1185,7 +1302,14 @@ local function auctionInstruction(d, plan)
     end
     local wait = A.WaitState and A.WaitState()
     if wait then
-      return "Жди: " .. tostring(wait.left) .. " с (" .. wait.why .. ")"
+      local page = (VP.Auction.page or 0) + 1
+      if VP.Auction.queued then
+        return "Ищу " .. tostring(VP.Auction.itemName or item) .. " на аукционе: жду, пока аукцион будет готов"
+      end
+      if VP.Auction.waiting then
+        return "Ищу " .. tostring(VP.Auction.itemName or item) .. " на аукционе, стр. " .. page
+      end
+      return tostring(wait.why or "Покупка подтверждается")
     end
     if d.click == "buy" and A.results and A.results[1] then
       local lot = A.results[1]
@@ -1244,14 +1368,19 @@ local function baseInstruction(d, plan)
   if d.click == "mail" then
     if VP.Mail and VP.Mail.OpenAllRunning and VP.Mail.OpenAllRunning() then
       local done, total = VP.Mail.OpenAllProgress()
-      return "Забираю почту: " .. tostring(done) .. "/" .. tostring(total) .. ", подожди"
+      return "Забираю почту: " .. tostring(done) .. "/" .. tostring(total)
     end
     local n, hidden = 0, 0
     if VP.Mail and VP.Mail.OpenAllCount then n, hidden = VP.Mail.OpenAllCount() end
     return "Нажми ЛКМ у почтового ящика: забери всю почту (" .. tostring((n or 0) + (hidden or 0)) .. " писем)"
   end
   if d.click == "wait" then
-    return "Подожди до 10 сек. у аукциона: покупка ещё подтверждается, затем нажми ЛКМ"
+    if d.waitSell or d.waitPost then
+      return d.label or "Жди: идёт поиск цены продажи"
+    end
+    local left = VP.Mail and VP.Mail.PendingRemaining and VP.Mail.PendingRemaining() or 0
+    left = math.max(0, math.ceil(left))
+    return "Покупка подтверждается" .. (left > 0 and (" (" .. left .. " с)") or "")
   end
   if d.click == "estimate" and d.buy then
     for _, recipe in pairs(prof.recipes) do
@@ -1332,12 +1461,111 @@ local function baseInstruction(d, plan)
   return "Открой окно ювелирного дела: проверь навык " .. tostring(plan.skill or 0) .. " и выбери следующий рецепт"
 end
 
+local function recentGameError()
+  if not VP.lastGameError or not VP.lastGameErrorAt then return nil end
+  local age = (GetTime and GetTime() or 0) - VP.lastGameErrorAt
+  if age < 0 or age > 8 then return nil end
+  local msg = VP.lastGameError
+  if msg == "Инвентарь полон." or msg == "Inventory is full." or msg == _G.ERR_INV_FULL then
+    return "Не получилось: инвентарь полон - освободи место"
+  end
+  local relevant = {
+    ["Предмет не найден."] = true,
+    ["Item not found."] = true,
+    ["Нельзя сделать это сейчас."] = true,
+    ["Can't do that right now."] = true,
+  }
+  if not relevant[msg] and not msg:find("аукцион", 1, true) and not msg:find("Auction", 1, true) then
+    return nil
+  end
+  return "Не получилось: " .. msg
+end
+
+local function locationOpen(plan)
+  if VP.Auction and VP.Auction.IsOpen() then return "auction" end
+  if VP.Mail and VP.Mail.IsOpen and VP.Mail.IsOpen() then return "mail" end
+  if VP.Sell and VP.Sell.IsOpen and VP.Sell.IsOpen() then return "merchant" end
+  if plan and plan.prof and VP.Craft.TradeSkillOpen(plan.prof) then return "jc" end
+  if VP.Craft.TrainerOpen and VP.Craft.TrainerOpen() then return "trainer" end
+  return nil
+end
+
+local function travelText(text)
+  if type(text) ~= "string" then return false end
+  return text:find("^Иди ", 1) ~= nil or text:find("^Закрой ", 1) ~= nil
+    or text:find("иди к ", 1, true) ~= nil or text:find("иди на ", 1, true) ~= nil
+end
+
+function UI.DoneHere(d, plan, text)
+  if not d or not plan then return false end
+  if d.click ~= "window" then return false end
+  if not locationOpen(plan) then return false end
+  return travelText(text)
+end
+
 function UI.Instruction(d, plan)
+  local err = recentGameError()
+  if err then return err end
+  local busy = UI.BusyStatus and UI.BusyStatus(d)
+  if busy then return busy end
   local text = baseInstruction(d, plan)
+  if UI.DoneHere(d, plan, text) and not text:find("^Хватит:", 1) then
+    text = "Хватит: здесь всё сделано - теперь " .. text:gsub("^Иди ", "иди "):gsub("^Закрой ", "закрой ")
+  end
   if d and d.organize and plan and not UI.PausedInstruction() and VP.Bags and VP.Bags.Enabled() then
     return text .. " | ЛКМ: разложить ювелирку в сумку с набором"
   end
   return text
+end
+
+-- Confirmation popups sit next to the launcher, never under it, so spam clicks
+-- on the launcher cannot press the confirm button. The original position is restored on hide.
+function UI.AnchorPopup(dialog)
+  local btn = UI.button
+  if not dialog or not btn or type(dialog.SetPoint) ~= "function" or type(btn.GetCenter) ~= "function" then return end
+  local cx = btn:GetCenter()
+  if not cx then return end
+  if not dialog._vpSaved and type(dialog.GetPoint) == "function" then
+    local n = 1
+    if type(dialog.GetNumPoints) == "function" then n = dialog:GetNumPoints() or 1 end
+    local pts = {}
+    for i = 1, n do pts[i] = { dialog:GetPoint(i) } end
+    dialog._vpSaved = pts
+  end
+  local screenW = 1920
+  if UIParent and type(UIParent.GetWidth) == "function" then screenW = UIParent:GetWidth() or screenW end
+  dialog:ClearAllPoints()
+  if (screenW - cx) >= cx then
+    dialog:SetPoint("LEFT", btn, "RIGHT", 18, 0)
+  else
+    dialog:SetPoint("RIGHT", btn, "LEFT", -18, 0)
+  end
+  if type(dialog.SetClampedToScreen) == "function" then dialog:SetClampedToScreen(true) end
+end
+
+function UI.RestorePopup(dialog)
+  if not dialog or not dialog._vpSaved or type(dialog.SetPoint) ~= "function" then return end
+  dialog:ClearAllPoints()
+  for _, pt in ipairs(dialog._vpSaved) do
+    if pt[1] then dialog:SetPoint(unpack(pt)) end
+  end
+  dialog._vpSaved = nil
+end
+
+function UI.ShowConfirmPopup(which, text)
+  if not StaticPopup_Show then return nil end
+  local dialog = StaticPopup_Show(which, text)
+  local info = StaticPopupDialogs and StaticPopupDialogs[which]
+  if info and not info._vpRestore then
+    info._vpRestore = true
+    local prev = info.OnHide
+    info.OnHide = function(self, ...)
+      UI.RestorePopup(self or dialog)
+      if prev then return prev(self, ...) end
+    end
+  end
+  UI.AnchorPopup(dialog)
+  return dialog
 end
 
 function UI.ShowHint(text)
@@ -1410,7 +1638,60 @@ function UI.Perform(...)
   return performAction(d)
 end
 
+function UI.BusyStatus(d)
+  local A = VP.Auction
+  if VP.Mail and VP.Mail.OpenAllRunning and VP.Mail.OpenAllRunning() then
+    local done, total = VP.Mail.OpenAllProgress()
+    return "Забираю почту: " .. tostring(done) .. "/" .. tostring(total)
+  end
+  if A and A.posting then
+    local age = (GetTime and GetTime() or 0) - (A.posting.at or 0)
+    if age >= 0 and age < 15 then
+      return "Выставляю " .. tostring(A.posting.stacks or 1) .. " лот(ов)"
+    end
+    A.posting = nil
+  end
+  if UI.craftBusyUntil then
+    local now = GetTime and GetTime() or 0
+    local casting = false
+    if UnitCastingInfo then
+      local name = UnitCastingInfo("player")
+      casting = name ~= nil and name ~= false
+    end
+    -- Absorb only while the craft cast is actually running, or briefly before the cast bar appears.
+    if now < UI.craftBusyUntil and casting then
+      return "Делаю " .. tostring(UI.craftBusyName or "предмет")
+    end
+    if now >= UI.craftBusyUntil then UI.craftBusyUntil = nil end
+  end
+  if A and A.IsOpen() then
+    if A.safetyRequest then
+      return "Подтверди покупку кнопкой в окне рядом с VibeProf"
+    end
+    local sell = A.sell
+    if sell and (sell.waiting or sell.queued) then
+      return "Ищу цену продажи: " .. tostring(A.itemName or "")
+    end
+    if A.queued then
+      return "Ищу " .. tostring(A.itemName or "") .. " на аукционе: жду, пока аукцион будет готов"
+    end
+    if A.waiting then
+      return "Ищу " .. tostring(A.itemName or "") .. " на аукционе, стр. " .. tostring((A.page or 0) + 1)
+    end
+    if VP.Mail and VP.Mail.HasPending and VP.Mail.HasPending() then
+      return "Покупка подтверждается"
+    end
+  end
+  return nil
+end
+
 performAction = function(d)
+  local busy = UI.BusyStatus(d)
+  if busy and VP.IsActive() then
+    -- Repeated clicks while the addon is busy are absorbed: no cancel, no second action.
+    UI.ShowHint(busy)
+    return
+  end
   if not VP.IsActive() then
     local paused = UI.PausedInstruction()
     if paused then UI.ShowHint(paused) end
@@ -1465,9 +1746,9 @@ performAction = function(d)
       local ok = VP.Auction.Search(prof, buy.id)
       local name = VP.Planner.ItemName(prof, buy.id)
       if ok == false then
-        UI.ShowHint("Жди: аукцион ещё не готов к поиску. Поиск " .. name .. " x" .. buy.count .. " начнётся сам")
+        UI.ShowHint("Ищу " .. name .. " на аукционе: жду, пока аукцион будет готов")
       else
-        UI.ShowHint("Подожди результаты поиска на аукционе: " .. name .. " x" .. buy.count .. ", затем нажми ЛКМ, чтобы купить")
+        UI.ShowHint("Ищу " .. name .. " на аукционе, стр. " .. tostring((VP.Auction.page or 0) + 1))
       end
     end
   elseif d.click == "buy" then
@@ -1484,7 +1765,7 @@ performAction = function(d)
       end
       local ok = A.Buy(prof, buy.count)
       if ok then
-        UI.ShowHint("Подожди письмо: " .. name .. ", затем иди к почтовому ящику и забери покупку")
+        UI.ShowHint("Куплено: " .. name .. ". Письмо придёт на почту")
       elseif A.safetyRequest then
         UI.ShowHint(A.status)
       elseif A.RemainingNeed(prof, buy.id) <= 0 then
@@ -1494,7 +1775,8 @@ performAction = function(d)
         local lot = A.results[1]
         UI.ShowHint("Нажми ЛКМ ещё раз: подтверди покупку на аукционе - " .. name .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout))
       elseif VP.Mail and VP.Mail.HasPending() then
-        UI.ShowHint("Подожди до 10 сек. у аукциона: покупка ещё подтверждается, затем нажми ЛКМ")
+        local left = VP.Mail.PendingRemaining and VP.Mail.PendingRemaining() or 0
+        UI.ShowHint("Покупка подтверждается")
       elseif A.results and #A.results > 0 then
         local lot = A.results[1]
         local money = VP.Safe(GetMoney)
@@ -1605,6 +1887,24 @@ function UI.CreateButton()
     savePos(self, "button")
     self.justDragged = true
   end)
+  -- Before the secure click: if the profession window is already open, do not
+  -- cast the profession spell again. A stale spell attribute survives until /reload
+  -- if the button was not refreshed after the window opened.
+  btn:SetScript("PreClick", function(self, mouseButton)
+    if mouseButton ~= "LeftButton" then return end
+    if InCombatLockdown and InCombatLockdown() then return end
+    if VP.InCombat and VP.InCombat() then return end
+    local plan = VP.plan
+    local prof = plan and plan.prof
+    if prof and VP.Craft.TradeSkillOpen(prof) and (self.secureOpen or self:GetAttribute("type1") == "spell") then
+      self:SetAttribute("type1", nil)
+      self:SetAttribute("spell1", nil)
+      self.secureOpen = false
+      self.secureSpell = nil
+      if VP.Debug then VP.Debug.Add("cleared stale open-profession attribute") end
+    end
+  end)
+
   -- PostClick keeps the secure template's own click handler intact.
   btn:SetScript("PostClick", function(self, mouseButton)
     if self.justDragged then self.justDragged = nil; return end
@@ -1619,7 +1919,8 @@ function UI.CreateButton()
         UI.ShowHint("Дождись сообщения об изучении: " .. name .. ", затем нажми ЛКМ по VibeProf")
         VP.RequestUpdate()
         return
-      elseif self.secureOpen and VP.decision and VP.decision.openJC then
+      elseif self.secureOpen and VP.decision and VP.decision.openJC
+          and not (VP.plan and VP.Craft.TradeSkillOpen(VP.plan.prof)) then
         -- The secure attribute opens the profession window.
         local plan = VP.plan
         if plan and plan.part then
@@ -1634,7 +1935,18 @@ function UI.CreateButton()
         end
         return
       else
-        UI.Perform(VP.decision)
+        if VP.IsActive() then VP.Refresh() end
+        local d = VP.decision
+        if VP.Debug then
+          VP.Debug.Add("клик " .. tostring(mouseButton) .. ": " .. tostring(d and d.click)
+            .. (d and d.openJC and " openJC" or "")
+            .. " " .. tostring(d and d.label or ""))
+        end
+        UI.Perform(d)
+        if VP.Debug then
+          VP.Debug.Add("клик результат: " .. tostring(VP.decision and VP.decision.click)
+            .. " " .. tostring(VP.decision and VP.decision.label or ""))
+        end
       end
     end)
     if not ok then
@@ -1813,6 +2125,22 @@ function UI.UpdateLauncher(d, plan)
     btn:SetScript("OnUpdate", nil)
   end
   if btn.waitText then btn.waitText:Hide() end
+  local shown = UI.Instruction(d, plan)
+  local done = UI.DoneHere(d, plan, baseInstruction and shown or shown)
+  if done and type(shown) == "string" and shown:find("^Хватит:", 1) then
+    if not btn.doneFlash then
+      btn.doneFlash = (GetTime and GetTime() or 0) + 1.2
+    end
+  else
+    btn.doneFlash = nil
+  end
+  if btn.doneFlash and (GetTime and GetTime() or 0) < btn.doneFlash then
+    btn.icon:SetAlpha(1)
+    if btn.icon.SetDesaturated then btn.icon:SetDesaturated(false) end
+    btn.border:SetAlpha(1)
+    btn.border:SetVertexColor(0.2, 1, 0.25)
+    return
+  end
   local available = UI.HasAction(d)
   btn.actionAvailable = available
   if available then
@@ -2731,7 +3059,7 @@ function UI.CreateOptions(f)
   reset:SetPoint("LEFT", spent, "RIGHT", 6, 0)
   reset:SetScript("OnClick", function()
     if not optionsAllowed() then return end
-    if StaticPopup_Show then StaticPopup_Show("VIBEPROF_FULL_RESET") else VP.FullReset() end
+    if StaticPopup_Show then VP.UI.ShowConfirmPopup("VIBEPROF_FULL_RESET") else VP.FullReset() end
   end)
   tip(reset, "Полный сброс", "После подтверждения вернуть кнопку и окно на место и сбросить состояние аукциона и почты.")
 
@@ -2876,7 +3204,26 @@ function UI.RefreshSections()
     end
     local vtext = join(vendor, function(st) return st.where ~= "keep" end)
     local atext = join(ah, function() return true end)
-    f.sellPreview:SetText("На аукцион: " .. atext .. "\nТорговцу: " .. vtext)
+    local rows = {}
+    local function addRows(list, dest)
+      local seen = {}
+      for _, st in ipairs(list) do
+        if not seen[st.id] and st.where ~= "keep" then
+          seen[st.id] = true
+          local n = 0
+          for _, o in ipairs(list) do if o.id == st.id and o.where ~= "keep" then n = n + (o.sell or o.count or 0) end end
+          local ahPrice = st.market or st.ref
+          rows[#rows + 1] = st.name .. " x" .. n
+            .. " | торговец " .. VP.Money((st.vendor or 0))
+            .. " | аукцион " .. (ahPrice and VP.Money(ahPrice) or "?")
+            .. " | " .. dest
+        end
+      end
+    end
+    addRows(ah, "аукцион")
+    addRows(vendor, "торговец")
+    if #rows == 0 then rows[1] = "Нечего продавать" end
+    f.sellPreview:SetText(table.concat(rows, "\n"))
   end
   if f.bagToggle and VP.Bags then
     f.bagToggle:SetText("Складывать ювелирку в сумку с набором ювелира: " .. (VP.Bags.Enabled() and "вкл" or "выкл"))

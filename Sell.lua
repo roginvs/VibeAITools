@@ -171,6 +171,48 @@ function S.VendorList(plan)
   return out, items, value, stacks
 end
 
+-- Free slots in bags 0-4, counting every bag type. nil if the client cannot say.
+function S.FreeSlots()
+  if not GetContainerNumFreeSlots then return nil end
+  local free = 0
+  for bag = 0, (NUM_BAG_SLOTS or 4) do
+    local n = tonumber((VP.Safe(GetContainerNumFreeSlots, bag))) or 0
+    free = free + n
+  end
+  return free
+end
+
+-- AH-destined surplus that may be vendored only when bags are critically full.
+-- Lowest vendor value first. Partial stacks are not split.
+function S.EmergencyVendorList(plan)
+  local ah = S.Surplus(plan)
+  local out, items, value, stacks = {}, 0, 0, 0
+  local seen = {}
+  for _, st in ipairs(ah) do
+    if not st.partial and (st.sell or 0) > 0 then
+      local e = seen[st.id]
+      if not e then
+        e = { id = st.id, name = st.name, count = 0, price = st.vendor or 0, total = 0, slots = {}, emergency = true }
+        seen[st.id] = e
+        out[#out + 1] = e
+      end
+      e.slots[#e.slots + 1] = { bag = st.bag, slot = st.slot, count = st.sell, locked = false }
+      e.count = e.count + st.sell
+      e.total = e.total + st.sell * (st.vendor or 0)
+      items = items + st.sell
+      value = value + st.sell * (st.vendor or 0)
+      stacks = stacks + 1
+    end
+  end
+  table.sort(out, function(a, b)
+    local av = a.count > 0 and a.total / a.count or 0
+    local bv = b.count > 0 and b.total / b.count or 0
+    if av ~= bv then return av < bv end
+    return a.id < b.id
+  end)
+  return out, items, value, stacks
+end
+
 -- Sell up to MAX_PER_CLICK stacks. Call only from a click handler.
 function S.Sell(plan)
   if not VP.IsActive() then return "Дождись окончания боя или выйди из подземелья, затем продай изделия от прокачки любому торговцу." end
@@ -196,8 +238,9 @@ function S.Sell(plan)
     end
   end
   S.earned = S.earned + value
-  if n == 0 then return "Закрой окно торговца и открой ювелирное дело: сделай ещё изделия от прокачки." end
-  return "Продано: " .. sold .. " шт. примерно за " .. VP.Money(value) .. ". Нажми ЛКМ по VibeProf, чтобы продолжить прокачку."
+  if n == 0 then return "Сумки полны: освободи место - нечего продавать автоматически." end
+  local prefix = "Продано: "
+  return prefix .. sold .. " шт. примерно за " .. VP.Money(value) .. ". Нажми ЛКМ по VibeProf, чтобы продолжить прокачку."
 end
 
 VP.On("MERCHANT_SHOW", function() S.open = true; VP.RequestUpdate() end)
@@ -230,13 +273,13 @@ function S.Deposit(id, count, vendor)
 end
 
 -- Decide where one item goes. Returns "ah" or "vendor", ahNet, vendorTotal.
-function S.Where(prof, id, count, vendor)
+function S.Where(prof, id, count, vendor, market)
   vendor = vendor or sellPrice(id)
   local vendorTotal = vendor * count
-  local ref = VP.Planner.Price(prof, id)
+  local ref = market or VP.Planner.Price(prof, id)
   if not ref or ref <= 0 then return "vendor", nil, vendorTotal end
   local net = ref * count * S.AH_CUT - S.Deposit(id, count, vendor)
-  if net >= vendorTotal * S.AH_MARGIN and net >= vendorTotal + S.AH_MARGIN_ADD then
+  if net >= vendorTotal * S.AH_MARGIN and net >= vendorTotal + S.AH_MARGIN_ADD * math.max(count or 1, 1) then
     return "ah", net, vendorTotal
   end
   return "vendor", net, vendorTotal
@@ -305,10 +348,26 @@ function S.Surplus(plan)
   for _, st in ipairs(stacks) do
     local vendorPrice = sellPrice(st.id)
     st.vendor = vendorPrice
-    local where, net = S.Where(prof, st.id, totals[st.id], vendorPrice)
+    local market = nil
+    local cached = VP.Auction and VP.Auction.CachedSellScan and VP.Auction.CachedSellScan(st.id)
+    if cached and cached.lowestUnit and cached.lowestUnit > 0 then market = cached.lowestUnit end
+    local where, net = S.Where(prof, st.id, totals[st.id], vendorPrice, market)
     st.where = where
     st.ahNet = net
-    st.ref = VP.Planner.Price(prof, st.id)
+    st.ref = market or VP.Planner.Price(prof, st.id)
+    st.market = market
+    st.auctionator = VP.Planner.Price(prof, st.id)
+    local sig = tostring(where) .. ":" .. tostring(vendorPrice) .. ":" .. tostring(st.ref) .. ":" .. tostring(totals[st.id])
+    S.logged = S.logged or {}
+    if S.logged[st.id] ~= sig and VP.Debug and VP.Debug.Add then
+      S.logged[st.id] = sig
+      VP.Debug.Add("sell decision " .. tostring(st.name) .. " x" .. tostring(totals[st.id])
+        .. " vendor=" .. tostring(vendorPrice)
+        .. " auctionator=" .. tostring(st.auctionator)
+        .. " scan=" .. tostring(market)
+        .. " net=" .. tostring(net and math.floor(net) or nil)
+        .. " -> " .. tostring(where))
+    end
     if where == "ah" and S.AHEnabled() and not st.partial then
       ah[#ah + 1] = st
     else

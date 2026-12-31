@@ -12,6 +12,8 @@ MOCK.skills = { { name = "Ювелирное дело", rank = 82, max = 150 } }
 MOCK.bags = {
   [0] = { { id = 20817, count = 50 }, { id = 20816, count = 40 }, { id = 2841, count = 14 }, { id = 20815, count = 1 }, { id = 25439, count = 4 } },
 }
+StaticPopupDialogs = {}
+function StaticPopup_Show() return {} end
 MOCK.load()
 local VP = VibeProf
 local P = VP.Planner
@@ -150,7 +152,12 @@ before = #MOCK.bids
 ok = A.Buy(prof, 110)
 check(not ok and #MOCK.bids == before, "no ref price: first click asks confirmation")
 ok = A.Buy(prof, 110)
-check(ok and #MOCK.bids == before + 1, "second click confirms")
+check(not ok and #MOCK.bids == before, "second click does not confirm the popup")
+AuctionFrame = MOCK.newRegion("frame", "AuctionFrame")
+AuctionFrame:Show()
+if StaticPopupDialogs and StaticPopupDialogs["VIBEPROF_CONFIRM_PURCHASE"] then StaticPopupDialogs["VIBEPROF_CONFIRM_PURCHASE"].OnAccept() end
+check(#MOCK.bids == before + 1, "popup button confirms")
+AuctionFrame:Hide()
 
 -- Dormancy in raid
 VP.Mail.DiscardPending()
