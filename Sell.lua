@@ -18,6 +18,9 @@ local NEVER = {
   [41596] = true, -- Даларанский знак ювелира
   [20815] = true, -- Набор ювелира
 }
+-- Keep every Dragon's Eye cut, its design and its raw material.
+for _, id in ipairs({ 42142, 42143, 42144, 42145, 42146, 42147, 42148, 42149, 42150, 42151, 42152, 42153, 42154, 42155, 42156, 42157, 42158, 36766, 36767, 42298, 42299, 42300, 42301, 42302, 42303, 42304, 42305, 42306, 42307, 42308, 42309, 42310, 42311, 42312, 42313, 42314, 42315, 49110 }) do NEVER[id] = true end
+
 
 function S.IsOpen()
   return MerchantFrame and MerchantFrame.IsShown and MerchantFrame:IsShown() and true or false
@@ -31,6 +34,9 @@ function S.Products(prof)
     if r.item and not prof.crafted[r.item] then products[r.item] = true end
   end
   for id in pairs(NEVER) do products[id] = nil end
+  for _, r in pairs(prof.recipes) do
+    if r.design then products[r.design] = nil end
+  end
   if prof.reserve then for id in pairs(prof.reserve) do products[id] = nil end end
   prof._products = products
   return products

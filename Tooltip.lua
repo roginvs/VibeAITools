@@ -195,6 +195,8 @@ function T.Build(d, plan)
   for _, l in ipairs(T.MoneyLines(plan)) do add(l) end
   local reminder = UI.RankReminder(plan)
   if reminder then add(col(YELLOW, reminder)) end
+  local milestone = UI.Milestone and UI.Milestone(plan)
+  if milestone then add(col(GREEN, milestone)) end
   local design = d and d.designRecipe
   if not design and plan.part and plan.part.recipe.design
       and not VP.Planner.KnowsRecipe(plan.prof, plan.part.spell) then
@@ -220,7 +222,7 @@ function T.Build(d, plan)
       add(col(GREEN, "Осталось сделать: 0"))
     end
   elseif plan.state == "done" then
-    add(col(GREEN, "Прокачка до " .. prof.target .. " завершена"))
+    add(col(GREEN, prof.milestone and (prof.name .. " прокачано до " .. prof.target) or ("Прокачка до " .. prof.target .. " завершена")))
   end
   if plan.next then
     add(col(GREY, "Дальше (" .. plan.next.step.from .. "-" .. plan.next.step.to .. "): " .. recipesText(plan.next)))

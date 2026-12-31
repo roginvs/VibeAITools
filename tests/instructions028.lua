@@ -249,11 +249,11 @@ local states = {
       local p=VP.plan; p.current=nil; p.part=nil; p.buyNow={}
       VP.decision=UI.Decide(p); VP.decision.nextActions=UI.NextActions(VP.decision,p)
     end },
-  { "375 quest", function() reset(375,{max=450,bags={[36923]=1}}) end, "Недостающий камень" },
-  { "375 no materials", function() reset(375,{max=450}) end, "Тимоти Джонсу" },
-  { "375 tokens", function() reset(375,{max=450,bags={[41596]=2}}) end, "Тиффани Картье" },
-  { "375 design owned", function() reset(375,{max=450,bags={[42306]=1}}) end, "ЛКМ: выучи Эскиз:" },
-  { "375 dragon eye", function() reset(375,{max=450,known={56081},bags={[42225]=1}}) end, "Ясное око дракона" },
+  { "450 quest", function() reset(450,{max=450,bags={[36923]=1}}) end, "Недостающий камень" },
+  { "450 no materials", function() reset(450,{max=450}) end, "Тимоти Джонсу" },
+  { "450 tokens", function() reset(450,{max=450,bags={[41596]=2}}) end, "Тиффани Картье" },
+  { "450 design owned", function() reset(450,{max=450,bags={[42306]=1}}) end, "ЛКМ: выучи Эскиз:" },
+  { "450 dragon eye", function() reset(450,{max=450,known={56081},bags={[42225]=1}}) end, "Ясное око дракона" },
   { "combat", function() reset(120,{known=jade}); MOCK.combat=true end, "окончания боя" },
   { "instance", function() reset(120,{known=jade}); MOCK.instance="party" end, "Выйди из подземелья" },
 }

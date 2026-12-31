@@ -7,7 +7,7 @@ local VP = {}
 _G.VibeProf = VP
 
 VP.name = ADDON_NAME
-VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.4.3"
+VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.5.0"
 VP.professions = {}   -- data modules register here (Data_JC.lua, later others)
 VP.profOrder = {}
 
@@ -273,6 +273,9 @@ function VP.ValidateDB(d)
       end
     end
     d.mailPending = out
+  end)
+  section("milestones", function()
+    if d.milestones ~= nil and type(d.milestones) ~= "table" then d.milestones = {} end
   end)
   section("debug", function()
     if d.debug == nil then return end

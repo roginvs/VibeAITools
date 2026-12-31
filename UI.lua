@@ -226,9 +226,21 @@ local function finishDecision(d, plan)
       if e and tokens >= 2 then table.remove(nxt, 1) end
     end
   end
-  d.label, d.instruction, d.todo = text, text, text
+  if prof.milestone then
+    local done = prof.name .. " прокачано до " .. prof.target
+    d.label = done .. "\n" .. text
+    d.instruction, d.todo = done .. ". " .. text, done .. ". " .. text
+  else
+    d.label, d.instruction, d.todo = text, text, text
+  end
   d.finishActions = nxt
   return d
+end
+
+function UI.Milestone(plan)
+  if not plan or not plan.learned or not plan.prof then return nil end
+  local m = plan.prof.milestone
+  if m and (plan.skill or 0) >= m.skill then return m.text end
 end
 UI.DesignDecision = designDecision
 UI.FinishDecision = finishDecision
@@ -1010,6 +1022,16 @@ function VP.Refresh()
   if VP.Recipes and VP.Craft.TrainerOpen() then VP.Recipes.ScanTrainer(false) end
   local plan = VP.Planner.Build(prof.key)
   VP.plan = plan
+  local milestone = UI.Milestone(plan)
+  if milestone then
+    if type(db.milestones) ~= "table" then db.milestones = {} end
+    local key = prof.key .. ":" .. tostring(prof.milestone.skill)
+    if not db.milestones[key] then
+      db.milestones[key] = true
+      UI.ShowHint(milestone)
+      UI.hint.remaining = 6
+    end
+  end
 
   -- AH results
   VP.Auction.CheckTimeout()
@@ -1962,6 +1984,13 @@ function UI.UpdateWindow(d, plan)
     s = s .. prof.name .. ": |cffffffff" .. plan.skill .. "/" .. plan.maxRank .. "|r\n"
   else
     s = s .. prof.name .. ": |cffffffffне изучено|r\n"
+  end
+  local milestone = UI.Milestone(plan)
+  if milestone then
+    s = s .. "|cff40ff40" .. milestone .. "|r\n"
+  end
+  if plan.state == "done" and plan.prof.milestone then
+    s = s .. "|cff40ff40" .. prof.name .. " прокачано до " .. prof.target .. "|r\n"
   end
   if plan.current then
     local st = plan.current
