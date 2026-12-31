@@ -1468,16 +1468,21 @@ function VP.Refresh()
       if md then d = md end
     end
   end
-  -- Jewelcrafting dailies (JC and earn tabs).
-  if VP.Daily and d and (d.done or d.click == "window") and VP.Modes and VP.Modes.Current() ~= "ench" then
+  -- Jewelcrafting dailies. A daily already in the quest log is the main action,
+  -- even when the current hint is an auction search, purchase, craft or posting.
+  if VP.Daily and d then
     local dd = VP.Daily.Decide(plan)
     if dd and dd.daily then
-      if dd.dailySkipped then
-        if d.done then d = dd else d.optionalDaily = dd end
-      elseif dd.dailyReminder and not d.done then
-        d.optionalDaily = dd
-      elseif not dd.dailyReminder or d.done or VP.Modes.Current() == "jc" then
+      if dd.activeDaily and not dd.dailySkipped then
         d = dd
+      elseif dd.dailySkipped then
+        if d.done then d = dd else d.optionalDaily = dd end
+      elseif VP.Modes and VP.Modes.Current() ~= "ench" and (d.done or d.click == "window") then
+        if dd.dailyReminder and not d.done then
+          d.optionalDaily = dd
+        elseif not dd.dailyReminder or d.done or VP.Modes.Current() == "jc" then
+          d = dd
+        end
       end
     end
   end

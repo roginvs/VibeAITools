@@ -48,17 +48,87 @@ function DL.Tokens()
   return n
 end
 
--- Active daily in the quest log: quest id, isComplete.
-function DL.ActiveQuest()
+local DAILY_PREFIX = "Заказ от торговой компании:"
+
+local function normTitle(s)
+  s = tostring(s or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+  s = s:gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s+", " ")
+  return s
+end
+
+local function idFromLink(i)
+  if type(GetQuestLink) ~= "function" then return nil end
+  local link = VP.Safe(GetQuestLink, i)
+  if type(link) ~= "string" then return nil end
+  return tonumber(link:match("quest:(%d+)"))
+end
+
+local function idFromTitle(title)
+  title = normTitle(title)
+  if title == "" then return nil end
+  local D = VP.JCDaily
+  for _, qid in ipairs(DL.QuestOrder) do
+    local q = D.quests[qid]
+    if q and normTitle(q.name) == title then return qid end
+  end
+  if not title:find(DAILY_PREFIX, 1, true) then return nil end
+  local tail = normTitle(title:sub(#DAILY_PREFIX + 1)):lower()
+  for _, qid in ipairs(DL.QuestOrder) do
+    local q = D.quests[qid]
+    local short = q and normTitle(q.name:sub(#DAILY_PREFIX + 1)):lower()
+    if short and short ~= "" and (tail == short or tail:find(short, 1, true)) then return qid end
+  end
+  return nil
+end
+
+local function scanQuestLog()
   if not GetNumQuestLogEntries or not GetQuestLogTitle then return nil end
-  local n = GetNumQuestLogEntries() or 0
+  local n = tonumber((GetNumQuestLogEntries())) or 0
   for i = 1, n do
-    local _, _, _, _, isHeader, _, isComplete, _, questID = GetQuestLogTitle(i)
-    if not isHeader and questID and VP.JCDaily.quests[questID] then
-      return questID, isComplete and isComplete == 1, i
+    local title, _, _, _, isHeader, _, isComplete = GetQuestLogTitle(i)
+    if not isHeader then
+      local questID = select(9, GetQuestLogTitle(i))
+      questID = tonumber(questID)
+      if not (questID and VP.JCDaily.quests[questID]) then
+        questID = idFromLink(i)
+      end
+      if not (questID and VP.JCDaily.quests[questID]) then
+        questID = idFromTitle(title)
+      end
+      if questID and VP.JCDaily.quests[questID] then
+        return questID, isComplete == 1 or isComplete == true, i
+      end
     end
   end
   return nil
+end
+
+-- Active daily in the quest log: quest id, isComplete.
+-- 3.3.5: questID is the 9th return of GetQuestLogTitle; if it is missing, use GetQuestLink,
+-- then the title («Заказ от торговой компании:» + the quest name).
+-- Collapsed headers hide their quests, so expand them for the scan and restore them.
+function DL.ActiveQuest()
+  local qid, complete, index = scanQuestLog()
+  if qid then return qid, complete, index end
+  if type(ExpandQuestHeader) ~= "function" or type(CollapseQuestHeader) ~= "function" then return nil end
+  local collapsed = {}
+  local n = tonumber((GetNumQuestLogEntries())) or 0
+  for i = 1, n do
+    local title, _, _, _, isHeader, isCollapsed = GetQuestLogTitle(i)
+    if isHeader and isCollapsed then collapsed[#collapsed + 1] = title end
+  end
+  if #collapsed == 0 then return nil end
+  ExpandQuestHeader(0)
+  qid, complete, index = scanQuestLog()
+  for i = (tonumber((GetNumQuestLogEntries())) or 0), 1, -1 do
+    local title, _, _, _, isHeader = GetQuestLogTitle(i)
+    if isHeader then
+      for _, name in ipairs(collapsed) do
+        if name == title then CollapseQuestHeader(i); break end
+      end
+    end
+  end
+  return qid, complete, index
 end
 
 function DL.Eligible(plan)
@@ -113,7 +183,7 @@ DL.QuestOpen = questOpen
 
 -- Returns a decision or nil.
 function DL.Decide(plan)
-  if not plan or (plan.prof ~= VP.professions.jc and not plan.earnMode) then return nil end
+  if not plan then return nil end
   if not DL.Enabled() then return nil end
   local D = VP.JCDaily
   local d = db()
@@ -125,47 +195,94 @@ function DL.Decide(plan)
     local q = D.quests[qid]
     if not DL.QuestEnabled(qid) then
       local text = "Ежедневка «" .. q.name .. "»: пропущено по настройке"
-      return { click = "window", daily = true, dailySkipped = true, label = text, todo = text .. "." }
+      return { click = "window", daily = true, dailySkipped = true, activeDaily = true, label = text, todo = text .. "." }
     end
-    if complete or count(plan, q.product) > 0 then
-      if questOpen() then
-        return { click = "dailyturnin", daily = true, label = "ЛКМ: сдать «" .. q.name .. "» (" .. tok .. ")", todo = "Сдай ежедневку." }
-      end
-      local text = "Иди к " .. D.where .. ": сдай «" .. q.name .. "» (" .. tok .. ")"
-      return { click = "window", daily = true, label = text, todo = text }
+
+    local function have(id)
+      local bags = count(plan, id)
+      local bank = tonumber(plan.bank and plan.bank[id]) or 0
+      local mail = tonumber(plan.mail and plan.mail[id]) or 0
+      return bags, bank, mail
     end
-    -- Need the combined product: drop + 2 gems.
-    local missing = {}
+    local function gemName(id)
+      return VP.ProspectNames[id] or VP.Planner.ItemName(VP.professions.jc, id)
+    end
+    local dropBags, dropBank, dropMail = have(q.drop)
+    local productBags = count(plan, q.product)
+    local parts = {}
+    local missingGems = {}
     for _, g in ipairs(q.gems) do
-      if count(plan, g) < 1 then missing[#missing + 1] = g end
+      local bags, bank, mail = have(g)
+      local state
+      if bags >= 1 then state = "есть"
+      elseif mail >= 1 then state = "на почте"
+      elseif bank >= 1 then state = "в банке"
+      else
+        state = "нет, купить на аукционе"
+      end
+      if bags < 1 then missingGems[#missingGems + 1] = g end
+      parts[#parts + 1] = gemName(g) .. " x1 (" .. state .. ")"
     end
-    if #missing > 0 then
-      local g = missing[1]
-      local gname = VP.ProspectNames[g] or VP.Planner.ItemName(VP.professions.jc, g)
-      if (tonumber(plan.bank and plan.bank[g]) or 0) > 0 then
-        local text = "Забери из банка " .. gname .. " x1 для ежедневки «" .. q.name .. "»"
-        return { click = "window", daily = true, label = text, todo = text }
+    local dropState
+    if dropBags >= 1 then dropState = "есть"
+    elseif dropMail >= 1 then dropState = "на почте"
+    elseif dropBank >= 1 then dropState = "в банке"
+    else dropState = "нет, не продаётся" end
+    parts[#parts + 1] = q.dropName .. " x1 (" .. dropState .. ")"
+    local reagents = "Реагенты: " .. table.concat(parts, ", ") .. ". "
+
+    local function finish(dec)
+      dec.daily = true
+      dec.activeDaily = true
+      dec.label = reagents .. dec.label
+      dec.todo = dec.label
+      return dec
+    end
+
+    if complete or productBags > 0 then
+      if questOpen() then
+        return finish({ click = "dailyturnin", label = "ЛКМ: сдать «" .. q.name .. "» у Тимоти Джонса (" .. tok .. ")" })
+      end
+      return finish({ click = "window", label = "Иди к Тимоти Джонсу, Даларан, Торговая биржа магов, ювелирная лавка (40.6, 35.3): сдай «" .. q.name .. "» (" .. tok .. ")" })
+    end
+
+    if #missingGems > 0 then
+      local g = missingGems[1]
+      local gname = gemName(g)
+      local _, bank, mail = have(g)
+      if mail >= 1 then
+        return finish({ click = "window", label = "Забери с почты " .. gname .. " x1 для ежедневки «" .. q.name .. "»" })
+      end
+      if bank >= 1 then
+        return finish({ click = "window", label = "Забери из банка " .. gname .. " x1 для ежедневки «" .. q.name .. "»" })
       end
       if VP.Auction.IsOpen() then
         local kind = VP.Auction.NextClickKind(g)
-        local text = "ЛКМ: найти на аукционе " .. gname .. " x1 для ежедневки"
+        local text = "ЛКМ: найти на аукционе " .. gname .. " x1 для ежедневки «" .. q.name .. "»"
         if kind == "buy" and VP.Auction.results and VP.Auction.results[1] then
           text = "ЛКМ: купить " .. gname .. " x" .. VP.Auction.results[1].count .. " за " .. VP.Money(VP.Auction.results[1].buyout)
         end
-        return { click = kind == "buy" and "buy" or "search", buy = { id = g, count = 1 }, daily = true, label = text, todo = text }
+        return finish({ click = kind == "buy" and "buy" or "search", buy = { id = g, count = 1 }, label = text })
       end
-      local text = "Купи " .. gname .. " x1 на аукционе для ежедневки «" .. q.name .. "»"
-      return { click = "window", daily = true, label = text, todo = text }
+      return finish({ click = "window", label = "Иди к аукционеру: купи " .. gname .. " x1 для ежедневки «" .. q.name .. "»" })
     end
-    if count(plan, q.drop) > 0 then
-      local st = findSlot(q.drop)
-      if st then
-        local text = "ЛКМ: объединить " .. q.dropName .. " с камнями: сделать «" .. q.productName .. "»"
-        return { click = "dailycombine", daily = true, combine = { bag = st.bag, slot = st.slot, id = q.drop }, label = text, todo = text }
+
+    if dropBags < 1 then
+      if dropMail >= 1 then
+        return finish({ click = "window", label = "Забери с почты " .. q.dropName .. " x1" })
       end
+      if dropBank >= 1 then
+        return finish({ click = "window", label = "Забери из банка " .. q.dropName .. " x1" })
+      end
+      return finish({ click = "window", label = "Добудь «" .. q.dropName .. "» x1: " .. q.farm .. ". На аукционе её не купить." })
     end
-    local text = "Ежедневка «" .. q.name .. "»: " .. q.farm .. ", пока не выпадет «" .. q.dropName .. "»"
-    return { click = "window", daily = true, label = text, todo = text }
+
+    local st = findSlot(q.drop)
+    if st then
+      return finish({ click = "dailycombine", combine = { bag = st.bag, slot = st.slot, id = q.drop },
+        label = "ЛКМ: используй «" .. q.dropName .. "» из сумок и сделай «" .. q.productName .. "»" })
+    end
+    return finish({ click = "window", label = "«" .. q.dropName .. "» в сумках занята. Подожди и нажми ЛКМ ещё раз." })
   end
 
   -- No active daily.

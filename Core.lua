@@ -532,6 +532,9 @@ for _, ev in ipairs({ "BAG_UPDATE", "PLAYERBANKSLOTS_CHANGED", "PLAYERBANKBAGSLO
   "ITEM_LOCK_CHANGED" }) do
   VP.On(ev, function() VP.RequestUpdate() end)
 end
+for _, ev in ipairs({ "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_TURNED_IN" }) do
+  VP.On(ev, function() VP.RequestUpdate() end)
+end
 
 -- Slash commands ------------------------------------------------------------
 
