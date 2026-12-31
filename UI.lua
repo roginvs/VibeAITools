@@ -813,33 +813,42 @@ function UI.MailDecision(d, plan)
   return d
 end
 
--- At the auction house, post one surplus stack when nothing has to be bought.
-function UI.SellDecision(d, plan)
+-- After all AH-destined surplus is posted, buy what is needed before crafting or anything else.
+local function afterPosting(d, plan)
   local A = VP.Auction
-  if not A.IsOpen() or not plan or not VP.Sell.AHEnabled() then return d end
-  if d.click == "learn" or d.click == "design" then return d end
-  local buying = d.click == "search" or d.click == "buy" or d.click == "wait" or UI.NextBuy(plan) ~= nil
-  if buying then
-    local A2 = VP.Auction
-    local buyWaiting = A2.waiting or A2.queued or (VP.Mail and VP.Mail.HasPending and VP.Mail.HasPending())
-    local free = VP.Sell.FreeSlots and VP.Sell.FreeSlots()
-    local tight = free ~= nil and free <= 3
-    -- While a buy query is throttled or waiting, or bags are tight, post instead.
-    if not buyWaiting and not tight then return d end
-  end
-  if plan.state == "learn" then return d end
-  if A.posting then
-    local age = (GetTime and GetTime() or 0) - (A.posting.at or 0)
-    if age >= 0 and age < 15 then
-      local left = math.max(1, math.ceil(15 - age))
-      return { click = "wait", waitPost = true, label = "Выставляю " .. tostring(A.posting.stacks or 1) .. " лот(ов)", todo = "Выставляю лот." }
+  if not plan or not A.IsOpen() then return d end
+  if VP.Mail and VP.Mail.IsOpen and VP.Mail.IsOpen() then return d end
+  if d and (d.click == "search" or d.click == "buy" or d.click == "wait") then return d end
+  local buy = UI.NextBuy(plan)
+  if buy then
+    local other = not d or d.click == "craft" or d.click == "design" or d.openJC
+      or (d.click == "window" and (d.needsRecipe or d.verifyRecipe or d.designLocked or d.space))
+    if other then
+      if VP.Mail and VP.Mail.HasPending and VP.Mail.HasPending() then
+        return { click = "wait", label = "Жду подтверждения покупки", todo = "Жду подтверждения покупки на аукционе." }
+      end
+      return ahDecision(plan, buy)
     end
-    A.posting = nil
+  end
+  return d
+end
+
+local function postDecision(d, plan)
+  local A = VP.Auction
+  if not A.IsOpen() or not plan or not VP.Sell.AHEnabled() then return nil end
+  if A.CheckPosting() then
+    return { click = "wait", waitPost = true, label = "Выставляю " .. tostring(A.posting.stacks or 1) .. " лот(ов)", todo = "Выставляю лот." }
   end
   local ah = VP.Sell.Surplus(plan)
-  local st = ah[1]
-  if not st then return d end
-  if A.waiting or A.queued then return d end
+  if #ah == 0 then
+    local locked = VP.Sell.LockedAH and VP.Sell.LockedAH(plan)
+    if locked then
+      local text = "Жду, пока освободится предмет для аукциона: " .. tostring(locked)
+      return { click = "wait", waitSell = true, label = text, todo = text }
+    end
+    return nil
+  end
+
   -- Post whole surplus stacks first; split only when no whole stack remains.
   local whole, splittable = {}, {}
   for _, o in ipairs(ah) do
@@ -848,54 +857,85 @@ function UI.SellDecision(d, plan)
   end
   for _, o in ipairs(splittable) do whole[#whole + 1] = o end
   if #whole == 0 then
-    if buying then return d end
-    local text = VP.Sell.NoSplitSpace(st)
+    local text = VP.Sell.NoSplitSpace(ah[1])
     return { click = "window", splitBlocked = true, label = text, instruction = text, todo = text }
   end
-  ah = whole
-  st = ah[1]
-  if (not A.sell or A.sell.id ~= st.id or not A.sell.scanned) and A.CachedSellScan and A.CachedSellScan(st.id) then
-    local c = A.CachedSellScan(st.id)
-    A.sell = { id = st.id, scanned = true, lowestUnit = c.lowestUnit, scannedAt = c.at }
+
+  local totals = {}
+  for _, o in ipairs(ah) do totals[o.id] = (totals[o.id] or 0) + (o.sell or o.count or 0) end
+  local st, S
+  for _, o in ipairs(whole) do
+    local scan = A.sell
+    if (not scan or scan.id ~= o.id or not (scan.scanned or scan.waiting or scan.queued))
+        and A.CachedSellScan and A.CachedSellScan(o.id) then
+      local c = A.CachedSellScan(o.id)
+      scan = { id = o.id, scanned = true, lowestUnit = c.lowestUnit, scannedAt = c.at }
+    elseif scan and scan.id ~= o.id then
+      scan = nil
+    end
+    local rejected = false
+    if scan and scan.scanned and scan.lowestUnit and scan.lowestUnit > 0 then
+      rejected = VP.Sell.Where(plan.prof, o.id, totals[o.id], o.vendor, scan.lowestUnit) ~= "ah"
+    end
+    if not rejected then
+      st, S = o, scan
+      break
+    end
   end
-  local S = A.sell
-  if S and S.id == st.id and (S.waiting or S.queued) then
+  -- Items whose live price is better at a vendor are no longer AH-destined.
+  if not st then return nil end
+  if S then A.sell = S end
+
+  if S and (S.waiting or S.queued) then
     return { click = "wait", waitSell = true, label = "Ищу цену продажи: " .. tostring(st.name), todo = "Ищу цену продажи." }
   end
-  if S and S.id == st.id and S.scanned then
-    if S.lowestUnit and S.lowestUnit > 0 then
-      local where = VP.Sell.Where(plan.prof, st.id, st.sell or st.count, st.vendor, S.lowestUnit)
-      if where ~= "ah" then
-        -- The live market price is too close to the vendor price.
-        local rest = {}
-        for _, o in ipairs(ah) do
-          if o.id ~= st.id then rest[#rest + 1] = o end
-        end
-        if #rest == 0 then
-          local text = "На аукционе цена близка к цене торговца: продай " .. st.name .. " торговцу"
-          return { click = "window", label = text, instruction = text, todo = text }
-        end
-        st = rest[1]
-        if not (S and S.id == st.id and S.scanned) then
-          return { click = "sellscan", sell = st,
-            label = "ЛКМ: узнать цену для продажи " .. st.name .. " x" .. (st.sell or st.count),
-            todo = "Узнай цену на аукционе, затем выставь " .. st.name .. " x" .. (st.sell or st.count) .. "." }
-        end
-      end
-    end
+
+  -- A queued buy search must not start before posting is finished.
+  if A.queued then
+    A.queued = nil
+    A.queuedPage = nil
+    if not A.waiting then A.mode = nil end
+  end
+
+  if S and S.scanned then
     if st.partial then
       return { click = "post", sell = st,
         label = "ЛКМ: отделить излишек " .. st.name .. " x" .. st.sell,
         todo = "Нажми ЛКМ: отделить излишек " .. st.name .. " x" .. st.sell .. " для аукциона." }
     end
-    local buyout, unit = A.SellPrice(plan.prof, st)
+    local unit = select(2, A.SellPrice(plan.prof, st))
+    local n = st.sell or st.count
+    if not (A.singleOnly and A.singleOnly[st.id]) then
+      n = 0
+      for _, o in ipairs(ah) do
+        if o.id == st.id and not o.partial then n = n + (o.sell or o.count or 0) end
+      end
+      if n <= 0 then n = st.sell or st.count end
+    end
+    local buyout = unit * n
+    local lots = ""
+    if n > (st.sell or st.count) and (st.count or 1) == 1 then
+      lots = ", " .. n .. " " .. VP.Plural(n, "лот", "лота", "лотов")
+    end
     return { click = "post", sell = st,
-      label = "ЛКМ: выставить " .. st.name .. " x" .. (st.sell or st.count) .. " за " .. VP.Money(buyout) .. " (" .. VP.Money(unit) .. "/шт)",
-      todo = "Выстави на аукцион " .. st.name .. " x" .. (st.sell or st.count) .. "." }
+      label = "ЛКМ: выставить " .. st.name .. " x" .. n .. " за " .. VP.Money(buyout) .. " (" .. VP.Money(unit) .. "/шт" .. lots .. ")",
+      todo = "Выстави на аукцион " .. st.name .. " x" .. n .. "." }
   end
+  if A.waiting then
+    local text = "Жду ответа аукциона, затем выставлю " .. tostring(st.name)
+    return { click = "wait", waitSell = true, label = text, todo = text }
+  end
+  local n = totals[st.id] or st.sell or st.count
+  if A.singleOnly and A.singleOnly[st.id] then n = st.sell or st.count end
   return { click = "sellscan", sell = st,
-    label = "ЛКМ: узнать цену для продажи " .. st.name .. " x" .. (st.sell or st.count),
-    todo = "Узнай цену на аукционе, затем выставь " .. st.name .. " x" .. (st.sell or st.count) .. "." }
+    label = "ЛКМ: узнать цену для продажи " .. st.name .. " x" .. n,
+    todo = "Узнай цену на аукционе, затем выставь " .. st.name .. " x" .. n .. "." }
+end
+
+-- At the auction house: post all AH-destined surplus, then buy, then craft or do anything else.
+function UI.SellDecision(d, plan)
+  if not VP.Auction.IsOpen() or not plan then return d end
+  return postDecision(d, plan) or afterPosting(d, plan)
 end
 
 -- Mark decisions whose left click should open the Jewelcrafting window.
@@ -934,50 +974,6 @@ local function slotsForNextCraft(plan)
   return VP.Space.SlotsFor(recipe.item, 1) or 1
 end
 
-local function ahNames(plan)
-  local ah = VP.Sell.Surplus(plan)
-  local parts, seen = {}, {}
-  for _, st in ipairs(ah) do
-    if (st.sell or 0) > 0 and not seen[st.id] then
-      seen[st.id] = true
-      local n = 0
-      for _, o in ipairs(ah) do
-        if o.id == st.id then n = n + (o.sell or 0) end
-      end
-      parts[#parts + 1] = st.name .. " x" .. n
-    end
-  end
-  return parts
-end
-
-local function spaceText(plan, free, ahParts)
-  local n = plan.sellItems or 0
-  local ah = #ahParts > 0
-  local full = free ~= nil and free <= 0
-  if ah and n == 0 then
-    return "Сумки полны: иди на аукцион и выставь " .. table.concat(ahParts, ", ")
-  end
-  if VP.Sell.IsOpen() then
-    if n > 0 then
-      return "Мало места в сумках: продай " .. n .. " шт. торговцу, чтобы освободить место"
-    end
-    return "Сумки полны: освободи место - нечего продавать автоматически"
-  end
-  local text
-  if n > 0 then
-    text = (full and "Сумки полны: " or "Мало места в сумках: ") .. "иди к любому торговцу и продай " .. n .. " шт. изделий от прокачки"
-  else
-    text = "Сумки полны: освободи место - нечего продавать автоматически"
-  end
-  if ah and n > 0 then
-    text = text .. ". Или иди на аукцион и выставь " .. table.concat(ahParts, ", ")
-  end
-  if free ~= nil and not full then
-    text = text .. " (свободно " .. free .. ")"
-  end
-  return text
-end
-
 -- Bag space: warn when the next craft or mail collection would not fit.
 function UI.SpaceDecision(d, plan)
   local SP = VP.Space
@@ -989,12 +985,11 @@ function UI.SpaceDecision(d, plan)
   local low = free ~= nil and (free <= 3 or free < need)
   local noRoom = free ~= nil and free <= 0
   if (low and craftIntent(d)) or (noRoom and (d.click == "craft" or d.openJC or craftIntent(d))) then
-    local ahParts = ahNames(plan)
     -- At the auction house, posting AH surplus frees space and stays the action.
     if VP.Auction.IsOpen() and (d.click == "sellscan" or d.click == "post" or d.click == "wait") then
       return d
     end
-    local text = spaceText(plan, free, ahParts)
+    local text = VP.Sell.FullBagsText(plan, free ~= nil and free <= 0 or (VP.Mail and VP.Mail.bagsFull and true or false))
     return { click = "window", space = true, label = text, instruction = text, todo = text .. ".", openJC = nil }
   end
   local prof = plan.prof
@@ -1022,10 +1017,9 @@ function UI.SpaceDecision(d, plan)
   end
   if not problem then return d end
 
-  local n, value = plan.sellItems or 0, plan.sellValue or 0
-  local text = "Мало места в сумках: продай вещи от прокачки торговцу"
-  if n > 0 then text = text .. " (" .. n .. " шт., ~" .. VP.Money(value) .. ")" end
-  return { click = "window", space = true, label = text, todo = text .. "." }
+  local full = (free ~= nil and free <= 0) or (VP.Mail and VP.Mail.bagsFull and true or false)
+  local text = VP.Sell.FullBagsText(plan, full)
+  return { click = "window", space = true, label = text, instruction = text, todo = text .. "." }
 end
 
 -- Next 2-3 actions after the current one, in priority order.
@@ -1407,11 +1401,7 @@ local function baseInstruction(d, plan)
     return "ЛКМ: выучи " .. VP.Planner.ItemName(prof, d.useDesign.id) .. " x1 из сумок"
   end
   if d.space then
-    local n = plan.sellItems or 0
-    if n > 0 then
-      return "Иди к любому торговцу: продай " .. n .. " шт. изделий от прокачки, чтобы освободить место в сумках"
-    end
-    return "Освободи место в сумках: отнеси ненужные вещи в банк или продай их любому торговцу"
+    return d.instruction or VP.Sell.FullBagsText(plan)
   end
   if d.click == "sell" then
     if d.splitText then return d.splitText end
@@ -1521,7 +1511,7 @@ local function recentGameError()
   if age < 0 or age > 8 then return nil end
   local msg = VP.lastGameError
   if msg == "Инвентарь полон." or msg == "Inventory is full." or msg == _G.ERR_INV_FULL then
-    return "Не получилось: инвентарь полон - освободи место"
+    return VP.Sell.FullBagsText(VP.plan, true)
   end
   local relevant = {
     ["Предмет не найден."] = true,
@@ -1709,11 +1699,9 @@ function UI.BusyStatus(d)
     return "Забираю почту: " .. tostring(done) .. "/" .. tostring(total)
   end
   if A and A.posting then
-    local age = (GetTime and GetTime() or 0) - (A.posting.at or 0)
-    if age >= 0 and age < 15 then
+    if A.CheckPosting() then
       return "Выставляю " .. tostring(A.posting.stacks or 1) .. " лот(ов)"
     end
-    A.posting = nil
   end
   local casting = false
   if UnitCastingInfo then

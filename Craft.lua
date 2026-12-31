@@ -99,7 +99,7 @@ function C.DoCraft(plan)
       if fit and fit < n then
         n = fit
         if n <= 0 then
-          result = "Иди к любому торговцу: продай изделия от прокачки, чтобы освободить место для " .. recipe.name .. "."
+          result = VP.Sell.FullBagsText(plan)
           return true
         end
       end

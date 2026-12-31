@@ -464,7 +464,7 @@ end
 local function warnFull()
   if not B.full then
     B.full = true
-    local text = "Мало места в сумках: продай вещи от прокачки торговцу"
+    local text = VP.Sell.FullBagsText(VP.plan)
     VP.Print(text)
     if VP.UI and VP.UI.ShowHint then VP.UI.ShowHint(text) end
     if VP.RequestUpdate then VP.RequestUpdate() end

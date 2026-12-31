@@ -164,7 +164,7 @@ run()
 check(calls == 0 and B.full, "full bags leave items and set warning")
 VP.Refresh()
 UI.RenderLauncherTooltip(true)
-check(UI.launcherTooltip.fullText:find("Мало места в сумках", 1, true) ~= nil, "existing full-bag warning shown")
+check(UI.launcherTooltip.fullText:find("Сумки полны", 1, true) ~= nil, "existing full-bag warning shown")
 
 -- No kit: do nothing.
 layout({ [0] = bag(3, { I(COPPER, 5) }), [1] = bag(3) })

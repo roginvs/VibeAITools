@@ -815,7 +815,7 @@ function T.BuildStable(d, plan, width, measure)
   local function warn(c, s) if s then warnings[#warnings + 1] = col(c, s) end end
   if VP.lastError then warn(RED, "Последняя ошибка: " .. tostring(VP.lastError)) end
   if VP.Bags and VP.Bags.full then
-    warn(RED, "Мало места в сумках: продай вещи от прокачки торговцу")
+    warn(RED, VP.Sell.FullBagsText(plan, true))
   end
 
   if plan then
@@ -1004,10 +1004,10 @@ function T.BuildStable(d, plan, width, measure)
       end
       if design and design.designVendor then warn(YELLOW, design.designVendor) end
     end
-    if d and d.space and plan.sellList and #plan.sellList > 0 then
-      local parts = {}
-      for _, e in ipairs(plan.sellList) do parts[#parts + 1] = e.name .. " x" .. e.count end
-      warn(YELLOW, "Иди к торговцу и продай: " .. table.concat(parts, ", "))
+    if d and (d.space or d.mailFull or (VP.Mail and VP.Mail.bagsFull)) then
+      if not (VP.Bags and VP.Bags.full) then
+        warn(YELLOW, (d.space and d.instruction) or VP.Sell.FullBagsText(plan))
+      end
     end
   end
   for i = 1, 5 do put(detail[i]) end

@@ -328,15 +328,54 @@ function A.Search(prof, itemID)
   return A.SendPage(0)
 end
 
+-- Follow an auction posting until the items actually leave the bags.
+-- If the client posts only part of a multi-stack request, continue with one lot per click.
+function A.CheckPosting()
+  local p = A.posting
+  if not p then return nil end
+  local t = GetTime and GetTime() or 0
+  local age = t - (p.at or t)
+  local Sell = VP.Sell
+  if not p.before or not p.expected or not (Sell and Sell.TotalInBags) then
+    if age >= 0 and age < 15 then return p end
+    A.posting = nil
+    return nil
+  end
+  local removed = p.before - Sell.TotalInBags(p.id)
+  local function finish()
+    A.posting = nil
+    local r = Sell.removing and Sell.removing[p.id]
+    if r and r.where == "ah" and r.before == p.before then Sell.removing[p.id] = nil end
+  end
+  if removed >= p.expected then
+    finish()
+    return nil
+  end
+  if removed ~= p.removed then
+    p.removed = removed
+    p.progressAt = t
+  end
+  local idle = t - (p.progressAt or p.at or t)
+  local limit = p.ended and 1 or 3
+  if age < 0 or age >= 15 or idle >= limit then
+    finish()
+    log("post incomplete id=" .. tostring(p.id) .. " requested=" .. tostring(p.expected)
+      .. " removed=" .. tostring(removed))
+    if (p.stacks or 1) > 1 then
+      A.singleOnly = A.singleOnly or {}
+      A.singleOnly[p.id] = true
+    end
+    return nil
+  end
+  return p
+end
+
 function A.WaitState()
   if not A.IsOpen() then return nil end
-  if A.posting then
+  if A.CheckPosting() then
     local t = GetTime and GetTime() or 0
     local age = t - (A.posting.at or t)
-    if age >= 0 and age < 15 then
-      return { left = math.max(1, math.ceil(15 - age)), why = "выставляю " .. tostring(A.posting.stacks or 1) .. " лот(ов)" }
-    end
-    A.posting = nil
+    return { left = math.max(1, math.ceil(15 - age)), why = "выставляю " .. tostring(A.posting.stacks or 1) .. " лот(ов)" }
   end
   if A.sell and (A.sell.waiting or A.sell.queued) then
     return { left = 1, why = "ищу цену продажи: " .. tostring(A.sell.name or A.itemName or "") }
@@ -408,6 +447,9 @@ function A.Poll()
     if A.poll then A.poll:Hide() end
     return
   end
+  if A.posting and A.posting.before then
+    if not A.CheckPosting() and VP.IsActive() then VP.RequestUpdate() end
+  end
   A.CheckTimeout()
   if A.waiting and A.rejectedBatch and A.RelevantBatch() then
     A.waiting = false
@@ -437,7 +479,8 @@ function A.Poll()
     A.SendPage(page)
   end
   if VP.IsActive() then VP.RequestUpdate() end
-  if not A.waiting and not A.queued and not (A.sell and (A.sell.waiting or A.sell.queued)) and A.poll then A.poll:Hide() end
+  if not A.waiting and not A.queued and not (A.sell and (A.sell.waiting or A.sell.queued))
+      and not (A.posting and A.posting.before) and A.poll then A.poll:Hide() end
 end
 
 VP.On("AUCTION_ITEM_LIST_UPDATE", function()
@@ -485,6 +528,7 @@ function A.ClearSession()
   A.cheapestOver = nil
   A.sell = nil
   A.posting = nil
+  A.singleOnly = nil
   if A.poll then A.poll:Hide() end
 end
 
@@ -1126,12 +1170,8 @@ end
 -- Post one stack from bags. Call only from a click handler.
 function A.PostOne(prof, st)
   if not VP.IsActive() or not A.IsOpen() then return false, "Открой аукцион" end
-  if A.posting then
-    local age = (GetTime and GetTime() or 0) - (A.posting.at or 0)
-    if age >= 0 and age < 15 then
-      return false, "Выставляю " .. tostring(A.posting.stacks or 1) .. " лот(ов)"
-    end
-    A.posting = nil
+  if A.CheckPosting() then
+    return false, "Выставляю " .. tostring(A.posting.stacks or 1) .. " лот(ов)"
   end
   local Sell = VP.Sell
   local splitBusy = Sell and Sell.SplitStatus and Sell.SplitStatus()
@@ -1184,6 +1224,7 @@ function A.PostOne(prof, st)
   elseif st.partial then
     return false, "Предмет в сумке изменился. Нажми ЛКМ ещё раз"
   end
+  local inventoryBefore = Sell and Sell.TotalInBags and Sell.TotalInBags(st.id) or nil
   PickupContainerItem(st.bag, st.slot)
   ClickAuctionSellItemButton()
   local placed = sellSlot()
@@ -1200,9 +1241,10 @@ function A.PostOne(prof, st)
     local _, _, c, _, _, _, _, sc, tc = VP.Safe(GetAuctionSellItemInfo)
     sellCount, stackCount, totalCount = tonumber(c), tonumber(sc), tonumber(tc)
   end
-  -- Never post more than the surplus count (totalCount includes items the route still needs).
+  -- Count surplus from the bags before placing the item: the sell slot may report
+  -- only the placed item, while totalCount may include items still needed by the route.
   local maxAllowed = preAllowed or st.sell or st.count
-  local available = math.min(totalCount or sellCount or st.count, maxAllowed)
+  local available = maxAllowed
   local maxStack = stackCount or (VP.Space and VP.Space.StackSize(st.id)) or st.count
   if not maxStack or maxStack < 1 then maxStack = st.count end
   -- Unknown stack size must not turn a material stack into single items.
@@ -1216,6 +1258,10 @@ function A.PostOne(prof, st)
     stackSize = math.min(maxStack, available)
     numStacks = math.max(1, math.floor(available / stackSize))
     if numStacks < 1 then numStacks = 1 end
+  end
+  if A.singleOnly and A.singleOnly[st.id] and numStacks > 1 then
+    stackSize = math.min(st.count, maxAllowed)
+    numStacks = 1
   end
   local buyout = unit * stackSize
   local bid = math.max(1, math.floor(buyout * 0.95))
@@ -1231,14 +1277,22 @@ function A.PostOne(prof, st)
     return false, "Не хватает денег на залог " .. VP.Money(deposit)
   end
   -- 24 hours. WotLK 3.3.5 also accepts stack size and number of stacks.
-  StartAuction(bid, buyout, 2, stackSize, numStacks)
-  if numStacks > 1 then
-    A.posting = { id = st.id, stacks = numStacks, at = GetTime and GetTime() or 0 }
-  end
   local postedCount = stackSize * numStacks
+  local now = GetTime and GetTime() or 0
+  A.posting = { id = st.id, stacks = numStacks, at = now, before = inventoryBefore,
+    expected = postedCount, removed = 0, progressAt = now }
+  StartAuction(bid, buyout, 2, stackSize, numStacks)
+  if inventoryBefore == nil and numStacks == 1 then A.posting = nil end
   if isMaterial and beforeTotal then
     Sell.TrackRemoval(st.id, beforeTotal, postedCount, "ah")
   end
+  if A.posting and inventoryBefore then
+    A.CheckPosting()
+    if A.posting then ensurePoll() end
+  end
+  log("post request " .. tostring(st.name) .. " surplus=" .. tostring(maxAllowed)
+    .. " slot=" .. tostring(sellCount) .. " total=" .. tostring(totalCount)
+    .. " stackSize=" .. tostring(stackSize) .. " numStacks=" .. tostring(numStacks))
   local db = VP.InitDB()
   db.ahPosted = db.ahPosted or {}
   db.ahPosted[#db.ahPosted + 1] = { id = st.id, count = postedCount, buyout = buyout, at = time and time() or 0 }
@@ -1329,11 +1383,28 @@ end)
 VP.On("AUCTION_MULTISELL_UPDATE", function(_, done, total)
   if not A.posting then return end
   if tonumber(done) and tonumber(total) and tonumber(done) >= tonumber(total) then
-    A.posting = nil
+    if A.posting.before and A.posting.expected then
+      -- The bags may update after this event; keep waiting until they do.
+      A.posting.ended = true
+      A.posting.progressAt = GetTime and GetTime() or 0
+      A.CheckPosting()
+    else
+      A.posting = nil
+    end
     VP.RequestUpdate()
   end
 end)
 VP.On("AUCTION_MULTISELL_FAILURE", function()
+  local p = A.posting
+  if p then
+    if (p.stacks or 1) > 1 then
+      A.singleOnly = A.singleOnly or {}
+      A.singleOnly[p.id] = true
+    end
+    local Sell = VP.Sell
+    local r = Sell and Sell.removing and Sell.removing[p.id]
+    if p.before and r and r.where == "ah" and r.before == p.before then Sell.removing[p.id] = nil end
+  end
   A.posting = nil
   A.status = "Не получилось выставить лоты"
   VP.RequestUpdate()

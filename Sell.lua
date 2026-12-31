@@ -453,6 +453,81 @@ function S.VendorList(plan)
   return out, items, value, stacks
 end
 
+-- One explanation for every full-bag or low-space message.
+function S.FullBagsText(plan, full)
+  plan = plan or VP.plan
+  local prof = plan and plan.prof
+  local ahGroups, vendorGroups = {}, {}
+  if prof then
+    local function add(groups, id, name, n)
+      n = tonumber(n) or 0
+      if n <= 0 then return end
+      for _, g in ipairs(groups) do
+        if g.id == id then g.count = g.count + n; return end
+      end
+      groups[#groups + 1] = { id = id, name = tostring(name or VP.Planner.ItemName(prof, id)), count = n }
+    end
+    -- Surplus includes partial stacks that can be split off from needed materials.
+    local ah = S.Surplus(plan)
+    for _, st in ipairs(ah or {}) do
+      add(ahGroups, st.id, st.name, st.sell or st.count)
+    end
+    local vendor = S.VendorList(plan)
+    for _, e in ipairs(vendor or {}) do
+      add(vendorGroups, e.id, e.name, e.count)
+    end
+  end
+
+  if full == nil then
+    local free = S.FreeSlots()
+    full = free == nil or free <= 0
+  end
+  local prefix = full and "Сумки полны: " or "Мало места в сумках: "
+
+  local function describe(groups, ah)
+    local parts, total = {}, 0
+    for i, g in ipairs(groups) do
+      total = total + g.count
+      if i <= 3 then
+        if #groups == 1 and ah then
+          parts[#parts + 1] = g.name
+        else
+          parts[#parts + 1] = g.name .. " x" .. g.count
+        end
+      end
+    end
+    local text = table.concat(parts, ", ")
+    if #groups > 3 then
+      local extra = #groups - 3
+      text = text .. " и ещё " .. extra .. " " .. VP.Plural(extra, "вид", "вида", "видов")
+    end
+    if ah then text = text .. " (" .. total .. " шт.)" end
+    return text
+  end
+
+  local hasAH, hasVendor = #ahGroups > 0, #vendorGroups > 0
+  if hasAH and hasVendor then
+    local v = "продай торговцу " .. describe(vendorGroups, false)
+    local a = "выставь на аукционе " .. describe(ahGroups, true)
+    if VP.Auction and VP.Auction.IsOpen() then
+      return prefix .. a .. ", " .. v
+    end
+    return prefix .. v .. ", " .. a
+  elseif hasAH then
+    if VP.Auction and VP.Auction.IsOpen() then
+      return prefix .. "выставь на аукционе " .. describe(ahGroups, true)
+    end
+    return prefix .. "иди на аукцион и выставь " .. describe(ahGroups, true)
+  elseif hasVendor then
+    if S.IsOpen() then
+      return prefix .. "продай торговцу " .. describe(vendorGroups, false)
+    end
+    return prefix .. "иди к торговцу и продай " .. describe(vendorGroups, false)
+  end
+  local start = full and "Сумки полны" or "Мало места в сумках"
+  return start .. ", вещей от профессии на продажу нет: освободи место сам (банк или ненужные вещи)"
+end
+
 -- Free slots in bags 0-4, counting every bag type. nil if the client cannot say.
 function S.FreeSlots()
   if not GetContainerNumFreeSlots then return nil end
@@ -546,7 +621,7 @@ function S.Sell(plan)
       return msg
     end
     if blocked then return S.NoSplitSpace(blocked) end
-    return "Сумки полны: освободи место - нечего продавать автоматически."
+    return S.FullBagsText(fresh)
   end
   local prefix = "Продано: "
   return prefix .. sold .. " шт. примерно за " .. VP.Money(value) .. ". Нажми ЛКМ по VibeProf, чтобы продолжить прокачку."
@@ -664,6 +739,31 @@ end
 
 -- Surplus stacks in bags: leveling products and materials left over after the
 -- remaining route to the target. Returns ah, vendor lists of stacks.
+-- Locked surplus is still AH-destined (for example while the client finishes a post).
+function S.LockedAH(plan)
+  if not plan or not plan.prof then return nil end
+  local prof = plan.prof
+  local products, prot = S.Products(prof), S.Protected(prof)
+  for bag = 0, (NUM_BAG_SLOTS or 4) do
+    local slots = tonumber((VP.Safe(GetContainerNumSlots, bag))) or 0
+    for slot = 1, slots do
+      local x = readInv(bag, slot)
+      local id = x.id
+      if id and x.locked and not prot[id] then
+        local n = products[id] and x.count or math.min(x.count, math.max(0, tonumber(plan.leftover and plan.leftover[id]) or 0))
+        if n > 0 then
+          local c = VP.Auction and VP.Auction.CachedSellScan and VP.Auction.CachedSellScan(id)
+          local market = c and c.lowestUnit and c.lowestUnit > 0 and c.lowestUnit or nil
+          if S.Where(prof, id, n, sellPrice(id), market) == "ah" then
+            return VP.Planner.ItemName(prof, id)
+          end
+        end
+      end
+    end
+  end
+  return nil
+end
+
 function S.Surplus(plan)
   local prof = plan.prof
   local products = S.Products(prof)

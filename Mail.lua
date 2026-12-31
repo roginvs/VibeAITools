@@ -930,7 +930,7 @@ function M.OpenAllStep()
       if h and #att > 0 then onlyMoney = false end
     end
     if not onlyMoney then
-      stopOpenAll("full", "Иди к любому торговцу: продай изделия от прокачки, затем вернись к почтовому ящику и забери остальное.")
+      stopOpenAll("full", VP.Sell.FullBagsText(VP.plan, true) .. ". Затем вернись к почтовому ящику и забери остальное.")
       return
     end
   end
@@ -946,7 +946,7 @@ function M.OpenAllStep()
   end
 
   if left > 0 and M.bagsFull then
-    stopOpenAll("full", "Иди к любому торговцу: продай изделия от прокачки, затем вернись к почтовому ящику и забери остальное.")
+    stopOpenAll("full", VP.Sell.FullBagsText(VP.plan, true) .. ". Затем вернись к почтовому ящику и забери остальное.")
     return
   end
   stopOpenAll("done", "Почта забрана: " .. tostring(st.done) .. " из " .. tostring(st.total) .. ". Закрой почтовый ящик и нажми ЛКМ по VibeProf для следующего шага.")
