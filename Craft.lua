@@ -114,10 +114,10 @@ function C.DoCraft(plan)
     end
     DoTradeSkill(index, n)
     if VP.UI then
-      VP.UI.craftBusyUntil = (GetTime and GetTime() or 0) + 4
+      VP.UI.craftBusyUntil = (GetTime and GetTime() or 0) + math.max(4, n * 4)
       VP.UI.craftBusyName = recipe.name .. " x" .. n
     end
-    result = "Дождись изготовления в окне ювелирного дела: " .. recipe.name .. " x" .. n .. ", затем нажми ЛКМ по VibeProf."
+    result = "Делаю " .. recipe.name .. " x" .. n .. "."
     return true
   end
   if craftVisible() then return result end
@@ -185,11 +185,14 @@ function C.Learn(plan)
   BuyTrainerService(i)
   if VP.Recipes then VP.Recipes.ScanTrainer(true) end
   VP.RequestUpdate()
-  return "Дождись подтверждения обучения у тренера ювелиров: " .. tostring(label) .. ", затем нажми ЛКМ по VibeProf."
+  return "Изучаю у тренера ювелиров: " .. tostring(label) .. "."
 end
 
 VP.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit)
-  if unit == "player" and VP.UI then VP.UI.craftBusyUntil = nil end
+  if unit == "player" and VP.UI then
+    local casting = UnitCastingInfo and UnitCastingInfo("player")
+    if not casting then VP.UI.craftBusyUntil = nil end
+  end
 end)
 VP.On("UNIT_SPELLCAST_STOP", function(_, unit)
   if unit == "player" and VP.UI then VP.UI.craftBusyUntil = nil end

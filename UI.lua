@@ -1492,7 +1492,8 @@ end
 
 local function travelText(text)
   if type(text) ~= "string" then return false end
-  return text:find("^Иди ", 1) ~= nil or text:find("^Закрой ", 1) ~= nil
+  return text:find("^Хватит:", 1) ~= nil
+    or text:find("^Иди ", 1) ~= nil or text:find("^Закрой ", 1) ~= nil
     or text:find("иди к ", 1, true) ~= nil or text:find("иди на ", 1, true) ~= nil
 end
 
@@ -1601,6 +1602,9 @@ local function staleSearch(d)
   local old = VP.plan
   local profKey = VP.InitDB().prof or "jc"
   local fresh = VP.Planner.Build(profKey)
+  if VP.Planner.BulkOn() and fresh.learned and fresh.state == "level" then
+    fresh.bulk = VP.Planner.BulkPlan(fresh)
+  end
   local buy = UI.NextBuy(fresh)
   local want = d.buy or UI.NextBuy(old)
   local est = not buy and UI.EstimateBuy(fresh) or nil
@@ -1651,15 +1655,14 @@ function UI.BusyStatus(d)
     end
     A.posting = nil
   end
+  local casting = false
+  if UnitCastingInfo then
+    local castName = UnitCastingInfo("player")
+    casting = castName ~= nil and castName ~= false
+  end
   if UI.craftBusyUntil then
     local now = GetTime and GetTime() or 0
-    local casting = false
-    if UnitCastingInfo then
-      local name = UnitCastingInfo("player")
-      casting = name ~= nil and name ~= false
-    end
-    -- Absorb only while the craft cast is actually running, or briefly before the cast bar appears.
-    if now < UI.craftBusyUntil and casting then
+    if casting then
       return "Делаю " .. tostring(UI.craftBusyName or "предмет")
     end
     if now >= UI.craftBusyUntil then UI.craftBusyUntil = nil end
@@ -1670,16 +1673,19 @@ function UI.BusyStatus(d)
     end
     local sell = A.sell
     if sell and (sell.waiting or sell.queued) then
-      return "Ищу цену продажи: " .. tostring(A.itemName or "")
+      return "Ищу цену продажи: " .. tostring(sell.name or A.itemName or "")
     end
-    if A.queued then
-      return "Ищу " .. tostring(A.itemName or "") .. " на аукционе: жду, пока аукцион будет готов"
-    end
-    if A.waiting then
-      return "Ищу " .. tostring(A.itemName or "") .. " на аукционе, стр. " .. tostring((A.page or 0) + 1)
-    end
-    if VP.Mail and VP.Mail.HasPending and VP.Mail.HasPending() then
-      return "Покупка подтверждается"
+    -- Posting on the AH does not use the browse throttle, so allow interleaved posting.
+    if not (d and d.click == "post") then
+      if A.queued then
+        return "Ищу " .. tostring(A.itemName or "") .. " на аукционе: жду, пока аукцион будет готов"
+      end
+      if A.waiting or A.resultsReady then
+        return "Ищу " .. tostring(A.itemName or "") .. " на аукционе, стр. " .. tostring((A.page or 0) + 1)
+      end
+      if VP.Mail and VP.Mail.HasPending and VP.Mail.HasPending() then
+        return "Покупка подтверждается"
+      end
     end
   end
   return nil
@@ -1891,12 +1897,17 @@ function UI.CreateButton()
   -- cast the profession spell again. A stale spell attribute survives until /reload
   -- if the button was not refreshed after the window opened.
   btn:SetScript("PreClick", function(self, mouseButton)
+    self._preClickRan = nil
+    self._wasOpenBeforeClick = nil
     if mouseButton ~= "LeftButton" then return end
     if InCombatLockdown and InCombatLockdown() then return end
     if VP.InCombat and VP.InCombat() then return end
+    self._preClickRan = true
+    if VP.IsActive() then VP.Refresh() end
     local plan = VP.plan
     local prof = plan and plan.prof
-    if prof and VP.Craft.TradeSkillOpen(prof) and (self.secureOpen or self:GetAttribute("type1") == "spell") then
+    self._wasOpenBeforeClick = prof and VP.Craft.TradeSkillOpen(prof) or false
+    if self._wasOpenBeforeClick and (self.secureOpen or self:GetAttribute("type1") == "spell") then
       self:SetAttribute("type1", nil)
       self:SetAttribute("spell1", nil)
       self.secureOpen = false
@@ -1920,7 +1931,8 @@ function UI.CreateButton()
         VP.RequestUpdate()
         return
       elseif self.secureOpen and VP.decision and VP.decision.openJC
-          and not (VP.plan and VP.Craft.TradeSkillOpen(VP.plan.prof)) then
+          and (self._preClickRan and not self._wasOpenBeforeClick
+            or (not self._preClickRan and not (VP.plan and VP.Craft.TradeSkillOpen(VP.plan.prof)))) then
         -- The secure attribute opens the profession window.
         local plan = VP.plan
         if plan and plan.part then
@@ -2139,7 +2151,21 @@ function UI.UpdateLauncher(d, plan)
     if btn.icon.SetDesaturated then btn.icon:SetDesaturated(false) end
     btn.border:SetAlpha(1)
     btn.border:SetVertexColor(0.2, 1, 0.25)
+    if not btn.doneFlashTimer then
+      btn.doneFlashTimer = true
+      btn:SetScript("OnUpdate", function(self)
+        if not self.doneFlash or (GetTime and GetTime() or 0) >= self.doneFlash then
+          self.doneFlashTimer = nil
+          self:SetScript("OnUpdate", nil)
+          UI.UpdateLauncher(VP.decision, VP.plan)
+        end
+      end)
+    end
     return
+  end
+  if btn.doneFlashTimer then
+    btn.doneFlashTimer = nil
+    btn:SetScript("OnUpdate", nil)
   end
   local available = UI.HasAction(d)
   btn.actionAvailable = available
@@ -3184,26 +3210,6 @@ function UI.RefreshSections()
   end
   if f.sellPreview and plan then
     local ah, vendor = VP.Sell.Surplus(plan)
-    local function join(list, pred)
-      local parts, seen = {}, {}
-      for _, st in ipairs(list) do
-        if pred(st) and not seen[st.id] then
-          seen[st.id] = true
-          local n = 0
-          for _, o in ipairs(list) do if o.id == st.id and pred(o) then n = n + o.sell end end
-          parts[#parts + 1] = st.name .. " x" .. n
-        end
-      end
-      if #parts == 0 then return "ничего" end
-      if #parts > 4 then
-        local more = #parts - 4
-        local cut = { parts[1], parts[2], parts[3], parts[4] }
-        return table.concat(cut, ", ") .. " и ещё " .. more
-      end
-      return table.concat(parts, ", ")
-    end
-    local vtext = join(vendor, function(st) return st.where ~= "keep" end)
-    local atext = join(ah, function() return true end)
     local rows = {}
     local function addRows(list, dest)
       local seen = {}
@@ -3222,7 +3228,12 @@ function UI.RefreshSections()
     end
     addRows(ah, "аукцион")
     addRows(vendor, "торговец")
-    if #rows == 0 then rows[1] = "Нечего продавать" end
+    if #rows == 0 then
+      rows[1] = "Нечего продавать"
+    elseif #rows > 3 then
+      local extra = #rows - 2
+      rows = { rows[1], rows[2], "... и ещё " .. tostring(extra) }
+    end
     f.sellPreview:SetText(table.concat(rows, "\n"))
   end
   if f.bagToggle and VP.Bags then

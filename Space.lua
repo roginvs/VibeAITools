@@ -423,7 +423,7 @@ local function blocked()
   if M and M.OpenAllRunning and M.OpenAllRunning() then return "mail" end
   if M and M.HasPending and M.HasPending() then return "mail" end
   if A then
-    if A.buying then return "auction" end
+    if A.buying or A.posting then return "auction" end
     if A.IsOpen and A.IsOpen() then
       -- Price scans do not move items; do not let an abandoned scan stop sorting.
       if A.sell and (A.sell.waiting or A.sell.queued) and A.sell.at

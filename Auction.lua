@@ -49,15 +49,16 @@ local function fold(s)
   end))
 end
 
-function A.RelevantBatch()
+function A.RelevantBatch(itemID, itemName)
   local n = tonumber((VP.Safe(GetNumAuctionItems, "list"))) or 0
   if n == 0 then return true end
-  local query = fold(A.itemName)
+  local targetID = itemID or A.itemID
+  local query = fold(itemName or A.itemName)
   if query == "" then return true end
   for i = 1, n do
     local lot = lotFromIndex(i)
     if lot then
-      if lot.itemID and lot.itemID == A.itemID then return true end
+      if lot.itemID and targetID and lot.itemID == targetID then return true end
       if fold(lot.name):find(query, 1, true) then return true end
     end
   end
@@ -81,7 +82,7 @@ function A.Scan(prof, itemID, needed)
   local n = VP.Safe(GetNumAuctionItems, "list") or 0
   for i = 1, n do
     local lot = lotFromIndex(i)
-    if lot and (lot.itemID == itemID or (lot.itemID == nil and lot.name == name)) and lot.count > 0 then
+    if lot and not A.OwnLot(lot) and (lot.itemID == itemID or (lot.itemID == nil and lot.name == name)) and lot.count > 0 then
       lot.unit = lot.buyout / lot.count
       if lot.buyout <= 0 then
         skippedNoBuyout = skippedNoBuyout + 1
@@ -188,7 +189,7 @@ end
 
 function A.Search(prof, itemID)
   A.CheckTimeout()
-  if (A.waiting or A.queued) and A.itemID == itemID then
+  if (A.waiting or A.queued or A.resultsReady) and A.itemID == itemID then
     log("search click ignored: already scanning " .. tostring(A.itemName))
     return true
   end
@@ -214,6 +215,17 @@ end
 
 function A.WaitState()
   if not A.IsOpen() then return nil end
+  if A.posting then
+    local t = GetTime and GetTime() or 0
+    local age = t - (A.posting.at or t)
+    if age >= 0 and age < 15 then
+      return { left = math.max(1, math.ceil(15 - age)), why = "выставляю " .. tostring(A.posting.stacks or 1) .. " лот(ов)" }
+    end
+    A.posting = nil
+  end
+  if A.sell and (A.sell.waiting or A.sell.queued) then
+    return { left = 1, why = "ищу цену продажи: " .. tostring(A.sell.name or A.itemName or "") }
+  end
   if A.queued then
     return { left = 1, why = "аукцион ещё не готов к поиску" }
   end
@@ -303,9 +315,8 @@ function A.Poll()
     A.sell.queued = false
     A.sell.waiting = true
     A.sell.at = GetTime and GetTime() or 0
-    QueryAuctionItems(A.itemName, nil, nil, nil, nil, nil, 0, nil, nil)
-  end
-  if A.queued and A.itemID and canQuery() then
+    QueryAuctionItems(A.sell.name or A.itemName, nil, nil, nil, nil, nil, 0, nil, nil)
+  elseif A.queued and A.itemID and canQuery() then
     local page = A.queuedPage or 0
     log("throttle ended, sending queued page " .. tostring(page))
     A.SendPage(page)
@@ -357,6 +368,8 @@ function A.ClearSession()
   A.skippedExpensive = nil
   A.skippedNoBuyout = nil
   A.cheapestOver = nil
+  A.sell = nil
+  A.posting = nil
   if A.poll then A.poll:Hide() end
 end
 
@@ -965,44 +978,39 @@ function A.CachedSellScan(id)
 end
 
 function A.SellScan(prof, id)
+  local name = VP.Planner.ItemName(prof, id)
   local cached = A.CachedSellScan(id)
   if cached then
-    A.sell = { id = id, waiting = false, queued = false, scanned = true,
+    A.sell = { id = id, name = name, prof = prof, waiting = false, queued = false, scanned = true,
       lowestUnit = cached.lowestUnit, scannedAt = cached.at }
-    A.itemID = id
-    A.itemName = VP.Planner.ItemName(prof, id)
-    A.prof = prof
     A.status = "Цена продажи взята из недавнего поиска"
-    log("sell scan reused " .. tostring(A.itemName))
+    log("sell scan reused " .. tostring(name))
     VP.RequestUpdate()
     return true
   end
+  A.sell = { id = id, name = name, prof = prof, waiting = false, queued = false }
   local S = A.sell
-  A.sell = { id = id, waiting = false, queued = false }
-  S = A.sell
-  A.itemID = id
-  A.itemName = VP.Planner.ItemName(prof, id)
-  A.prof = prof
   if not canQuery() then
     S.queued = true
     ensurePoll()
-    A.status = "Жди: аукцион ещё не готов к поиску цены"
+    A.status = "Ищу цену для продажи: " .. tostring(name)
     return false
   end
   S.waiting = true
   S.at = GetTime and GetTime() or 0
   ensurePoll()
-  QueryAuctionItems(A.itemName, nil, nil, nil, nil, nil, 0, nil, nil)
-  A.status = "Ищу цену для продажи: " .. tostring(A.itemName)
-  log("sell scan " .. tostring(A.itemName))
+  QueryAuctionItems(name, nil, nil, nil, nil, nil, 0, nil, nil)
+  A.status = "Ищу цену для продажи: " .. tostring(name)
+  log("sell scan " .. tostring(name))
   return true
 end
 
 VP.On("AUCTION_ITEM_LIST_UPDATE", function()
+  if not VP.IsActive() or A.sorting then return end
   local S = A.sell
   if not S or not S.waiting then return end
-  if not A.RelevantBatch() then return end
-  local name = VP.Planner.ItemName(A.prof or VP.professions.jc, S.id)
+  local name = S.name or VP.Planner.ItemName(S.prof or A.prof or VP.professions.jc, S.id)
+  if not A.RelevantBatch(S.id, name) then return end
   local lowest
   local n = tonumber((VP.Safe(GetNumAuctionItems, "list"))) or 0
   for i = 1, n do
@@ -1043,6 +1051,13 @@ end
 -- Post one stack from bags. Call only from a click handler.
 function A.PostOne(prof, st)
   if not VP.IsActive() or not A.IsOpen() then return false, "Открой аукцион" end
+  if A.posting then
+    local age = (GetTime and GetTime() or 0) - (A.posting.at or 0)
+    if age >= 0 and age < 15 then
+      return false, "Выставляю " .. tostring(A.posting.stacks or 1) .. " лот(ов)"
+    end
+    A.posting = nil
+  end
   if not PickupContainerItem or not ClickAuctionSellItemButton or not StartAuction then
     return false, "Аукцион не поддерживает выставление предметов"
   end
@@ -1076,8 +1091,18 @@ function A.PostOne(prof, st)
     local _, _, c, _, _, _, _, sc, tc = VP.Safe(GetAuctionSellItemInfo)
     sellCount, stackCount, totalCount = tonumber(c), tonumber(sc), tonumber(tc)
   end
-  local available = totalCount or sellCount or st.count
-  local maxStack = stackCount or VP.Space and VP.Space.StackSize(st.id) or st.count
+  -- Never post more than the surplus count (totalCount includes items the route still needs).
+  local maxAllowed = st.sell or st.count
+  if VP.plan and VP.Sell and VP.Sell.Surplus then
+    local ah = VP.Sell.Surplus(VP.plan)
+    local sum = 0
+    for _, o in ipairs(ah) do
+      if o.id == st.id and not o.partial then sum = sum + (o.sell or o.count or 0) end
+    end
+    if sum > 0 then maxAllowed = sum end
+  end
+  local available = math.min(totalCount or sellCount or st.count, maxAllowed)
+  local maxStack = stackCount or (VP.Space and VP.Space.StackSize(st.id)) or st.count
   if not maxStack or maxStack < 1 then maxStack = st.count end
   -- Unknown stack size must not turn a material stack into single items.
   if maxStack <= 1 and (sellCount or st.count or 1) > 1 then
@@ -1096,7 +1121,8 @@ function A.PostOne(prof, st)
   if bid > buyout then bid = buyout end
   local deposit = 0
   if CalculateAuctionDeposit then
-    deposit = tonumber((VP.Safe(CalculateAuctionDeposit, 2, stackSize, numStacks))) or 0
+    -- WotLK 3.3.5a signature: CalculateAuctionDeposit(runTime, totalCount)
+    deposit = tonumber((VP.Safe(CalculateAuctionDeposit, 2, stackSize * numStacks))) or 0
   end
   if GetMoney and GetMoney() < deposit then
     ClickAuctionSellItemButton()
@@ -1104,13 +1130,6 @@ function A.PostOne(prof, st)
     return false, "Не хватает денег на залог " .. VP.Money(deposit)
   end
   -- 24 hours. WotLK 3.3.5 also accepts stack size and number of stacks.
-  if A.posting then
-    local age = (GetTime and GetTime() or 0) - (A.posting.at or 0)
-    if age >= 0 and age < 15 then
-      return false, "Выставляю " .. tostring(A.posting.stacks or 1) .. " лот(ов)"
-    end
-    A.posting = nil
-  end
   StartAuction(bid, buyout, 2, stackSize, numStacks)
   if numStacks > 1 then
     A.posting = { id = st.id, stacks = numStacks, at = GetTime and GetTime() or 0 }
@@ -1119,6 +1138,7 @@ function A.PostOne(prof, st)
   local db = VP.InitDB()
   db.ahPosted = db.ahPosted or {}
   db.ahPosted[#db.ahPosted + 1] = { id = st.id, count = postedCount, buyout = buyout, at = time and time() or 0 }
+  while #db.ahPosted > 50 do table.remove(db.ahPosted, 1) end
   A.status = "Выставлено: " .. st.name .. " x" .. postedCount .. " за " .. VP.Money(buyout) .. " (" .. VP.Money(unit) .. "/шт), 24 ч"
   log("posted " .. st.name .. " x" .. postedCount .. " stacks=" .. tostring(numStacks) .. " buyout=" .. tostring(buyout))
   -- Keep the scan so the same item is not rescanned within 60 seconds.

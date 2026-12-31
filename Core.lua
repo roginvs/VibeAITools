@@ -7,7 +7,7 @@ local VP = {}
 _G.VibeProf = VP
 
 VP.name = ADDON_NAME
-VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.6.3"
+VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.6.4"
 VP.professions = {}   -- data modules register here (Data_JC.lua, later others)
 VP.profOrder = {}
 
@@ -360,17 +360,19 @@ end
 
 function VP.Money(copper)
   copper = math.floor(tonumber(copper) or 0)
+  local sign = copper < 0 and "-" or ""
+  copper = math.abs(copper)
   local g = math.floor(copper / 10000)
   local s = math.floor((copper % 10000) / 100)
   local c = copper % 100
   if g > 0 then
-    if s > 0 then return string.format("%dз %dс", g, s) end
-    return string.format("%dз", g)
+    if s > 0 then return string.format("%s%dз %dс", sign, g, s) end
+    return string.format("%s%dз", sign, g)
   elseif s > 0 then
-    if c > 0 then return string.format("%dс %dм", s, c) end
-    return string.format("%dс", s)
+    if c > 0 then return string.format("%s%dс %dм", sign, s, c) end
+    return string.format("%s%dс", sign, s)
   end
-  return string.format("%dм", c)
+  return string.format("%s%dм", sign, c)
 end
 
 -- State: dormant in raid/party instances, paused in combat -------------------

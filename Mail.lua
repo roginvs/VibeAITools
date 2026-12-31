@@ -824,6 +824,12 @@ function M.OpenAllStep()
   if not VP.IsActive() then stopOpenAll("inactive"); return end
 
   if st.pending then
+    if M.bagsFull and st.pending.kind == "item" then
+      st.pending = nil
+      st.pendingAge = 0
+    end
+  end
+  if st.pending then
     -- Wait until the inbox shows that the take happened.
     local h = header(st.pending.mail)
     local stillThere
@@ -1005,11 +1011,28 @@ VP.On("BAG_UPDATE", function(_, bag)
   if not bag or (bag >= 0 and bag <= (NUM_BAG_SLOTS or 4)) then M.OnBagUpdate() end
 end)
 
+local function isAuctionFailMessage(msg)
+  for _, key in ipairs(FAIL_KEYS) do
+    local s = _G[key]
+    if type(s) == "string" and s ~= "" and msg == s then return true end
+  end
+  for _, s in ipairs(FAIL_TEXT) do
+    if msg == s then return true end
+  end
+  return false
+end
+
 VP.On("UI_ERROR_MESSAGE", function(_, msg)
   if type(msg) ~= "string" then return end
   if VP.Debug then VP.Debug.Add("ошибка игры: " .. msg) end
   VP.lastGameError = msg
   VP.lastGameErrorAt = GetTime and GetTime() or 0
+  if not VP.InGroupInstance() and isAuctionFailMessage(msg) then
+    local d = db()
+    if #(d.mailPending or {}) > 0 then
+      failPending(1, msg)
+    end
+  end
   local full = _G.ERR_INV_FULL
   if (type(full) == "string" and msg == full) or msg == "Инвентарь полон." or msg == "Inventory is full." then
     M.bagsFull = true

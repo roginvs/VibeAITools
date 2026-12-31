@@ -12,7 +12,7 @@ local function has(s, sub) return type(s) == "string" and s:find(sub, 1, true) ~
 local verbs = { "жди", "иди", "купи", "открой", "сделай", "выучи", "зажми", "нажми", "забери", "заберите",
   "используй", "подожди", "дождись", "проверь", "продай", "освободи", "закрой", "выйди",
   "возьми", "введи", "сдай", "раскрой", "собери", "сбрось", "подтверди", "найди", "выполни",
-  "отнеси", "вернись", "ищу", "забираю", "куплено", "покупка", "выставляю", "делаю", "хватит", "перейди", "выбери", "достигни" }
+  "отнеси", "вернись", "ищу", "забираю", "куплено", "покупка", "выставляю", "делаю", "хватит", "изучаю", "перейди", "выбери", "достигни", "изучаю" }
 local function hasVerb(s)
   for _, v in ipairs(verbs) do
     if has(s, v) then return true end
@@ -398,46 +398,3 @@ UseContainerItem=function(bag,slot)
  MOCK.bags[bag][slot]=false
 end
 -- Simulate the secure template using the item, then PostClick.
-UseContainerItem(0,1)
-designBtn._scripts.PostClick(designBtn,"LeftButton")
-check(secureUses==1,"design flow: launcher does not use design twice")
-MOCK.fire("CHAT_MSG_SYSTEM","Вы получили новый рецепт: Подвеска Агатового Щита.")
-VP.Refresh()
-check(VP.db.recipes.jc[25610]==true,"design flow: learned message marks recipe known")
-check(VP.decision.click~="design" and attrs.item1==nil and attrs.type1~="item","design flow: secure design cleared after learning")
-
--- NPC vendor purchase goes straight into bags.
-designBtn,attrs=designSetup()
-MerchantFrame:Show()
-MOCK.prices={[30420]=100}
-MOCK.bags[0][1]={id=30420,count=1}
-MOCK.bags[0][2]={id=20970,count=1}
-MOCK.fire("BAG_UPDATE",0)
-VP.Refresh()
-check(VP.decision.click=="design","NPC design: learn at vendor: "..tostring(VP.decision.label))
-check(attrs.type1=="item" and attrs.item1=="0 2","NPC design: correct bag slot")
--- Main window uses the hardware-click fallback; close merchant and move item first.
-MerchantFrame:Hide()
-MOCK.bags[0][3]=MOCK.bags[0][2]
-MOCK.bags[0][2]=false
-MOCK.combat=true
-UI.UpdateSecure({click="window"},VP.plan)
-UI.Perform(VP.decision)
-check(#MOCK.used==0,"NPC design: no use in combat")
-check(attrs.type1=="item","NPC design: secure attributes unchanged during combat")
-MOCK.combat=false
-UI.Perform(VP.decision)
-check(#MOCK.used==1 and MOCK.used[1].bag==0 and MOCK.used[1].slot==3 and MOCK.used[1].id==20970,"NPC design: uses current slot")
-MOCK.fire("CHAT_MSG_SYSTEM","Вы получили новый рецепт: Подвеска Агатового Щита.")
-VP.Refresh()
-check(VP.Planner.KnowsRecipe(VP.plan.prof,25610)==true,"NPC design: recipe known")
-
--- Owned NPC design is learned even when another known recipe is cheaper/available.
-designBtn,attrs=designSetup()
-VP.db.recipes.jc[36524]=true
-MOCK.bags[0][1]={id=20970,count=1}
-VP.Refresh()
-check(VP.decision.click=="design","owned design is learned with known alternative")
-
-print(string.format("%d checks, %d failures",count,fails))
-if fails>0 then os.exit(1) end

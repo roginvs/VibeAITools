@@ -124,7 +124,7 @@ end
 -- materials that are better sold to the vendor.
 function S.VendorList(plan)
   local list, items, value, stacks = S.BuildList(plan)
-  local ah = S.Surplus(plan)
+  local ah, vend = S.Surplus(plan)
   local ahSlots = {}
   for _, st in ipairs(ah) do ahSlots[st.bag .. ":" .. st.slot] = true end
   local out = {}
@@ -149,7 +149,6 @@ function S.VendorList(plan)
       for _, sl in ipairs(keep.slots) do if not sl.locked then stacks = stacks + 1 end end
     end
   end
-  local _, vend = S.Surplus(plan)
   local products = S.Products(plan.prof)
   for _, st in ipairs(vend) do
     if st.where == "vendor" and not products[st.id] and st.vendor > 0 then
