@@ -30,12 +30,12 @@ end
 
 local function backdrop(f, alpha)
   f:SetBackdrop({
-    bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+    bgFile = "Interface\\ChatFrame\\ChatFrameBackground",
     edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
     tile = true, tileSize = 16, edgeSize = 12,
     insets = { left = 3, right = 3, top = 3, bottom = 3 },
   })
-  f:SetBackdropColor(0, 0, 0, alpha or 0.9)
+  f:SetBackdropColor(0.05, 0.05, 0.07, alpha or 0.97)
 end
 
 -- Decision ------------------------------------------------------------------
