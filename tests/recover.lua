@@ -40,8 +40,9 @@ left()
 check(#MOCK.bids == 1, "purchase placed")
 MOCK.money = 78000000 - 400000
 MOCK.fire("PLAYER_MONEY")
+MOCK.fire("CHAT_MSG_SYSTEM", "Вы выиграли торги по предмету Камень теней.")
 VP.Refresh()
-check(M.TransitPending()[1210] == 20, "gold decrease confirms mail purchase")
+check(M.TransitPending()[1210] == 20, "CHAT_MSG_SYSTEM confirms mail purchase")
 check(M.TransitPending()[1210] == 20, "purchase stays in transit until mailbox scan")
 
 -- Failed bid adds nothing
@@ -52,13 +53,12 @@ MOCK.fire("CHAT_MSG_SYSTEM", "Этот предмет уже продан.")
 check((VP.db.mail[1210] or 0) == 0, "failed bid adds nothing")
 check(#VP.db.mailPending == 0, "failed bid clears pending")
 
--- Unconfirmed pending stops blocking after timeout but can still confirm later
+-- Unconfirmed pending stops blocking and is dropped after timeout (no phantom transit)
 M.BeginPurchase(1210, { name = "Камень теней", count = 5, buyout = 100000 })
 check(M.HasPending(), "pending blocks briefly")
 clock = clock + 11
 check(not M.HasPending(), "pending stops blocking after timeout")
-MOCK.fire("CHAT_MSG_SYSTEM", "Вы выиграли торги по предмету Камень теней")
-check((M.TransitPending()[1210] or 0) >= 5, "late confirmation still recorded")
+check(#VP.db.mailPending == 0, "unconfirmed pending dropped after timeout")
 
 -- Estimate expiry: unconfirmed 2h, confirmed 30d
 VP.db.mailBuys = { { id = 1210, count = 8, at = wall, state = "transit" } }
@@ -67,12 +67,12 @@ M.ExpireEstimates()
 check((M.TransitPending()[1210] or 0) == 0, "unmatched record expires after 2 hours")
 
 VP.db.mailBuys = { { id = 1210, count = 8, at = wall, state = "transit" } }
-wall = wall + 3600
+wall = wall + 300
 M.ExpireEstimates()
-check((M.TransitPending()[1210] or 0) == 8, "unmatched record kept before 2 hours")
-wall = wall + 2 * 3600
+check((M.TransitPending()[1210] or 0) == 8, "unmatched record kept before 10 min")
+wall = wall + 600
 M.ExpireEstimates()
-check((M.TransitPending()[1210] or 0) == 0, "unmatched record expires after 2 hours")
+check((M.TransitPending()[1210] or 0) == 0, "unmatched record expires after 10 min")
 
 -- Deleted mail: inbox scan replaces estimate
 VP.db.mail = { [1210] = 32 }

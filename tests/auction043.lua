@@ -202,7 +202,7 @@ end
 check(total == 54, "50 bars needed, 6-bar lots: bought " .. total)
 check((VP.Mail.TransitPending()[BAR] or 0) == 54, "transit records every purchased bar")
 
--- Unconfirmed bid also counts toward the need after its short blocking timeout.
+-- Unconfirmed bid stops blocking and is dropped after timeout (no phantom transit).
 setup({ bags = 70, size = 10, unit = 1 })
 search()
 UI.Perform(stale())
@@ -210,7 +210,7 @@ check(#MOCK.bids == 1, "first unconfirmed bid")
 advance(11)
 search()
 A.Buy(VP.professions.jc, 10)
-check(#MOCK.bids == 1, "unconfirmed bid prevents duplicate purchase: " .. #MOCK.bids)
+check(#MOCK.bids == 2, "timed out unconfirmed bid is dropped and allows retry: " .. #MOCK.bids)
 
 -- Re-entrant call from inside PlaceAuctionBid.
 setup({ size = 10, unit = 1 })

@@ -31,6 +31,7 @@ left()
 check(#MOCK.bids == 1, "purchase placed")
 MOCK.money = MOCK.money - 640000
 MOCK.fire("PLAYER_MONEY")
+MOCK.fire("CHAT_MSG_SYSTEM", "Вы выиграли торги за Камень теней.")
 VP.Refresh()
 check(M.TransitPending()[1210] == 32, "confirmed purchase is in transit: " .. tostring(M.TransitPending()[1210]))
 

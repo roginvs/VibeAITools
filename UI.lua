@@ -950,6 +950,50 @@ function UI.SellDecision(d, plan)
   return postDecision(d, plan) or afterPosting(d, plan)
 end
 
+-- When the primary decision requires going elsewhere (d.click == "window"),
+-- pick the first doable action at the currently open place (main or optional).
+function UI.LocalDecision(d, plan)
+  if not d or not plan or d.click ~= "window" then return d end
+  if d.space or d.useDesign or d.waitSell or d.designLocked then return d end
+  if plan.state ~= "level" or plan.rankNeeded then return d end
+
+  local prof = plan.prof
+  local C = VP.Craft
+
+  if C.TrainerOpen() then
+    local i, label = C.NextTrainerService(plan)
+    if i then
+      return {
+        click = "learn",
+        label = "ЛКМ: выучить " .. tostring(label),
+        todo = "Выучи " .. tostring(label) .. ".",
+      }
+    end
+  end
+
+  if C.TradeSkillOpen(prof) and not d.needsRecipe then
+    local spell, needed = C.TargetRecipe(plan)
+    local recipe = spell and prof.recipes[spell]
+    if recipe and (needed or 0) > 0 and not UI.MissingMaterial(plan, recipe) then
+      local idx = C.FindRecipe(spell)
+      if idx then
+        return {
+          click = "craft",
+          label = "ЛКМ: сделать " .. recipe.name .. " x" .. tostring(needed),
+          todo = "Сделай " .. recipe.name .. " x" .. tostring(needed) .. ".",
+        }
+      end
+    end
+  end
+
+  if VP.Auction.IsOpen() and not (VP.Mail and VP.Mail.HasPending and VP.Mail.HasPending()) then
+    local buy = UI.NextBuy(plan)
+    if buy then return ahDecision(plan, buy) end
+  end
+
+  return d
+end
+
 -- Mark decisions whose left click should open the Jewelcrafting window.
 function UI.MarkOpenJC(d, plan)
   if not d or not plan then return d end
@@ -1378,6 +1422,7 @@ function VP.Refresh()
   VP.Auction.CheckTimeout()
   d = UI.MailDecision(d, plan)
   d = UI.SellDecision(d, plan)
+  d = UI.LocalDecision(d, plan)
   d = UI.MarkOpenJC(d, plan)
   d = UI.SpaceDecision(d, plan)
   local splitting = VP.Sell.SplitStatus and VP.Sell.SplitStatus()
@@ -2846,6 +2891,10 @@ function UI.UpdateWindow(d, plan)
       f.rebuy:Hide()
     end
   end
+  if f.clearTransit then
+    local hasTransit = next(plan.transit or {}) ~= nil or #(VP.InitDB().mailPending or {}) > 0
+    if hasTransit then f.clearTransit:Show() else f.clearTransit:Hide() end
+  end
   if f.mailStop then
     if VP.Mail and VP.Mail.OpenAllRunning() then f.mailStop:Show() else f.mailStop:Hide() end
   end
@@ -3541,6 +3590,16 @@ function UI.CreateOptions(f)
   rebuy:Hide()
   f.rebuy = rebuy
   tip(rebuy, "Письма нет", "Если купленное письмо так и не пришло, перестать учитывать его. Сначала проверь почту.")
+  local clearTransit = makeButton(box, "Очистить почту в пути", 190, BH)
+  clearTransit:SetPoint("TOPLEFT", box, "TOPLEFT", 222, -130)
+  clearTransit:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    if VP.Mail and VP.Mail.ClearTransit then VP.Mail.ClearTransit() end
+    VP.Refresh()
+  end)
+  clearTransit:Hide()
+  f.clearTransit = clearTransit
+  tip(clearTransit, "Очистить почту в пути", "Убрать все записи о покупках в пути, если письма не пришли или уже забраны.")
   local reauth = makeButton(box, "Разрешить закупку заново", 210, BH)
   reauth:SetPoint("TOPLEFT", box, "TOPLEFT", 222, -130)
   reauth:SetScript("OnClick", function()
@@ -3804,9 +3863,9 @@ function UI.LayoutOptions(f)
   y = y + 22 + 5
   UI.Place(f.capInfo, box, 0, y, UI.INNER)
   y = y + 14
-  if f.rebuy:IsShown() or f.bulkReauth:IsShown() then
+  if f.rebuy:IsShown() or (f.clearTransit and f.clearTransit:IsShown()) or f.bulkReauth:IsShown() then
     y = y + 6
-    y = UI.FlowButtons(box, { f.rebuy, f.bulkReauth }, y)
+    y = UI.FlowButtons(box, { f.rebuy, f.clearTransit, f.bulkReauth }, y)
   end
   finish(2)
 

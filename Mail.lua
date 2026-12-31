@@ -9,8 +9,8 @@ VP.Mail = M
 
 M.open = false
 M.PENDING_TIMEOUT = 10          -- seconds before an unconfirmed bid stops blocking clicks
-M.PENDING_KEEP = 2 * 3600       -- seconds to accept a late confirmation
-M.ESTIMATE_TTL = 2 * 3600       -- unconfirmed estimate
+M.PENDING_KEEP = 10 * 60        -- seconds to accept a late confirmation
+M.ESTIMATE_TTL = 10 * 60        -- unconfirmed estimate
 M.CONFIRMED_TTL = 30 * 86400    -- confirmed purchase, mail expiry
 M.TRANSIT_TIMEOUT = 5           -- seconds to wait for bags after an attachment leaves the inbox
 
@@ -67,7 +67,8 @@ local function meta(d, id)
   return m
 end
 
-M.TRANSIT_TTL = 2 * 3600
+M.TRANSIT_TTL = 10 * 60         -- AH won mail arrives almost immediately; auto-expire stale records
+M.ARRIVAL_GRACE = 45            -- seconds before an open full mailbox drops absent transit records
 M.GONE_GRACE = 8
 
 local function records(d)
@@ -169,8 +170,10 @@ function M.FormatRemaining(sec)
   sec = math.max(0, math.floor(tonumber(sec) or 0))
   local h = math.floor(sec / 3600)
   local m = math.floor((sec % 3600) / 60)
+  local s = sec % 60
   if h > 0 then return string.format("%dч %dм", h, m) end
-  return string.format("%dм", m)
+  if m > 0 then return string.format("%dм", m) end
+  return string.format("%dс", s)
 end
 
 function M.Counts()
@@ -296,26 +299,21 @@ local function pendingAge(p)
   return M.PENDING_TIMEOUT + 1
 end
 
--- After the confirmation window, an unconfirmed bid is treated as bought
--- and recorded as in transit. The same key prevents a later confirmation
--- from counting the purchase twice.
+-- After the confirmation window, an unconfirmed bid is dropped rather than
+-- assumed bought. Only CHAT_MSG_SYSTEM auction-won messages record transit.
 function M.SettlePending()
   local d = db()
   M.Expire()
   local i = 1
-  local moved = false
   while i <= #d.mailPending do
     local p = d.mailPending[i]
     if pendingAge(p) > M.PENDING_TIMEOUT then
-      table.remove(d.mailPending, i)
-      M.AddRecord(p.id, p.count, p.key or (tostring(p.id) .. ":" .. tostring(p.at) .. ":" .. tostring(p.buyout) .. ":" .. tostring(p.count)))
-      if VP.Debug then VP.Debug.Add("purchase assumed in transit after timeout: " .. tostring(p.name) .. " x" .. tostring(p.count)) end
-      moved = true
+      if VP.Debug then VP.Debug.Add("purchase unconfirmed after timeout (dropped): " .. tostring(p.name) .. " x" .. tostring(p.count)) end
+      failPending(i, "нет подтверждения")
     else
       i = i + 1
     end
   end
-  if moved then VP.RequestUpdate() end
 end
 
 -- Remaining seconds before pending bids stop blocking clicks (0 if none).
@@ -352,6 +350,25 @@ function M.ForgetMissing(id)
   return count
 end
 
+-- Clear all in-transit and pending purchase records (from the options menu).
+function M.ClearTransit()
+  local d = db()
+  local count = 0
+  for _, list in ipairs({ records(d), d.mailPending }) do
+    for i = #list, 1, -1 do
+      local r = list[i]
+      if r.state ~= "inbox" then
+        count = count + (tonumber(r.count) or 0)
+        table.remove(list, i)
+      end
+    end
+  end
+  M.buyOverride = nil
+  if VP.Debug then VP.Debug.Add("transit cleared by user: " .. tostring(count)) end
+  VP.RequestUpdate()
+  return count
+end
+
 -- Pending blocks another purchase only for a few seconds.
 function M.HasPending()
   return M.PendingRemaining() > 0
@@ -381,7 +398,8 @@ function M.OnSystemMessage(msg)
     if p then patterns[#patterns + 1] = p end
   end
   patterns[#patterns + 1] = "^Вы выиграли торги по предмету (.-)%.?$"
-  patterns[#patterns + 1] = "^You won an auction for (.-)$"
+  patterns[#patterns + 1] = "^Вы выиграли торги за (.-)%.?$"
+  patterns[#patterns + 1] = "^You won an auction for (.-)%.?$"
   for _, pat in ipairs(patterns) do
     local won = msg:match(pat)
     if won then
@@ -411,22 +429,10 @@ function M.OnSystemMessage(msg)
   end
 end
 
+-- Money changes alone do not prove an auction was won (bids or unrelated spends
+-- can match the buyout amount). Transit is recorded only on CHAT_MSG_SYSTEM.
 function M.OnMoney()
-  local d = db()
   M.Expire()
-  local money = VP.Safe(GetMoney)
-  if type(money) ~= "number" then return end
-  for i, p in ipairs(d.mailPending) do
-    if type(p.money) == "number" and type(p.buyout) == "number" and p.money - money == p.buyout then
-      confirm(i)
-      for j = i, #d.mailPending do
-        if d.mailPending[j].money == p.money then
-          d.mailPending[j].money = money
-        end
-      end
-      return
-    end
-  end
 end
 
 -- Refresh the UI when a pending bid stops blocking. Only runs while pending.
@@ -506,8 +512,8 @@ function M.ReadInbox()
 end
 
 -- Match confirmed purchase records against auction-won mails in the inbox.
--- Records that have not arrived stay in transit. A scan never drops them
--- just because the mail is not there yet.
+-- When the mailbox is fully read, stale transit records whose expected arrival
+-- time has passed without appearing in the inbox are dropped and logged.
 function M.ScanInbox()
   if not VP.IsActive() or not M.IsOpen() then return false end
   M.MigrateRecords()
@@ -517,7 +523,11 @@ function M.ScanInbox()
   local inbox = M.ReadInbox()
   local bags = bagCounts()
   local prevBags = M.bagsAtScan or bags
-  local now = clock()
+  local nowWall = wall()
+  local shownCount, totalCount = VP.Safe(GetInboxNumItems)
+  shownCount = tonumber(shownCount) or 0
+  totalCount = tonumber(totalCount) or shownCount
+  local fullInbox = (M.inboxLoaded == true) and (shownCount >= totalCount)
 
   local byId = {}
   for _, r in ipairs(list) do
@@ -563,6 +573,37 @@ function M.ScanInbox()
         left = left - r.count
         r.state = "inbox"
         r.goneAt = nil
+      end
+    end
+
+    -- Reconcile transit records taken directly into bags (e.g. manual or Postal).
+    local gained = (bags[id] or 0) - (prevBags[id] or 0)
+    if gained > 0 then
+      for _, r in ipairs(recs) do
+        if gained <= 0 then break end
+        if not r.remove and r.state ~= "inbox" and r.count <= gained then
+          r.remove = true
+          gained = gained - r.count
+          if VP.Debug then
+            VP.Debug.Add("transit reconciled (received into bags at mailbox): id=" .. tostring(r.id) .. " x" .. tostring(r.count))
+          end
+        end
+      end
+    end
+
+    -- If the mailbox is fully loaded and an expected transit item is absent
+    -- after the arrival grace window, drop the phantom/already-taken record.
+    if fullInbox then
+      for _, r in ipairs(recs) do
+        if not r.remove and r.state ~= "inbox" then
+          local age = nowWall - (tonumber(r.at) or nowWall)
+          if age >= M.ARRIVAL_GRACE then
+            r.remove = true
+            if VP.Debug then
+              VP.Debug.Add("transit reconciled (absent from full mailbox after " .. tostring(age) .. "s): id=" .. tostring(r.id) .. " x" .. tostring(r.count))
+            end
+          end
+        end
       end
     end
   end

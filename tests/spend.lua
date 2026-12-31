@@ -22,6 +22,7 @@ local function totals() return SP.Totals() end
 VP.Mail.BeginPurchase(1210, { name = "Камень теней", count = 20, buyout = 400000 })
 MOCK.money = MOCK.money - 400000
 MOCK.fire("PLAYER_MONEY")
+MOCK.fire("CHAT_MSG_SYSTEM", "Вы выиграли торги по предмету Камень теней.")
 check(totals().purchases == 400000, "confirmed AH purchase counted: " .. totals().purchases)
 
 VP.Mail.BeginPurchase(1210, { name = "Камень теней", count = 5, buyout = 100000 })
