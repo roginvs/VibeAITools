@@ -145,21 +145,7 @@ end
 -- Prices (Auctionator 3.3.5 price database: name -> copper per unit) -----------
 
 function P.Price(prof, id)
-  local db = _G.AUCTIONATOR_PRICE_DATABASE
-  if type(db) ~= "table" then return nil end
-  local name = P.ItemName(prof, id)
-  local realm = VP.Safe(GetRealmName) or ""
-  local faction = VP.Safe(UnitFactionGroup, "player") or ""
-  local keys = { realm .. "_" .. faction, realm }
-  for _, k in ipairs(keys) do
-    local t = db[k]
-    if type(t) == "table" and type(t[name]) == "number" and t[name] > 0 then return t[name] end
-  end
-  -- Unknown key layout: look through sub-tables.
-  for _, t in pairs(db) do
-    if type(t) == "table" and type(t[name]) == "number" and t[name] > 0 then return t[name] end
-  end
-  return nil
+  return VP.Prices.ByID(prof, id)
 end
 
 -- Known recipes -------------------------------------------------------------

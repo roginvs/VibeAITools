@@ -80,33 +80,20 @@ local function median(values)
 end
 
 local function realmKeys()
-  local realm = VP.Safe(GetRealmName) or ""
-  local faction = VP.Safe(UnitFactionGroup, "player") or ""
-  return { realm .. "_" .. faction, realm }
+  return VP.Prices.RealmKeys()
 end
 
 -- Median of Auctionator mean-price samples (up to 15 recent full scans).
 function A.HistoryMedian(prof, itemID)
-  local db = _G.AUCTIONATOR_MEAN_PRICE_DATABASE
-  if type(db) ~= "table" then return nil, 0 end
   local name = VP.Planner.ItemName(prof, itemID)
-  local samples
-  for _, k in ipairs(realmKeys()) do
-    local t = db[k]
-    if type(t) == "table" and type(t[name]) == "table" then samples = t[name]; break end
-  end
-  if not samples then
-    for _, t in pairs(db) do
-      if type(t) == "table" and type(t[name]) == "table" then samples = t[name]; break end
-    end
-  end
+  local samples = VP.Prices.MeanSamples(name)
   if not samples then return nil, 0 end
   local values = {}
   for _, v in ipairs(samples) do
     v = tonumber(v)
     if v and v > 0 then values[#values + 1] = v end
   end
-  return median(values), #values
+  return VP.Prices.Median(values), #values
 end
 
 -- Unit price at which the needed quantity (or 25% of listed quantity) can be bought.

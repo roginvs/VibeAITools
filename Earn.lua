@@ -66,50 +66,18 @@ function E.ItemName(prof, id)
 end
 
 local function priceByName(name)
-  local pdb = _G.AUCTIONATOR_PRICE_DATABASE
-  if type(pdb) ~= "table" then return nil end
-  local realm = VP.Safe(GetRealmName) or ""
-  local faction = VP.Safe(UnitFactionGroup, "player") or ""
-  for _, k in ipairs({ realm .. "_" .. faction, realm }) do
-    local t = pdb[k]
-    if type(t) == "table" and type(t[name]) == "number" and t[name] > 0 then return t[name] end
-  end
-  for _, t in pairs(pdb) do
-    if type(t) == "table" and type(t[name]) == "number" and t[name] > 0 then return t[name] end
-  end
-  return nil
-end
-
-local function median(values)
-  if #values == 0 then return nil end
-  table.sort(values)
-  local n = #values
-  if n % 2 == 1 then return values[(n + 1) / 2] end
-  return (values[n / 2] + values[n / 2 + 1]) / 2
+  return VP.Prices.ByName(name)
 end
 
 local function historyByName(name)
-  local hdb = _G.AUCTIONATOR_MEAN_PRICE_DATABASE
-  if type(hdb) ~= "table" then return nil end
-  local realm = VP.Safe(GetRealmName) or ""
-  local faction = VP.Safe(UnitFactionGroup, "player") or ""
-  local samples
-  for _, k in ipairs({ realm .. "_" .. faction, realm }) do
-    local t = hdb[k]
-    if type(t) == "table" and type(t[name]) == "table" then samples = t[name]; break end
-  end
-  if not samples then
-    for _, t in pairs(hdb) do
-      if type(t) == "table" and type(t[name]) == "table" then samples = t[name]; break end
-    end
-  end
+  local samples = VP.Prices.MeanSamples(name)
   if not samples then return nil end
   local values = {}
   for _, v in ipairs(samples) do
     v = tonumber(v)
     if v and v > 0 then values[#values + 1] = v end
   end
-  return median(values)
+  return VP.Prices.Median(values)
 end
 
 -- Market reference per unit: Auctionator median of recent scans, else current Auctionator price.
@@ -315,19 +283,9 @@ function E.Need(prof, itemID)
 end
 
 local function findTradeIndex(spell)
-  local n = tonumber((VP.Safe(GetNumTradeSkills))) or 0
-  for i = 1, n do
-    local _, kind = VP.Safe(GetTradeSkillInfo, i)
-    if kind ~= "header" then
-      local link = VP.Safe(GetTradeSkillRecipeLink, i)
-      local s = type(link) == "string" and (tonumber((link:match("enchant:(%d+)"))) or tonumber((link:match("spell:(%d+)"))))
-      if s == spell then
-        local _, _, available = VP.Safe(GetTradeSkillInfo, i)
-        return i, tonumber(available) or 0
-      end
-    end
-  end
-  return nil
+  local i, _, available = VP.Trade.FindSpell(spell)
+  if not i then return nil end
+  return i, available or 0
 end
 
 -- Craft one planned cut. Called from the click handler.
