@@ -164,37 +164,7 @@ end
 
 -- Known recipes -------------------------------------------------------------
 
--- Cache recipes visible in the open trade skill window.
-function P.CacheTradeSkill(prof)
-  if not TradeSkillFrame or not TradeSkillFrame:IsShown() then return end
-  if VP.Safe(IsTradeSkillLinked) then return end
-  local line = VP.Safe(GetTradeSkillLine)
-  if line and not prof.skillNames[line] then return end
-  local db = VP.InitDB()
-  db.recipes[prof.key] = db.recipes[prof.key] or {}
-  local cache = db.recipes[prof.key]
-  local n = VP.Safe(GetNumTradeSkills) or 0
-  for i = 1, n do
-    local _, skillType = VP.Safe(GetTradeSkillInfo, i)
-    if skillType ~= "header" and skillType ~= "subheader" then
-      local link = VP.Safe(GetTradeSkillRecipeLink, i)
-      local spell = type(link) == "string" and (tonumber((link:match("enchant:(%d+)"))) or tonumber((link:match("spell:(%d+)"))))
-      if spell then cache[spell] = true end
-    end
-  end
-end
-
--- true / false / nil (unknown)
-function P.KnowsRecipe(prof, spell)
-  if VP.Safe(IsSpellKnown, spell) then return true end
-  local db = VP.InitDB()
-  local cache = db.recipes[prof.key]
-  if cache and cache[spell] then return true end
-  -- Recipes learned automatically with the profession are known.
-  local r = prof.recipes[spell]
-  if r and r.source == "auto" then return true end
-  return nil
-end
+-- Known recipes: P.CacheTradeSkill and P.KnowsRecipe are defined once, in Recipes.lua.
 
 -- Difficulty colour ---------------------------------------------------------
 

@@ -1112,7 +1112,7 @@ function UI.RankReminder(plan)
   return "На навыке " .. r.req .. " иди " .. prof.trainerText .. ": выучи " .. r.name .. ", чтобы поднять предел с " .. plan.maxRank .. " до " .. r.max
 end
 
-function UI.NextActions(d, plan)
+function UI.NextActionsBase(d, plan)
   if not plan then return {} end
   local prof, P = plan.prof, VP.Planner
   local out = {}
@@ -1197,7 +1197,7 @@ function UI.NextActions(d, plan)
 end
 
 
-local previousNextActions = UI.NextActions
+local previousNextActions = UI.NextActionsBase
 function UI.NextActions(d, plan)
   if not plan or not plan.prof then return {} end
   local P = VP.Planner
