@@ -19,5 +19,9 @@ Recipes.lua
 Sell.lua
 Spend.lua
 Space.lua
+Decision.lua
+Text.lua
+Actions.lua
 UI.lua
+Options.lua
 Tooltip.lua

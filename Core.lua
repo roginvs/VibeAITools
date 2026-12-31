@@ -10,6 +10,7 @@ VP.name = ADDON_NAME
 VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.7.0"
 VP.professions = {}   -- data modules register here (Data_JC.lua, later others)
 VP.profOrder = {}
+VP.UI = VP.UI or {}   -- filled by Decision/Text/Actions/UI/Options/Tooltip
 
 local PREFIX = "|cffffb347VibeProf|r: "
 
