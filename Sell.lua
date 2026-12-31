@@ -406,6 +406,7 @@ end
 -- materials that are better sold to the vendor.
 function S.VendorList(plan)
   local list, items, value, stacks = S.BuildList(plan)
+  if VP.SellRules and VP.SellRules.Filter then list = VP.SellRules.Filter(list, true) end
   local ah, vend = S.Surplus(plan)
   local ahSlots = {}
   for _, st in ipairs(ah) do ahSlots[st.bag .. ":" .. st.slot] = true end
@@ -721,6 +722,7 @@ function S.AllAHStacks(plan)
     end
   end
 
+  if VP.SellRules and VP.SellRules.Filter then out = VP.SellRules.Filter(out) end
   return out
 end
 
@@ -993,5 +995,9 @@ function S.Surplus(plan)
   end
   table.sort(ah, byId)
   table.sort(vendor, byId)
+  if VP.SellRules and VP.SellRules.Filter then
+    ah = VP.SellRules.Filter(ah)
+    vendor = VP.SellRules.Filter(vendor, true)
+  end
   return ah, vendor
 end

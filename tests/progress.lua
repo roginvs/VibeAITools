@@ -303,6 +303,7 @@ TradeSkillFrame:Hide()
 -- Vendor tooltip
 MOCK.prices = { [25439] = 50 }
 MOCK.bags[0][#MOCK.bags[0] + 1] = { id = 25439, count = 4 }
+VP.db.recipes.jc[32179] = true -- 0.11.2: leveling sells only products the character can craft
 MerchantFrame = MOCK.newRegion("frame", "MerchantFrame")
 VP.Refresh()
 t = tipText()

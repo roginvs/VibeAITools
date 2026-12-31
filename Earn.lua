@@ -638,6 +638,7 @@ function E.SaleStacks(plan, ah)
       seen[s.bag .. ":" .. s.slot] = true
     end
   end
+  if VP.SellRules and VP.SellRules.Filter then ah = VP.SellRules.Filter(ah) end
   return ah
 end
 

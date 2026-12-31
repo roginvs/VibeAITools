@@ -928,7 +928,7 @@ local function postDecision(d, plan)
       lots = ", " .. n .. " " .. VP.Plural(n, "лот", "лота", "лотов")
     end
     return { click = "post", sell = st,
-      label = "ЛКМ: выставить " .. st.name .. " x" .. n .. " за " .. VP.Money(buyout) .. " (" .. VP.Money(unit) .. "/шт" .. lots .. why .. ")",
+      label = "ЛКМ: выставить " .. st.name .. " x" .. n .. " за " .. VP.Money(buyout) .. " (" .. VP.Money(unit) .. "/шт" .. lots .. why .. ")" .. (st.sellWhy and ("; " .. st.sellWhy) or ""),
       todo = "Выстави на аукцион " .. st.name .. " x" .. n .. " по " .. VP.Money(unit) .. "/шт" .. why .. "." }
   end
   if A.waiting then
@@ -938,7 +938,7 @@ local function postDecision(d, plan)
   local n = totals[st.id] or st.sell or st.count
   if A.singleOnly and A.singleOnly[st.id] then n = st.sell or st.count end
   return { click = "sellscan", sell = st,
-    label = "ЛКМ: узнать цену для продажи " .. st.name .. " x" .. n,
+    label = "ЛКМ: узнать цену для продажи " .. st.name .. " x" .. n .. (st.sellWhy and ("; " .. st.sellWhy) or ""),
     todo = "Узнай цену на аукционе, затем выставь " .. st.name .. " x" .. n .. "." }
 end
 

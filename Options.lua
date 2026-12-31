@@ -760,6 +760,19 @@ function UI.CreateOptions(f)
     d.enchDEConfirmed = not d.enchDEConfirmed or nil
   end, "Переключить: подтверждать распыление перед использованием или разрешить его сразу.")
 
+  button("sellKeepToggle", "Не продавать предмет из подсказки", function()
+    local d = VP.decision
+    local st = d and d.sell
+    if not st or not st.id then
+      VP.Print("Сейчас аддон не предлагает продать предмет. Дождись подсказки о продаже и нажми эту кнопку.")
+      return
+    end
+    local SR = VP.SellRules
+    local on = not SR.Kept(st.id)
+    SR.SetKeep(st.id, on)
+    VP.Print((on and "Не продавать: " or "Снова можно продавать: ") .. tostring(st.name or st.id))
+    VP.RequestUpdate()
+  end)
   button("sellFirstToggle", "На аукционе сначала продавать излишки: вкл", function(d)
     d.sellFirst = not VP.Sell.SellFirst()
   end, "При открытом аукционе сначала продавать все излишки (остатки прокачки, материалы чар, огранённые камни и свитки), а потом покупать для профессии. Выключи, чтобы сначала покупать.")
@@ -903,7 +916,7 @@ function UI.LayoutOptions(f)
     "bagToggle", "bagNow", "bagEvictToggle", "emblemToggle", "emblemMinus", "emblemPlus", "emblemReserveLabel",
     "mailStop", "cutToggle", "prospectToggle", "enchMatsToggle",
     "ownGearToggle", "deToggle", "deBuyToggle", "deClear", "deConfirm", "materialsToggle",
-    "sellFirstToggle", "dailyToggle",
+    "sellFirstToggle", "sellKeepToggle", "dailyToggle",
   }
   for _, key in ipairs(controls) do
     local w = f[key]
@@ -1099,6 +1112,7 @@ function UI.LayoutOptions(f)
 
     section("Продажа и сумки")
     buttons({ f.sellFirstToggle })
+    buttons({ f.sellKeepToggle })
     buttons({ f.sellToggle, f.sellPriceMode })
     buttons({ f.bagToggle, f.bagNow })
     buttons({ f.bagEvictToggle })
@@ -1246,6 +1260,16 @@ function UI.RefreshSections()
     f.sellToggle:SetText("Продавать излишки на аукционе: " .. (VP.Sell.AHEnabled() and "вкл" or "выкл"))
   end
   if f.sellFirstToggle then
+    if f.sellKeepToggle then
+      local st = VP.decision and VP.decision.sell
+      if st and st.id and VP.SellRules.Kept(st.id) then
+        f.sellKeepToggle:SetText("Снова продавать: " .. tostring(st.name or st.id))
+      elseif st and st.id then
+        f.sellKeepToggle:SetText("Не продавать: " .. tostring(st.name or st.id))
+      else
+        f.sellKeepToggle:SetText("Не продавать предмет из подсказки")
+      end
+    end
     f.sellFirstToggle:SetText("На аукционе сначала продавать излишки: " .. (VP.Sell.SellFirst() and "вкл" or "выкл"))
   end
   if f.sellPriceMode then
