@@ -153,6 +153,7 @@ A.queued = true
 A.itemID = 7909
 A.itemName = "Аквамарин"
 A.sell = { id = BAR, name = "Мифриловый слиток", scanned = true, lowestUnit = 100000 }
+clock = clock + 4 -- the mocked auction above intentionally leaves the item in bags
 local beforePost = #posted
 UI.Perform({ click = "post", sell = st })
 check(#posted == beforePost + 1, "interleaved post is not blocked by buy throttle")

@@ -120,6 +120,288 @@ function S.BuildList(plan)
   return list, items, value, stacks
 end
 
+-- Splitting surplus from a stack whose other part is still needed -------------
+
+local function clock() return GetTime and GetTime() or 0 end
+local function yes(v) return v ~= nil and v ~= false and v ~= 0 end
+
+local function readInv(bag, slot)
+  local texture, count, locked = VP.Safe(GetContainerItemInfo, bag, slot)
+  local link = VP.Safe(GetContainerItemLink, bag, slot)
+  local id = type(link) == "string" and tonumber((link:match("item:(%d+)"))) or nil
+  return { id = id, count = tonumber(count) or (id and 1 or 0), locked = yes(locked),
+    empty = not id and not texture and not (type(link) == "string" and link ~= ""),
+    link = type(link) == "string" and link or nil }
+end
+S.ReadSlot = readInv
+
+local function cursorBusy()
+  if CursorHasItem and yes(VP.Safe(CursorHasItem)) then return true end
+  if GetCursorInfo then
+    local kind = VP.Safe(GetCursorInfo)
+    if kind ~= nil then return true end
+  end
+  return false
+end
+S.CursorBusy = cursorBusy
+
+local function totalInBags(id)
+  local n = 0
+  for bag = 0, (NUM_BAG_SLOTS or 4) do
+    local slots = tonumber((VP.Safe(GetContainerNumSlots, bag))) or 0
+    for slot = 1, slots do
+      local x = readInv(bag, slot)
+      if x.id == id then n = n + x.count end
+    end
+  end
+  return n
+end
+S.TotalInBags = totalInBags
+
+function S.FreshPlan(plan)
+  if plan and plan.prof and plan.prof.key and VP.Planner and VP.Planner.Build then
+    return VP.Planner.Build(plan.prof.key)
+  end
+  return plan
+end
+
+local function contextOpen(where)
+  if where == "ah" then return VP.Auction and VP.Auction.IsOpen() end
+  return S.IsOpen()
+end
+
+-- Track removals until the client actually removes the material from bags.
+-- Otherwise a repeated click could treat another stack as the same surplus.
+S.removing = {}
+function S.TrackRemoval(id, before, amount, where)
+  if not id or not amount or amount <= 0 then return end
+  if totalInBags(id) <= before - amount then return end
+  S.removing[id] = { at = clock(), before = before, amount = amount, where = where }
+  S.WatchSplit()
+end
+
+function S.SplitStatus()
+  local t = clock()
+  local p = S.splitting
+  if p then
+    local a, b = readInv(p.bag, p.slot), readInv(p.toBag, p.toSlot)
+    local age = t - p.at
+    if not contextOpen(p.where) then
+      S.splitting = nil
+    elseif p.ticked and not a.locked and not b.locked and not cursorBusy()
+        and a.id == p.id and a.count == p.count - p.amount
+        and b.id == p.id and b.count == p.amount then
+      S.splitting = nil
+      S.prepared = { id = p.id, bag = p.toBag, slot = p.toSlot, count = p.amount, where = p.where }
+    elseif age >= 3 or age < 0 then
+      S.splitting = nil
+      S.splitError = "Не получилось отделить излишек: " .. tostring(p.name) .. ". Проверь сумки"
+    else
+      return "Отделяю излишек: " .. tostring(p.name) .. " x" .. tostring(p.amount)
+    end
+  end
+  for id, r in pairs(S.removing) do
+    local age = t - r.at
+    if totalInBags(id) <= r.before - r.amount or age >= 3 or age < 0 then
+      S.removing[id] = nil
+    else
+      return r.where == "ah" and "Выставляю излишек на аукцион" or "Продаю излишек торговцу"
+    end
+  end
+  return nil
+end
+
+function S.HoldSorting()
+  if S.splitting then return true end
+  local p = S.prepared
+  if p then
+    local b = readInv(p.bag, p.slot)
+    if not contextOpen(p.where) or ((b.id ~= p.id or b.count ~= p.count) and not b.locked) then
+      S.prepared = nil
+    else
+      return true
+    end
+  end
+  if next(S.removing) then
+    local t = clock()
+    for id, r in pairs(S.removing) do
+      local age = t - r.at
+      if age >= 3 or age < 0 or totalInBags(id) <= r.before - r.amount then
+        S.removing[id] = nil
+      else
+        return true
+      end
+    end
+  end
+  return false
+end
+
+local splitFrame = CreateFrame and CreateFrame("Frame", "VibeProfSplitFrame", UIParent)
+S.splitFrame = splitFrame
+if splitFrame then
+  splitFrame:Hide()
+  splitFrame:SetScript("OnUpdate", function(self)
+    if S.splitting then S.splitting.ticked = true end
+    local ok, busy = pcall(S.SplitStatus)
+    if not ok then
+      S.splitting = nil
+      S.removing = {}
+      if VP.RecordError then VP.RecordError("разделение стопки", busy) end
+      self:Hide()
+      return
+    end
+    if not busy then
+      self:Hide()
+      if S.splitError then
+        if VP.UI and VP.UI.ShowHint then VP.UI.ShowHint(S.splitError) end
+        S.splitError = nil
+      end
+      if VP.IsActive() and VP.Refresh then VP.Refresh() end
+    end
+  end)
+end
+function S.WatchSplit()
+  if splitFrame then splitFrame:Show() end
+end
+
+local function bitAnd(a, b)
+  if bit and bit.band then return bit.band(a, b) end
+  local result, power = 0, 1
+  while a > 0 and b > 0 do
+    if a % 2 == 1 and b % 2 == 1 then result = result + power end
+    a, b, power = math.floor(a / 2), math.floor(b / 2), power * 2
+  end
+  return result
+end
+
+local function bagAccepts(prof, bag, id)
+  if bag == 0 then return true end
+  if not GetContainerNumFreeSlots then return false end
+  local _, family = VP.Safe(GetContainerNumFreeSlots, bag)
+  family = tonumber(family) or 0
+  if family == 0 then return true end
+  if GetItemFamily then
+    local f = tonumber((VP.Safe(GetItemFamily, id)))
+    if f and f > 0 then return bitAnd(f, family) ~= 0 end
+  end
+  local _, _, _, _, _, itemType, subType = VP.Safe(GetItemInfo, id)
+  local kind = 0
+  if itemType == "Самоцветы" or itemType == "Gem" then kind = 512
+  elseif subType == "Металл и камень" or subType == "Metal & Stone" then kind = 1024
+  elseif subType == "Трава" or subType == "Herb" then kind = 32
+  elseif subType == "Кожа" or subType == "Leather" then kind = 8 end
+  return kind ~= 0 and bitAnd(kind, family) ~= 0
+end
+
+-- Find an actually empty slot compatible with this item.
+function S.SplitDestination(prof, id, sourceBag)
+  local bags, seen = {}, {}
+  local function add(b)
+    if b and not seen[b] then seen[b] = true; bags[#bags + 1] = b end
+  end
+  if prof and prof.tool then
+    for bag = 0, (NUM_BAG_SLOTS or 4) do
+      local n = tonumber((VP.Safe(GetContainerNumSlots, bag))) or 0
+      for slot = 1, n do
+        if readInv(bag, slot).id == prof.tool then add(bag) end
+      end
+    end
+  end
+  add(sourceBag)
+  for bag = 0, (NUM_BAG_SLOTS or 4) do add(bag) end
+  for _, bag in ipairs(bags) do
+    if bagAccepts(prof, bag, id) then
+      local n = tonumber((VP.Safe(GetContainerNumSlots, bag))) or 0
+      for slot = 1, n do
+        local x = readInv(bag, slot)
+        if x.empty and not x.locked then return bag, slot end
+      end
+    end
+  end
+  return nil
+end
+
+function S.NoSplitSpace(st)
+  return "Нужна 1 свободная ячейка в сумках, чтобы отделить излишек: " .. tostring(st.name)
+    .. " x" .. tostring(st.sell or st.count) .. ". Освободи одну ячейку"
+end
+
+local function ourCursor(id)
+  if not cursorBusy() then return false end
+  if GetCursorInfo then
+    local kind, cid = VP.Safe(GetCursorInfo)
+    return kind == "item" and tonumber(cid) == id
+  end
+  return true
+end
+
+-- Call only from a click. Splitting and placing are not protected.
+function S.SplitSurplus(plan, st, where)
+  local busy = S.SplitStatus()
+  if busy then return false, busy end
+  if not VP.IsActive() then return false, "Дождись окончания боя или выйди из подземелья" end
+  if not contextOpen(where) then return false, where == "ah" and "Открой аукцион" or "Иди к любому торговцу" end
+  if not SplitContainerItem or not PickupContainerItem then
+    return false, "Разделение стопок недоступно"
+  end
+  if cursorBusy() then return false, "Сначала положи предмет из курсора в сумку" end
+  local fresh = S.FreshPlan(plan)
+  local ah, vendor = S.Surplus(fresh)
+  local list = where == "ah" and ah or vendor
+  local cur
+  for _, o in ipairs(list) do
+    if o.id == st.id and o.bag == st.bag and o.slot == st.slot and o.where == where then cur = o; break end
+  end
+  if not cur or not cur.partial then
+    return false, "Предмет в сумке изменился. Нажми ЛКМ ещё раз"
+  end
+  local a = readInv(cur.bag, cur.slot)
+  local amount = math.floor(tonumber(cur.sell) or 0)
+  if a.id ~= cur.id or a.locked or a.count ~= cur.count or amount <= 0 or amount >= a.count then
+    return false, "Предмет в сумке изменился. Нажми ЛКМ ещё раз"
+  end
+  local left = math.floor(tonumber(fresh.leftover and fresh.leftover[cur.id]) or 0)
+  if amount > left then return false, "Предмет в сумке изменился. Нажми ЛКМ ещё раз" end
+  local toBag, toSlot = S.SplitDestination(fresh.prof, cur.id, cur.bag)
+  if not toBag then return false, S.NoSplitSpace(cur) end
+
+  local p = { id = cur.id, name = cur.name, bag = cur.bag, slot = cur.slot,
+    toBag = toBag, toSlot = toSlot, count = a.count, amount = amount, at = clock(), where = where }
+  S.splitting = p
+  S.splitError = nil
+  if VP.Bags and VP.Bags.Pause then VP.Bags.Pause(1) end
+  local ok, err = pcall(function()
+    SplitContainerItem(cur.bag, cur.slot, amount)
+    if ourCursor(cur.id) then
+      local dest = readInv(toBag, toSlot)
+      if dest.empty and not dest.locked then
+        PickupContainerItem(toBag, toSlot)
+      end
+      -- Return only our own split items to the original stack on failure.
+      if ourCursor(cur.id) then
+        local src = readInv(cur.bag, cur.slot)
+        if src.id == cur.id then PickupContainerItem(cur.bag, cur.slot) end
+      end
+    end
+  end)
+  if not ok then
+    S.splitting = nil
+    if VP.RecordError then VP.RecordError("разделение стопки", err) end
+    return false, "Не получилось отделить излишек. Проверь сумки"
+  end
+  S.WatchSplit()
+  if VP.Debug then VP.Debug.Add("split surplus " .. tostring(cur.name) .. " x" .. amount) end
+  return true, "Отделяю излишек: " .. tostring(cur.name) .. " x" .. amount
+end
+
+for _, ev in ipairs({ "MERCHANT_CLOSED", "AUCTION_HOUSE_CLOSED" }) do
+  VP.On(ev, function(event)
+    local where = event == "MERCHANT_CLOSED" and "vendor" or "ah"
+    if S.splitting and S.splitting.where == where then S.splitting = nil end
+    if S.prepared and S.prepared.where == where then S.prepared = nil end
+  end)
+end
+
 -- Vendor list without stacks that should go to the auction house, plus surplus
 -- materials that are better sold to the vendor.
 function S.VendorList(plan)
@@ -158,7 +440,8 @@ function S.VendorList(plan)
         seen[st.id] = e
         out[#out + 1] = e
       end
-      e.slots[#e.slots + 1] = { bag = st.bag, slot = st.slot, count = st.sell, locked = false }
+      e.slots[#e.slots + 1] = { bag = st.bag, slot = st.slot, count = st.sell, locked = false,
+        partial = st.partial, stack = st }
       e.count = e.count + st.sell
       e.total = e.total + st.sell * st.vendor
       items = items + st.sell
@@ -216,28 +499,55 @@ end
 function S.Sell(plan)
   if not VP.IsActive() then return "Дождись окончания боя или выйди из подземелья, затем продай изделия от прокачки любому торговцу." end
   if not S.IsOpen() then return "Иди к любому торговцу: открой его окно и продай изделия от прокачки." end
-  local list = S.VendorList(plan)
+  local busy = S.SplitStatus()
+  if busy then return busy end
+  local fresh = S.FreshPlan(plan) or plan
+  local list = S.VendorList(fresh)
+  local products = S.Products(fresh.prof)
   local sold, value = 0, 0
   local n = 0
+  local split = nil
+  local blocked = nil
+  local removed = {}
+  local before = {}
   for _, e in ipairs(list) do
     for _, s in ipairs(e.slots) do
       if not s.locked and n < S.MAX_PER_CLICK then
         if not S.IsOpen() then break end
-        -- Re-check the slot still holds the same item.
-        local link = VP.Safe(GetContainerItemLink, s.bag, s.slot)
-        local id = type(link) == "string" and tonumber((link:match("item:(%d+)"))) or nil
-        local _, _, locked = VP.Safe(GetContainerItemInfo, s.bag, s.slot)
-        if id == e.id and not (locked and locked ~= 0) then
-          UseContainerItem(s.bag, s.slot)
-          n = n + 1
-          sold = sold + s.count
-          value = value + s.count * e.price
+        if s.partial then
+          if not split then
+            if S.SplitDestination(fresh.prof, e.id, s.bag) then split = s.stack
+            elseif not blocked then blocked = s.stack end
+          end
+        else
+          -- Re-check the slot still holds the same item and count.
+          local x = readInv(s.bag, s.slot)
+          local material = not products[e.id]
+          if x.id == e.id and not x.locked and (not material or (x.count == s.count
+              and (removed[e.id] or 0) + x.count <= (tonumber(fresh.leftover and fresh.leftover[e.id]) or 0))) then
+            if material and before[e.id] == nil then before[e.id] = totalInBags(e.id) end
+            UseContainerItem(s.bag, s.slot)
+            n = n + 1
+            sold = sold + s.count
+            value = value + s.count * e.price
+            if material then removed[e.id] = (removed[e.id] or 0) + s.count end
+          end
         end
       end
     end
   end
+  for id, amount in pairs(removed) do
+    S.TrackRemoval(id, before[id], amount, "vendor")
+  end
   S.earned = S.earned + value
-  if n == 0 then return "Сумки полны: освободи место - нечего продавать автоматически." end
+  if n == 0 then
+    if split then
+      local _, msg = S.SplitSurplus(fresh, split, "vendor")
+      return msg
+    end
+    if blocked then return S.NoSplitSpace(blocked) end
+    return "Сумки полны: освободи место - нечего продавать автоматически."
+  end
   local prefix = "Продано: "
   return prefix .. sold .. " шт. примерно за " .. VP.Money(value) .. ". Нажми ЛКМ по VibeProf, чтобы продолжить прокачку."
 end
@@ -300,6 +610,58 @@ function S.Protected(prof)
   return prot
 end
 
+-- Choose a set of whole stacks covering as much of budget as possible.
+function S.WholeStacks(list, budget)
+  local greedy = {}
+  local rest = budget
+  -- Exact matches first, then the largest stack that fits.
+  while rest > 0 do
+    local best
+    for i, e in ipairs(list) do
+      if not greedy[i] and e.count > 0 and e.count <= rest then
+        if not best or e.count > list[best].count then best = i end
+      end
+    end
+    if not best then break end
+    greedy[best] = true
+    rest = rest - list[best].count
+  end
+  if rest == 0 then return greedy end
+
+  -- Bounded subset-sum search for combinations the greedy pass misses.
+  if budget ~= math.floor(budget) or budget * #list > 20000 then return greedy end
+  local reach = { [0] = true }
+  local changed = {}
+  for i, e in ipairs(list) do
+    local c = {}
+    local count = e.count
+    if count > 0 and count == math.floor(count) then
+      for sum = budget, count, -1 do
+        if not reach[sum] and reach[sum - count] then
+          reach[sum] = true
+          c[sum] = true
+        end
+      end
+    end
+    changed[i] = c
+    if reach[budget] then break end
+  end
+  local best = budget - rest
+  for sum = budget, best + 1, -1 do
+    if reach[sum] then best = sum; break end
+  end
+  if best == budget - rest then return greedy end
+  local chosen = {}
+  local sum = best
+  for i = #changed, 1, -1 do
+    if changed[i][sum] then
+      chosen[i] = true
+      sum = sum - list[i].count
+    end
+  end
+  return chosen
+end
+
 -- Surplus stacks in bags: leveling products and materials left over after the
 -- remaining route to the target. Returns ah, vendor lists of stacks.
 function S.Surplus(plan)
@@ -316,6 +678,7 @@ function S.Surplus(plan)
 
   local bagLeft = {}
   local stacks = {}
+  local materials, materialOrder = {}, {}
   for bag = 0, (NUM_BAG_SLOTS or 4) do
     local slots = VP.Safe(GetContainerNumSlots, bag) or 0
     for slot = 1, slots do
@@ -325,6 +688,7 @@ function S.Surplus(plan)
         local _, count, locked = VP.Safe(GetContainerItemInfo, bag, slot)
         count = tonumber(count) or 1
         local avail
+        local isLocked = locked and locked ~= 0
         if products[id] then
           avail = count
         else
@@ -332,12 +696,71 @@ function S.Surplus(plan)
           avail = math.min(count, bagLeft[id])
           bagLeft[id] = bagLeft[id] - avail
         end
-        if avail > 0 and not (locked and locked ~= 0) then
-          stacks[#stacks + 1] = { id = id, bag = bag, slot = slot, count = count, sell = avail,
-            partial = avail < count, name = VP.Planner.ItemName(prof, id) }
+        local entry = { id = id, bag = bag, slot = slot, count = count, sell = avail,
+          partial = avail < count, locked = isLocked and true or false }
+        if not products[id] then
+          if not materials[id] then
+            materials[id] = {}
+            materialOrder[#materialOrder + 1] = id
+          end
+          table.insert(materials[id], entry)
+        end
+        stacks[#stacks + 1] = entry
+      end
+    end
+  end
+
+  -- After a split, the separated surplus may be later in the bags than the kept part.
+  -- Prefer whole stacks so that the separated stack is sold as it is.
+  for _, id in ipairs(materialOrder) do
+    local list = materials[id]
+    local hasPartial = false
+    for _, e in ipairs(list) do
+      if e.sell > 0 and e.partial then hasPartial = true end
+    end
+    if hasPartial then
+      local budget = math.floor(math.max(0, tonumber(left[id]) or 0))
+      local total = 0
+      for _, e in ipairs(list) do total = total + e.count; e.sell = 0; e.partial = false end
+      budget = math.min(budget, total)
+
+      -- Locked stacks keep their share reserved: they may already be leaving the bags.
+      local unlocked = {}
+      for _, e in ipairs(list) do
+        if e.locked then
+          local n = math.min(e.count, budget)
+          if n > 0 then e.sell = n; e.partial = n < e.count; budget = budget - n end
+        else
+          unlocked[#unlocked + 1] = e
+        end
+      end
+
+      local chosen = S.WholeStacks(unlocked, budget)
+      local rest = budget
+      for i, e in ipairs(unlocked) do
+        if chosen[i] then e.sell = e.count; e.partial = false; rest = rest - e.count end
+      end
+      if rest > 0 then
+        for i, e in ipairs(unlocked) do
+          if not chosen[i] and e.count > rest then
+            e.sell = rest
+            e.partial = true
+            break
+          end
         end
       end
     end
+  end
+  do
+    local out = {}
+    for _, e in ipairs(stacks) do
+      if e.sell > 0 and not e.locked then
+        e.locked = nil
+        e.name = VP.Planner.ItemName(prof, e.id)
+        out[#out + 1] = e
+      end
+    end
+    stacks = out
   end
 
   -- Decide per item using its total surplus count.
@@ -367,10 +790,9 @@ function S.Surplus(plan)
         .. " net=" .. tostring(net and math.floor(net) or nil)
         .. " -> " .. tostring(where))
     end
-    if where == "ah" and S.AHEnabled() and not st.partial then
+    if where == "ah" and S.AHEnabled() then
       ah[#ah + 1] = st
     else
-      if st.partial then st.where = "keep" end
       vendor[#vendor + 1] = st
     end
   end

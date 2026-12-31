@@ -438,6 +438,7 @@ local function blocked()
   end
   if TradeFrame and TradeFrame:IsShown() then return "trade" end
   if VP.Planner and VP.Planner.BankIsOpen and VP.Planner.BankIsOpen() then return "bank" end
+  if VP.Sell and VP.Sell.HoldSorting and VP.Sell.HoldSorting() then return "selling" end
   if now() < pauseUntil then return "pause" end
   return nil
 end

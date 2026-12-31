@@ -835,6 +835,20 @@ function UI.SellDecision(d, plan)
   local st = ah[1]
   if not st then return d end
   if A.waiting or A.queued then return d end
+  -- Post whole surplus stacks first; split only when no whole stack remains.
+  local whole, splittable = {}, {}
+  for _, o in ipairs(ah) do
+    if not o.partial then whole[#whole + 1] = o
+    elseif VP.Sell.SplitDestination(plan.prof, o.id, o.bag) then splittable[#splittable + 1] = o end
+  end
+  for _, o in ipairs(splittable) do whole[#whole + 1] = o end
+  if #whole == 0 then
+    if buying then return d end
+    local text = VP.Sell.NoSplitSpace(st)
+    return { click = "window", splitBlocked = true, label = text, instruction = text, todo = text }
+  end
+  ah = whole
+  st = ah[1]
   if (not A.sell or A.sell.id ~= st.id or not A.sell.scanned) and A.CachedSellScan and A.CachedSellScan(st.id) then
     local c = A.CachedSellScan(st.id)
     A.sell = { id = st.id, scanned = true, lowestUnit = c.lowestUnit, scannedAt = c.at }
@@ -859,19 +873,24 @@ function UI.SellDecision(d, plan)
         st = rest[1]
         if not (S and S.id == st.id and S.scanned) then
           return { click = "sellscan", sell = st,
-            label = "ЛКМ: узнать цену для продажи " .. st.name .. " x" .. st.count,
-            todo = "Узнай цену на аукционе, затем выставь " .. st.name .. " x" .. st.count .. "." }
+            label = "ЛКМ: узнать цену для продажи " .. st.name .. " x" .. (st.sell or st.count),
+            todo = "Узнай цену на аукционе, затем выставь " .. st.name .. " x" .. (st.sell or st.count) .. "." }
         end
       end
     end
+    if st.partial then
+      return { click = "post", sell = st,
+        label = "ЛКМ: отделить излишек " .. st.name .. " x" .. st.sell,
+        todo = "Нажми ЛКМ: отделить излишек " .. st.name .. " x" .. st.sell .. " для аукциона." }
+    end
     local buyout, unit = A.SellPrice(plan.prof, st)
     return { click = "post", sell = st,
-      label = "ЛКМ: выставить " .. st.name .. " x" .. st.count .. " за " .. VP.Money(buyout) .. " (" .. VP.Money(unit) .. "/шт)",
-      todo = "Выстави на аукцион " .. st.name .. " x" .. st.count .. "." }
+      label = "ЛКМ: выставить " .. st.name .. " x" .. (st.sell or st.count) .. " за " .. VP.Money(buyout) .. " (" .. VP.Money(unit) .. "/шт)",
+      todo = "Выстави на аукцион " .. st.name .. " x" .. (st.sell or st.count) .. "." }
   end
   return { click = "sellscan", sell = st,
-    label = "ЛКМ: узнать цену для продажи " .. st.name .. " x" .. st.count,
-    todo = "Узнай цену на аукционе, затем выставь " .. st.name .. " x" .. st.count .. "." }
+    label = "ЛКМ: узнать цену для продажи " .. st.name .. " x" .. (st.sell or st.count),
+    todo = "Узнай цену на аукционе, затем выставь " .. st.name .. " x" .. (st.sell or st.count) .. "." }
 end
 
 -- Mark decisions whose left click should open the Jewelcrafting window.
@@ -914,11 +933,11 @@ local function ahNames(plan)
   local ah = VP.Sell.Surplus(plan)
   local parts, seen = {}, {}
   for _, st in ipairs(ah) do
-    if not st.partial and (st.sell or 0) > 0 and not seen[st.id] then
+    if (st.sell or 0) > 0 and not seen[st.id] then
       seen[st.id] = true
       local n = 0
       for _, o in ipairs(ah) do
-        if o.id == st.id and not o.partial then n = n + (o.sell or 0) end
+        if o.id == st.id then n = n + (o.sell or 0) end
       end
       parts[#parts + 1] = st.name .. " x" .. n
     end
@@ -1243,6 +1262,23 @@ function VP.Refresh()
       if plan.sellStacks > VP.Sell.MAX_PER_CLICK then
         d.label = d.label .. ", за раз до " .. VP.Sell.MAX_PER_CLICK .. " стопок"
       end
+      local whole, split, blocked = false, nil, nil
+      for _, e in ipairs(plan.sellList) do
+        for _, sl in ipairs(e.slots) do
+          if not sl.locked then
+            if not sl.partial then whole = true
+            elseif VP.Sell.SplitDestination(plan.prof, e.id, sl.bag) then split = split or sl.stack
+            else blocked = blocked or sl.stack end
+          end
+        end
+      end
+      if not whole and split then
+        local text = "Нажми ЛКМ: отделить излишек " .. tostring(split.name) .. " x" .. tostring(split.sell)
+        d.label, d.splitText = text, text
+      elseif not whole and blocked then
+        local text = VP.Sell.NoSplitSpace(blocked)
+        d.label, d.splitText, d.splitBlocked = text, text, true
+      end
     end
   end
   VP.Auction.CheckTimeout()
@@ -1250,6 +1286,10 @@ function VP.Refresh()
   d = UI.SellDecision(d, plan)
   d = UI.MarkOpenJC(d, plan)
   d = UI.SpaceDecision(d, plan)
+  local splitting = VP.Sell.SplitStatus and VP.Sell.SplitStatus()
+  if splitting and (VP.Sell.IsOpen() or VP.Auction.IsOpen()) then
+    d = { click = "wait", waitSell = true, label = splitting, todo = splitting }
+  end
   d.nextActions = UI.NextActions(d, plan)
   -- Only idle states: never replace buying, crafting, training, mail or selling.
   if VP.Bags and VP.Bags.CanOrganizeOnClick(d) then
@@ -1363,6 +1403,7 @@ local function baseInstruction(d, plan)
     return "Освободи место в сумках: отнеси ненужные вещи в банк или продай их любому торговцу"
   end
   if d.click == "sell" then
+    if d.splitText then return d.splitText end
     return "Нажми ЛКМ у торговца: продай " .. tostring(plan.sellItems or 0) .. " шт. изделий от прокачки"
   end
   if d.click == "mail" then
@@ -1644,6 +1685,12 @@ end
 
 function UI.BusyStatus(d)
   local A = VP.Auction
+  local splitting = VP.Sell and VP.Sell.SplitStatus and VP.Sell.SplitStatus()
+  if splitting then
+    if VP.Sell.splitting or not d or d.click == "sell" or d.click == "post" or d.click == "sellscan" or d.click == "wait" then
+      return splitting
+    end
+  end
   if VP.Mail and VP.Mail.OpenAllRunning and VP.Mail.OpenAllRunning() then
     local done, total = VP.Mail.OpenAllProgress()
     return "Забираю почту: " .. tostring(done) .. "/" .. tostring(total)

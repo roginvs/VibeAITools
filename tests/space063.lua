@@ -36,7 +36,7 @@ known()
 MOCK.free = 2
 MOCK.bags = { [0] = {
   { id = 25439, count = 3 },
-  { id = 6037, count = 20 }, { id = 20963, count = 20 },
+  { id = 90001, count = 20 }, { id = 90002, count = 20 },
   
 } }
 MerchantFrame:Show()
@@ -65,7 +65,7 @@ MOCK.free = 0
 MOCK.bags = { [0] = {
   { id = 25439, count = 2 },
   { id = 20961, count = 1 },
-  { id = 6037, count = 20 }, { id = 20963, count = 20 },
+  { id = 90001, count = 20 }, { id = 90002, count = 20 },
 } }
 MOCK.prices[25439] = 40
 MOCK.prices[20961] = 900
@@ -89,7 +89,7 @@ check(tostring(VP.decision.label):find("аукцион", 1, true) ~= nil, "1 fre
 
 -- Nothing sellable and bags full: do not craft.
 MOCK.free = 0
-MOCK.bags = { [0] = { { id = 6037, count = 20 }, { id = 20963, count = 20 },  { id = 20815, count = 1 } } }
+MOCK.bags = { [0] = { { id = 90001, count = 20 }, { id = 90002, count = 20 },  { id = 20815, count = 1 } } }
 VP.Refresh()
 check(VP.decision.click ~= "craft" and not VP.decision.openJC, "full bags never offer crafting: " .. tostring(VP.decision.click) .. " " .. tostring(VP.decision.label))
 check(tostring(VP.decision.label):find("нечего продавать автоматически", 1, true) ~= nil
@@ -101,7 +101,7 @@ check(tostring(VP.decision.label):find("нечего продавать авто
 MerchantFrame:Hide()
 TradeSkillFrame:Show()
 MOCK.free = 2
-MOCK.bags = { [0] = { { id = 25439, count = 3 }, { id = 6037, count = 20 }, { id = 20963, count = 40 } } }
+MOCK.bags = { [0] = { { id = 25439, count = 3 }, { id = 90001, count = 20 }, { id = 90002, count = 40 } } }
 VP.db.sellAH = false
 VP.Refresh()
 check(VP.decision.click ~= "craft" and not VP.decision.openJC, "away from merchant low space does not craft: " .. tostring(VP.decision.click) .. " " .. tostring(VP.decision.label))
@@ -109,6 +109,8 @@ check(tostring(VP.decision.label):find("торговц", 1, true) ~= nil, "hint 
 
 -- Enough space: crafting remains possible when merchant is closed.
 MOCK.free = 8
+MOCK.bags[0][2] = { id = 6037, count = 20 }
+MOCK.bags[0][3] = { id = 20963, count = 40 }
 VP.Refresh()
 check(VP.decision.click == "craft" or VP.decision.openJC or tostring(VP.decision.label):find("сделать", 1, true) ~= nil,
   "with free slots crafting is still offered: " .. tostring(VP.decision.click) .. " " .. tostring(VP.decision.label))

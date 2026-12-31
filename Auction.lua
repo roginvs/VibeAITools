@@ -1058,6 +1058,9 @@ function A.PostOne(prof, st)
     end
     A.posting = nil
   end
+  local Sell = VP.Sell
+  local splitBusy = Sell and Sell.SplitStatus and Sell.SplitStatus()
+  if splitBusy then return false, splitBusy end
   if not PickupContainerItem or not ClickAuctionSellItemButton or not StartAuction then
     return false, "Аукцион не поддерживает выставление предметов"
   end
@@ -1074,6 +1077,37 @@ function A.PostOne(prof, st)
   if before then
     -- Something is already in the sell slot: do not replace it silently.
     return false, "В ячейке продажи аукциона уже лежит предмет. Забери его, затем нажми ЛКМ"
+  end
+  -- Capture the allowed surplus before the item is locked in the auction sell slot.
+  local preAllowed, beforeTotal, isMaterial
+  if VP.plan and Sell and Sell.Surplus then
+    local fresh = Sell.FreshPlan and Sell.FreshPlan(VP.plan) or VP.plan
+    local ah = Sell.Surplus(fresh)
+    local current
+    local sum = 0
+    for _, o in ipairs(ah) do
+      if o.id == st.id then
+        sum = sum + (o.sell or o.count or 0)
+        if o.bag == st.bag and o.slot == st.slot then current = o end
+      end
+    end
+    if not current then
+      return false, "Предмет в сумке изменился. Нажми ЛКМ ещё раз"
+    end
+    if current.partial then
+      return Sell.SplitSurplus(fresh, current, "ah")
+    end
+    isMaterial = not Sell.Products(fresh.prof)[st.id]
+    preAllowed = sum
+    if isMaterial then
+      preAllowed = math.min(sum, math.floor(tonumber(fresh.leftover and fresh.leftover[st.id]) or 0))
+      beforeTotal = Sell.TotalInBags(st.id)
+    end
+    if preAllowed <= 0 or (isMaterial and st.count > preAllowed) then
+      return false, "Предмет в сумке изменился. Нажми ЛКМ ещё раз"
+    end
+  elseif st.partial then
+    return false, "Предмет в сумке изменился. Нажми ЛКМ ещё раз"
   end
   PickupContainerItem(st.bag, st.slot)
   ClickAuctionSellItemButton()
@@ -1092,15 +1126,7 @@ function A.PostOne(prof, st)
     sellCount, stackCount, totalCount = tonumber(c), tonumber(sc), tonumber(tc)
   end
   -- Never post more than the surplus count (totalCount includes items the route still needs).
-  local maxAllowed = st.sell or st.count
-  if VP.plan and VP.Sell and VP.Sell.Surplus then
-    local ah = VP.Sell.Surplus(VP.plan)
-    local sum = 0
-    for _, o in ipairs(ah) do
-      if o.id == st.id and not o.partial then sum = sum + (o.sell or o.count or 0) end
-    end
-    if sum > 0 then maxAllowed = sum end
-  end
+  local maxAllowed = preAllowed or st.sell or st.count
   local available = math.min(totalCount or sellCount or st.count, maxAllowed)
   local maxStack = stackCount or (VP.Space and VP.Space.StackSize(st.id)) or st.count
   if not maxStack or maxStack < 1 then maxStack = st.count end
@@ -1135,6 +1161,9 @@ function A.PostOne(prof, st)
     A.posting = { id = st.id, stacks = numStacks, at = GetTime and GetTime() or 0 }
   end
   local postedCount = stackSize * numStacks
+  if isMaterial and beforeTotal then
+    Sell.TrackRemoval(st.id, beforeTotal, postedCount, "ah")
+  end
   local db = VP.InitDB()
   db.ahPosted = db.ahPosted or {}
   db.ahPosted[#db.ahPosted + 1] = { id = st.id, count = postedCount, buyout = buyout, at = time and time() or 0 }
