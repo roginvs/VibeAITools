@@ -35,7 +35,7 @@ local function auctionInstruction(d, plan)
         .. VP.Money(over.unit) .. "/шт): "
       if alternative then return base .. alternative end
       if over.needPercent <= 1000 then
-        return base .. "нажми ЛКМ позже, чтобы найти дешевле, или подними потолок до " .. over.needPercent .. "%: ПКМ по кнопке -> Опции"
+        return base .. "нажми ЛКМ позже, чтобы найти дешевле, или подними потолок до " .. over.needPercent .. "%: ПКМ по кнопке -> Общие"
       end
       return base .. "нажми ЛКМ позже, чтобы найти другой лот"
     end

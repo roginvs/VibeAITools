@@ -590,7 +590,7 @@ SlashCmdList["VIBEPROF"] = function(msg)
     VP.FullReset()
   elseif cmd == "cap" then
     if not VP.SetCap(arg) then
-      VP.Print("Сейчас потолок цены: " .. tostring(db.capPercent) .. "%. Изменить: ПКМ по кнопке -> Опции (от 100 до 1000%).")
+      VP.Print("Сейчас потолок цены: " .. tostring(db.capPercent) .. "%. Изменить: ПКМ по кнопке -> Общие (от 100 до 1000%).")
     end
   elseif cmd == "debug" then
     if VP.UI and VP.UI.ShowDetail then VP.UI.ShowDetail("debug") end
@@ -600,7 +600,7 @@ SlashCmdList["VIBEPROF"] = function(msg)
     if VP.IsActive() and VP.UI and VP.UI.ShowDetail then
       VP.UI.ShowDetail("help")
     else
-      VP.Print("Все настройки VibeProf: ПКМ по кнопке -> Опции.")
+      VP.Print("Все настройки VibeProf: ПКМ по кнопке.")
     end
   elseif cmd == "button" then
     db.hidden = not db.hidden

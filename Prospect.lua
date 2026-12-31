@@ -88,7 +88,7 @@ end
 
 -- Decision when ore is in bags or worth buying. nil if prospecting has nothing to do.
 function PR.Decide(plan)
-  if not E.On() or not PR.Known() then return nil end
+  if not E.On() or not PR.Known() or not E.StrategyOn("prospect") then return nil end
   local prof = plan.prof
   -- 1. Prospect ore already in bags (5+), if prospecting it is profitable.
   for _, row in ipairs(VP.ProspectOres) do
@@ -147,6 +147,7 @@ end
 
 function PR.TooltipLines(plan)
   local lines = {}
+  if not E.StrategyOn("prospect") then return { "Просеивание: выкл" } end
   if not PR.Known() then
     lines[#lines + 1] = "Просеивание: не изучено (учит тренер ювелирного дела)"
     return lines

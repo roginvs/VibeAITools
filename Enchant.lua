@@ -178,6 +178,7 @@ function EN.YieldFor(ilvl)
 end
 
 function EN.DisenchantCandidates(plan, wantID)
+  if db().enchDEOff then return {} end
   local d = db()
   local bought = d.enchBought or {}
   local junk = d.enchJunk or {}
@@ -399,7 +400,7 @@ function EN.Decide(plan)
       end
       return done({ click = "enchde", cand = c, secureTarget = c, label = main("распыли " .. tostring(VP.Safe(GetItemInfo, c.link) or EN.Name(c.id)) .. " x1 (ЛКМ)") })
     end
-    if VP.Auction.IsOpen() then
+    if VP.Auction.IsOpen() and not db().enchDEOff and not db().enchBuyGreensOff then
       local lot = EN.CheaperGreen(prof, missID)
       if lot then
         local text = "Главное: купи для распыления " .. tostring(lot.name) .. " x1 за " .. VP.Money(lot.buyout)
@@ -610,6 +611,7 @@ function EN.CheaperGreen(prof, matID)
 end
 
 function EN.BuyGreen(lot)
+  if db().enchDEOff or db().enchBuyGreensOff then return "Покупка зелёнок для распыления выключена." end
   if not VP.Auction.IsOpen() or not lot then return "Открой аукцион" end
   local d = db()
   d.enchGreenOK = d.enchGreenOK or {}

@@ -12,7 +12,7 @@ UI.HELP_TEXT = table.concat({
   "Как пользоваться VibeProf",
   "",
   "ЛКМ по кнопке - выполнить текущее действие: найти или купить материалы на аукционе, изготовить предмет, выучиться у тренера, забрать почту или продать изделия.",
-  "ПКМ по кнопке -> Опции - открыть это окно. Внизу находятся все настройки.",
+  "ПКМ по кнопке - открыть это окно. Вверху вкладки режимов и «Общие»; под ними состояние и настройки выбранной вкладки.",
   "Кнопку и окно можно перетаскивать мышью. Окно закрывается крестиком или клавишей Escape.",
   "Оранжевая рамка с отсчётом означает, что нужно подождать.",
   "",
@@ -297,9 +297,11 @@ end
 
 function UI.CreateOptions(f)
   if f.options then return end
-  local box = CreateFrame("Frame", nil, f)
-  box:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", UI.PAD, UI.PAD)
-  box:SetSize(UI.INNER, UI.PANEL_H)
+  local box = CreateFrame("Frame", nil, f.child or f)
+  box:SetPoint("TOPLEFT", f.child or f, "TOPLEFT", 0, 0)
+  box:SetSize(UI.CONTENT_W or UI.INNER, UI.PANEL_H)
+  box:EnableMouseWheel(true)
+  box:SetScript("OnMouseWheel", UI.WheelContent)
   f.options = box
   f.sections = {}
 
@@ -310,15 +312,25 @@ function UI.CreateOptions(f)
   workMode:SetPoint("TOPLEFT", box, "TOPLEFT", 0, 0)
   workMode:Hide()
   f.tabs = {}
-  for _, mode in ipairs(VP.Modes.list) do
+  local tabList = {}
+  for _, mode in ipairs(VP.Modes.list) do tabList[#tabList + 1] = { id = mode.id, title = mode.title, tip = mode.tip } end
+  tabList[#tabList + 1] = { id = "general", title = "Общие", tip = "Покупки, продажа, сумки, почта, сводка и сервис для всех режимов." }
+  f.tabList = tabList
+  for _, mode in ipairs(tabList) do
     local id = mode.id
-    local b = UI._makeButton(box, mode.title, 150, BH)
+    local b = UI._makeButton(f, mode.title, 150, 28)
+    b.fill = b:CreateTexture(nil, "ARTWORK")
+    b.fill:SetTexture(0.55, 0.36, 0.08, 0.65)
+    b.mark = b:CreateTexture(nil, "OVERLAY")
+    b.mark:SetTexture(1, 0.72, 0.25, 1)
     b:SetScript("OnClick", function()
       if not optionsAllowed() then return end
-      VP.Modes.Set(id)
-      if id == "earn" then VP.Earn.Stats() end
-      VP.Refresh()
+      UI.SelectTab(id)
     end)
+    if b.EnableMouseWheel then
+      b:EnableMouseWheel(true)
+      b:SetScript("OnMouseWheel", UI.WheelContent)
+    end
     f.tabs[id] = b
     tip(b, mode.title, mode.tip or "")
   end
@@ -699,225 +711,399 @@ function UI.CreateOptions(f)
       hideOnEscape = 1,
     }
   end
+  local function button(key, text, onClick, hint)
+    local b = UI._makeButton(box, text, 200, BH)
+    b:SetScript("OnClick", function()
+      if not optionsAllowed() then return end
+      onClick(VP.InitDB())
+      UI.RefreshOptions()
+      VP.Refresh()
+    end)
+    f[key] = b
+    if hint then tip(b, text, hint) end
+    return b
+  end
+  local function strategyButton(key, id, title)
+    return button(key, title, function(d)
+      if type(d.earnStrategies) ~= "table" then d.earnStrategies = {} end
+      d.earnStrategies[id] = not VP.Earn.StrategyOn(id)
+    end, "Включить или выключить этот способ заработка.")
+  end
+  strategyButton("cutToggle", "cuts", "Огранка камней")
+  strategyButton("prospectToggle", "prospect", "Просеивание руды")
+  strategyButton("enchMatsToggle", "enchmats", "Продажа материалов для чар")
+
+  button("deToggle", "Распыление: вкл", function(d)
+    d.enchDEOff = not d.enchDEOff
+  end, "Распылять купленные и помеченные зелёные и синие вещи, если не хватает материалов.")
+  button("deBuyToggle", "Покупка зелёнок для распыления: вкл", function(d)
+    d.enchBuyGreensOff = not d.enchBuyGreensOff
+  end, "Предлагать купить на аукционе зелёные и синие вещи, если распылить их дешевле, чем купить материал.")
+  button("deClear", "Снять пометки с вещей для распыления", function(d)
+    d.enchJunk = {}
+  end, "Очистить пометки, поставленные кнопкой выше.")
+  button("deConfirm", "Спрашивать подтверждение распыления", function(d)
+    d.enchDEConfirmed = not d.enchDEConfirmed or nil
+  end, "Переключить: подтверждать распыление перед использованием или разрешить его сразу.")
+
+  f.materialsToggle = UI._makeButton(box, "Материалы до 450: показать", 240, BH)
+  f.materialsToggle:SetScript("OnClick", function()
+    local tb = f.toggles and f.toggles.total
+    if tb then
+      f.open = f.open or {}
+      f.open[tb.stateKey or "total"] = not tb.expanded
+      if f.lastPlan then UI.UpdateWindow(f.lastDecision, f.lastPlan) end
+    end
+  end)
+
+  f.extraTexts = {}
+  f.sectionHeads = {}
+  for i, sec in ipairs(f.sections) do
+    f.sectionHeads[i] = sec
+  end
+  f.sectionHeads[6] = { title = f.extraTitle }
+  f.sectionHeads[7] = { title = f.summaryTitle }
+  f.sectionHeads[8] = { title = sectionTitle(box, "") }
+  f.sectionHeads[9] = { title = sectionTitle(box, "") }
+  f.sectionHeads[10] = { title = sectionTitle(box, "") }
+
+  -- Conditional controls keep their requested visibility while their tab is hidden.
+  for _, key in ipairs({ "optRaise", "rebuy", "bulkReauth", "clearTransit", "mailStop" }) do
+    local w = f[key]
+    if w then
+      local show0, hide0 = w.Show, w.Hide
+      w.wanted = w:IsShown()
+      w.Show = function(self) self.wanted = true; show0(self) end
+      w.Hide = function(self) self.wanted = false; hide0(self) end
+      w.layoutShow = function(self, on)
+        if on and self.wanted then show0(self) else hide0(self) end
+      end
+    end
+  end
   UI.RefreshOptions()
   UI.LayoutOptions(f)
 end
 
 UI.SELL_COLS = {
-  { title = "Предмет",  x = 0,   w = 280, align = "LEFT" },
-  { title = "кол-во",   x = 280, w = 64,  align = "RIGHT" },
-  { title = "торговец", x = 344, w = 112, align = "RIGHT" },
-  { title = "аукцион",  x = 456, w = 112, align = "RIGHT" },
-  { title = "куда",     x = 568, w = 124, align = "RIGHT" },
+  { title = "Предмет",  x = 0,   w = 256, align = "LEFT" },
+  { title = "кол-во",   x = 256, w = 64,  align = "RIGHT" },
+  { title = "торговец", x = 320, w = 112, align = "RIGHT" },
+  { title = "аукцион",  x = 432, w = 112, align = "RIGHT" },
+  { title = "куда",     x = 544, w = 124, align = "RIGHT" },
 }
+
+function UI.ViewTab()
+  local d = VP.InitDB()
+  if d.optionsGeneral then return "general" end
+  return VP.Modes.Current()
+end
+
+function UI.SelectTab(id)
+  local d = VP.InitDB()
+  local f = UI.window
+  if f and f.detail and f.detail:IsShown() then UI.CloseDetail() end
+  if UI.CommitCapEdit then UI.CommitCapEdit() end
+  if id == "general" then
+    d.optionsGeneral = true
+  else
+    d.optionsGeneral = false
+    VP.Modes.Set(id)
+    if id == "earn" then VP.Earn.Stats() end
+  end
+  if f then f.offset = 0 end
+  VP.Refresh()
+  if f and f.lastPlan and not VP.IsActive() then UI.UpdateWindow(f.lastDecision, f.lastPlan) end
+end
+
+function UI.LayoutTabs(f)
+  if not f.tabList then return end
+  local current = UI.ViewTab()
+  local n = #f.tabList
+  local gap = 6
+  local w = math.floor((UI.INNER - gap * (n - 1)) / n)
+  for i, mode in ipairs(f.tabList) do
+    local b = f.tabs[mode.id]
+    local active = current == mode.id
+    UI.Place(b, f, UI.PAD + (i - 1) * (w + gap), 42, w, 28)
+    b:SetText(active and ("|cffffe066" .. mode.title .. "|r") or ("|cffbfbfbf" .. mode.title .. "|r"))
+    if b.SetAlpha then b:SetAlpha(active and 1 or 0.65) end
+    if b.LockHighlight and b.UnlockHighlight then
+      if active then b:LockHighlight() else b:UnlockHighlight() end
+    end
+    if b.fill then
+      UI.Place(b.fill, b, 3, 3, w - 6, 22)
+      if active then b.fill:Show() else b.fill:Hide() end
+    end
+    if b.mark then
+      UI.Place(b.mark, b, 4, 23, w - 8, 3)
+      if active then b.mark:Show() else b.mark:Hide() end
+    end
+    b:Show()
+  end
+end
 
 function UI.LayoutOptions(f)
   if not f or not f.serviceButtons then return end
   local box = f.options
+  local W = UI.CONTENT_W or UI.INNER
+  local db = VP.InitDB()
+  local view = UI.ViewTab()
   local bulk = VP.Planner.BulkOn()
   local y = 0
+  UI.LayoutTabs(f)
 
-  local function show(w, on)
-    if on then w:Show() else w:Hide() end
+  local controls = {
+    "workMode", "junkBtn", "earnMinus", "earnPlus", "earnLimitLabel",
+    "bulkLabel", "bulkMinus", "bulkEdit", "bulkPlus", "bulkMode", "bulkInfo",
+    "optCap", "optEdit", "capMinus", "capPlus", "optRaise", "capInfo",
+    "rebuy", "clearTransit", "bulkReauth", "sellToggle", "sellPriceMode", "sellPreview",
+    "bagToggle", "bagNow", "emblemToggle", "emblemMinus", "emblemPlus", "emblemReserveLabel",
+    "mailStop", "cutToggle", "prospectToggle", "enchMatsToggle",
+    "deToggle", "deBuyToggle", "deClear", "deConfirm", "materialsToggle",
+  }
+  for _, key in ipairs(controls) do
+    local w = f[key]
+    if w then
+      if w.layoutShow then w:layoutShow(false) else w:Hide() end
+    end
+  end
+  for _, w in ipairs(f.serviceButtons) do w:Hide() end
+  for _, w in ipairs(f.sellCells or {}) do w:Hide() end
+  for _, w in ipairs(f.summaryLines or {}) do w:Hide() end
+  for _, w in ipairs(f.extraTexts or {}) do w:Hide() end
+  for _, sec in pairs(f.sectionHeads or f.sections) do
+    sec.title:Hide()
+    sec.title.line:Hide()
   end
 
-  local function section(i)
-    if i > 1 then y = y + 12 end
-    local sec = f.sections[i]
+  f.sections = {}
+  local function section(title)
+    local heads = f.sectionHeads or {}
+    local i = #f.sections + 1
+    local sec = heads[i]
+    if not sec then return end
+    if y > 0 then y = y + 16 end
     sec.top = y
-    UI.Place(sec.title.line, box, 0, y, UI.INNER, 1)
-    y = y + 6
-    UI.Place(sec.title, box, 0, y, 180)
-    y = y + 20
+    sec.title:SetText("|cffffb347" .. title .. "|r")
+    UI.Place(sec.title.line, box, 0, y, W, 1)
+    sec.title.line:Show()
+    y = y + 8
+    UI.Place(sec.title, box, 0, y, W)
+    sec.title:Show()
+    y = y + 22
+    f.sections[i] = sec
   end
 
-  local function finish(i)
-    f.sections[i].bottom = y
+  local usedText = 0
+  local function gap()
+    local sec = f.sections[#f.sections]
+    if sec and y > sec.top + 30 then y = y + 8 end
   end
 
-  -- Режим
-  section(1)
-  -- Режим работы
-  if f.workMode then
-    f.workMode:Hide()
-    local ww = 0
-    local tx = 0
-    for _, mode in ipairs(VP.Modes.list) do
-      local b = f.tabs[mode.id]
-      local bw = math.max(UI.ButtonWidth(b), 120)
-      UI.Place(b, box, tx, y, bw, 22)
-      if b.SetAlpha then b:SetAlpha(VP.Modes.Current() == mode.id and 1 or 0.6) end
-      if b.LockHighlight and b.UnlockHighlight then
-        if VP.Modes.Current() == mode.id then b:LockHighlight() else b:UnlockHighlight() end
+  local function text(w, value)
+    local ok = value ~= nil and tostring(value) ~= ""
+    if not ok then return end
+    gap()
+    value = VP.Clean(value)
+    UI.Place(w, box, 0, y, W)
+    w:SetText(value)
+    w:Show()
+    local lines = 0
+    for line in (tostring(value) .. "\n"):gmatch("(.-)\n") do
+      lines = lines + math.max(1, math.ceil(UI.TextWidth(line, 7) / W))
+    end
+    local h = lines * 13
+    local actual = w.GetStringHeight and w:GetStringHeight()
+    if type(actual) == "number" and actual > h then h = actual end
+    y = y + h
+  end
+
+  local function extra(value)
+    f.extraTexts = f.extraTexts or {}
+    usedText = usedText + 1
+    local fs = f.extraTexts[usedText]
+    if not fs then
+      fs = label(box, "", 0, 0, W)
+      f.extraTexts[usedText] = fs
+    end
+    text(fs, value)
+  end
+
+  local function setShown(w, on)
+    if not w then return end
+    if w.layoutShow then w:layoutShow(on)
+    elseif on then w:Show() else w:Hide() end
+  end
+
+  local function buttons(list)
+    local visible = false
+    for _, b in ipairs(list) do
+      setShown(b, true)
+      if b:IsShown() then visible = true end
+    end
+    if visible then
+      gap()
+      y = UI.FlowButtons(box, list, y)
+    end
+  end
+
+  -- Label, minus, [edit], plus and optional additional controls on one row.
+  local function stepper(lbl, minus, edit, plus, before, after)
+    gap()
+    local items = {}
+    if before then items[#items + 1] = { w = before, width = math.min(W, UI.ButtonWidth(before)), h = 22, dy = 0 } end
+    if lbl then
+      local lw = math.min(W, UI.TextWidth(lbl:GetText(), 7) + 12)
+      items[#items + 1] = { w = lbl, width = lw, dy = 4 }
+    end
+    if minus then items[#items + 1] = { w = minus, width = 28, h = 22, dy = 0 } end
+    if edit then items[#items + 1] = { w = edit, width = 52, h = 20, dy = 1 } end
+    if plus then items[#items + 1] = { w = plus, width = 28, h = 22, dy = 0 } end
+    if after then
+      setShown(after, true)
+      if after:IsShown() then items[#items + 1] = { w = after, width = math.min(W, UI.ButtonWidth(after)), h = 22, dy = 0 } end
+    end
+    local x = 0
+    for _, it in ipairs(items) do
+      if x > 0 and x + it.width > W then
+        x = 0
+        y = y + 30
       end
-      tx = tx + bw + 6
+      UI.Place(it.w, box, x, y + it.dy, it.width, it.h)
+      it.w:Show()
+      x = x + it.width + 8
     end
-    ww = tx
-    if f.junkBtn then
-      if VP.Modes.Current() == "ench" then
-        UI.Place(f.junkBtn, box, tx + 6, y, math.max(UI.ButtonWidth(f.junkBtn), 300), 22)
-        f.junkBtn:Show()
-      else
-        f.junkBtn:Hide()
-      end
-    end
-    local earn = VP.Earn and VP.Earn.On()
-    show(f.earnLimitLabel, earn)
-    show(f.earnMinus, earn)
-    show(f.earnPlus, earn)
-    if earn then
-      local x = ww + 12
-      UI.Place(f.earnLimitLabel, box, x, y + 5, 200)
-      x = x + 200 + 4
-      UI.Place(f.earnMinus, box, x, y, 24, 22)
-      UI.Place(f.earnPlus, box, x + 28, y, 24, 22)
-    end
-    y = y + 22 + 8
+    y = y + 22
   end
 
-  local modeW = UI.ButtonWidth(f.bulkMode)
-  UI.Place(f.bulkMode, box, 0, y, modeW, 22)
-  show(f.bulkLabel, bulk)
-  show(f.bulkMinus, bulk)
-  show(f.bulkEdit, bulk)
-  show(f.bulkPlus, bulk)
-  if bulk then
-    local x = modeW + 20
-    local lw = UI.TextWidth(f.bulkLabel:GetText(), 7) + 8
-    UI.Place(f.bulkLabel, box, x, y + 5, lw)
-    x = x + lw + 6
-    UI.Place(f.bulkMinus, box, x, y, 24, 22)
-    x = x + 24 + 10
-    UI.Place(f.bulkEdit, box, x, y + 1, 46, 20)
-    x = x + 46 + 10
-    UI.Place(f.bulkPlus, box, x, y, 24, 22)
-  end
-  if f.mailStop:IsShown() then
-    local sw = UI.ButtonWidth(f.mailStop)
-    if not bulk then
-      UI.Place(f.mailStop, box, UI.INNER - sw, y, sw, 22)
+  local function onoff(v) return v and "вкл" or "выкл" end
+
+  if view == "jc" then
+    section("Закупка для ювелирного дела")
+    if bulk then
+      stepper(f.bulkLabel, f.bulkMinus, f.bulkEdit, f.bulkPlus, f.bulkMode)
+      if tostring(f.bulkInfo:GetText() or "") ~= "" then text(f.bulkInfo, f.bulkInfo:GetText()) end
+      buttons({ f.bulkReauth })
     else
-      y = y + 28
-      UI.Place(f.mailStop, box, 0, y, sw, 22)
+      buttons({ f.bulkMode })
     end
-  end
-  y = y + 22
-  if bulk and tostring(f.bulkInfo:GetText() or "") ~= "" then
-    y = y + 5
-    UI.Place(f.bulkInfo, box, 0, y, UI.INNER)
-    f.bulkInfo:Show()
-    y = y + 14
-  else
-    f.bulkInfo:Hide()
-  end
-  finish(1)
-
-  -- Покупки
-  section(2)
-  local capW = math.max(UI.TextWidth(f.optCap:GetText(), 7) + 12, 230)
-  UI.Place(f.optCap, box, 0, y + 5, capW)
-  local x = capW + 8
-  UI.Place(f.capMinus, box, x, y, 24, 22)
-  x = x + 24 + 10
-  UI.Place(f.optEdit, box, x, y + 1, 52, 20)
-  x = x + 52 + 10
-  UI.Place(f.capPlus, box, x, y, 24, 22)
-  x = x + 24 + 12
-  if f.optRaise:IsShown() then
-    local rw = UI.ButtonWidth(f.optRaise)
-    if x + rw > UI.INNER then
-      y = y + 28
-      x = 0
+    local target = VP.professions.jc.target or 450
+    local expanded = false
+    local key = "total"
+    if bulk and VP.plan and VP.plan.bulk then
+      target = VP.plan.bulk.target or target
+      if VP.plan.bulk.plan then expanded = true; key = "bulk" end
     end
-    UI.Place(f.optRaise, box, x, y, rw, 22)
-  end
-  y = y + 22 + 5
-  UI.Place(f.capInfo, box, 0, y, UI.INNER)
-  y = y + 14
-  if f.rebuy:IsShown() or (f.clearTransit and f.clearTransit:IsShown()) or f.bulkReauth:IsShown() then
-    y = y + 6
-    y = UI.FlowButtons(box, { f.rebuy, f.clearTransit, f.bulkReauth }, y)
-  end
-  finish(2)
+    if f.open and f.open[key] ~= nil then expanded = f.open[key] end
+    f.materialsToggle:SetText((expanded and "Скрыть" or "Показать") .. " материалы до " .. tostring(target))
+    buttons({ f.materialsToggle })
+  elseif view == "earn" then
+    section("Огранка")
+    stepper(f.earnLimitLabel, f.earnMinus, nil, f.earnPlus)
+    section("Способы заработка")
+    f.cutToggle:SetText("Огранка камней: " .. onoff(VP.Earn.StrategyOn("cuts")))
+    f.prospectToggle:SetText("Просеивание руды: " .. onoff(VP.Earn.StrategyOn("prospect")))
+    f.enchMatsToggle:SetText("Продажа материалов для чар: " .. onoff(VP.Earn.StrategyOn("enchmats")))
+    f.emblemToggle:SetText("Эмблемы в заработке: " .. onoff(VP.Emblem.Enabled()))
+    buttons({ f.cutToggle, f.prospectToggle, f.enchMatsToggle })
+    buttons({ f.emblemToggle })
+    f.emblemReserveLabel:SetText("Оставить без обмена: Эмблема триумфа - " .. VP.Emblem.Reserve())
+    stepper(f.emblemReserveLabel, f.emblemMinus, nil, f.emblemPlus)
+  elseif view == "ench" then
+    section("Распыление")
+    f.deToggle:SetText("Распыление: " .. onoff(not db.enchDEOff))
+    f.deBuyToggle:SetText("Покупка зелёнок для распыления: " .. onoff(not db.enchBuyGreensOff))
+    f.deConfirm:SetText("Подтверждение распыления: " .. (db.enchDEConfirmed and "не спрашивать" or "спрашивать"))
+    buttons({ f.junkBtn, f.deClear })
+    buttons({ f.deToggle, f.deBuyToggle })
+    buttons({ f.deConfirm })
+    local marked = 0
+    for _ in pairs(db.enchJunk or {}) do marked = marked + 1 end
+    extra("|cffaaaaaaПомечено видов вещей: " .. marked .. ". Надетые вещи и вещи с камнями или чарами не распыляются.|r")
+  elseif view == "general" then
+    section("Покупки")
+    stepper(f.optCap, f.capMinus, f.optEdit, f.capPlus, nil, f.optRaise)
+    text(f.capInfo, "Потолок цены - единственный предел: лоты дороже потолка не покупаются.")
 
-  -- Продажа
-  section(3)
-  y = UI.FlowButtons(box, { f.sellToggle, f.sellPriceMode }, y)
-  local rows = f.sellRows or {}
-  local used = 0
-  if #rows == 0 then
-    y = y + 5
-    UI.Place(f.sellPreview, box, 0, y, UI.INNER)
-    f.sellPreview:SetText("|cffaaaaaaНечего продавать|r")
-    f.sellPreview:Show()
-    y = y + 14
-  else
-    f.sellPreview:Hide()
-    y = y + 5
-    local function row(values)
-      for c, spec in ipairs(UI.SELL_COLS) do
-        used = used + 1
-        local fs = f.sellCells[used]
-        if not fs then
-          fs = label(box, "", 0, 0, spec.w)
-          if fs.SetWordWrap then fs:SetWordWrap(false) end
-          f.sellCells[used] = fs
+    section("Продажа и сумки")
+    buttons({ f.sellPriceMode, f.sellToggle })
+    buttons({ f.bagToggle, f.bagNow })
+    local rows = f.sellRows or {}
+    local used = 0
+    if #rows == 0 then
+      text(f.sellPreview, "|cffaaaaaaНечего продавать|r")
+    else
+      gap()
+      local function row(values)
+        for c, spec in ipairs(UI.SELL_COLS) do
+          used = used + 1
+          local fs = f.sellCells[used]
+          if not fs then
+            fs = label(box, "", 0, 0, spec.w)
+            if fs.SetWordWrap then fs:SetWordWrap(false) end
+            f.sellCells[used] = fs
+          end
+          UI.Place(fs, box, spec.x + (c == 1 and 0 or 8), y, spec.w - (c == 1 and 0 or 8), 15)
+          fs:SetJustifyH(spec.align)
+          fs:SetText(VP.Clean(values[c] or ""))
+          fs:Show()
         end
-        UI.Place(fs, box, spec.x + (c == 1 and 0 or 8), y, spec.w - (c == 1 and 0 or 8))
-        fs:SetJustifyH(spec.align)
-        fs:SetText(VP.Clean(values[c] or ""))
-        fs:Show()
+        y = y + 17
       end
-      y = y + 15
+      local head = {}
+      for c, spec in ipairs(UI.SELL_COLS) do head[c] = "|cffffd100" .. spec.title .. "|r" end
+      row(head)
+      for _, r in ipairs(rows) do row(r) end
     end
-    local head = {}
-    for c, spec in ipairs(UI.SELL_COLS) do head[c] = "|cffffd100" .. spec.title .. "|r" end
-    row(head)
-    local limit = #rows > 3 and 2 or #rows
-    for i = 1, limit do row(rows[i]) end
-    if #rows > limit then
-      row({ "|cffaaaaaa... и ещё " .. tostring(#rows - limit) .. "|r", "", "", "", "" })
+
+    section("Почта в пути")
+    local transit = {}
+    local plan = VP.plan
+    for id, n in pairs(plan and plan.transit or {}) do
+      if (tonumber(n) or 0) > 0 then transit[#transit + 1] = { id = id, n = n } end
     end
-  end
-  for i = used + 1, #f.sellCells do f.sellCells[i]:Hide() end
-  finish(3)
+    table.sort(transit, function(a, b) return tostring(a.id) < tostring(b.id) end)
+    local lines = {}
+    for _, t in ipairs(transit) do
+      local name = VP.Safe(GetItemInfo, t.id) or (VP.professions.jc.items and VP.professions.jc.items[t.id]) or ("item:" .. tostring(t.id))
+      local left = VP.Mail and VP.Mail.TransitRemaining and VP.Mail.TransitRemaining(t.id)
+      lines[#lines + 1] = tostring(name) .. " x" .. tostring(t.n) .. (left and (" - ждать ещё " .. VP.Mail.FormatRemaining(left)) or "")
+    end
+    for _, purchase in ipairs(db.mailPending or {}) do
+      lines[#lines + 1] = tostring(purchase.name or purchase.id) .. " x" .. tostring(purchase.count or 1) .. " - покупка подтверждается"
+    end
+    extra(#lines > 0 and table.concat(lines, "\n") or "|cffaaaaaaНет покупок в пути|r")
+    buttons({ f.clearTransit, f.rebuy, f.mailStop })
 
-  -- Сумки
-  section(4)
-  y = UI.FlowButtons(box, { f.bagToggle, f.bagNow }, y)
-  finish(4)
-
-  -- Сервис
-  section(5)
-  y = UI.FlowButtons(box, f.serviceButtons, y)
-  finish(5)
-
-  -- 0.10.0: emblems option and daily summary
-  if f.emblemToggle then
-    f.sections[6] = f.sections[6] or { title = f.extraTitle }
-    section(6)
-    y = UI.FlowButtons(box, { f.emblemToggle, f.emblemMinus, f.emblemPlus }, y)
-    f.emblemToggle:SetText("Эмблемы в заработке: " .. (VP.Emblem.Enabled() and "вкл" or "выкл"))
-    f.emblemReserveLabel:SetText("Запас Эмблема триумфа: " .. VP.Emblem.Reserve())
-    UI.Place(f.emblemReserveLabel, box, 0, y + 3, 300)
-    y = y + 18
-    finish(6)
-    f.sections[7] = f.sections[7] or { title = f.summaryTitle }
-    section(7)
+    section("Сводка")
     for i, lineText in ipairs(VP.Summary.Lines()) do
-      local fs = f.summaryLines[i]
-      fs:SetText(lineText)
-      UI.Place(fs, box, 0, y, UI.INNER)
-      fs:Show()
-      y = y + 28
+      if f.summaryLines[i] then text(f.summaryLines[i], lineText) end
     end
-    finish(7)
+
+    section("Сервис")
+    buttons(f.serviceButtons)
   end
 
+  if box.GetChildren then
+    for _, c in ipairs({ box:GetChildren() }) do
+      if type(c) == "table" and not c.wheelForward and c.EnableMouseWheel and c.SetScript then
+        c.wheelForward = true
+        c:EnableMouseWheel(true)
+        c:SetScript("OnMouseWheel", UI.WheelContent)
+      end
+    end
+  end
+  for i, sec in ipairs(f.sections) do
+    if i < #f.sections then sec.bottom = f.sections[i + 1].top - 16
+    else sec.bottom = y end
+  end
+
+  local changed = f.optionsHeight ~= y
   f.optionsHeight = y
-  box:ClearAllPoints()
-  box:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", UI.PAD, UI.PAD)
-  box:SetSize(UI.INNER, y)
+  box:SetSize(W, math.max(1, y))
+  if changed and not f.updatingWindow and f.lastPlan and f.lastDecision then
+    UI.UpdateWindow(f.lastDecision, f.lastPlan)
+  end
 end
 
 function UI.PlaceButtonDefault()

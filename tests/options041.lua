@@ -59,7 +59,7 @@ click(p.back)
 check(not p:IsShown() and f.scroll:IsShown(), "back returns to main content")
 
 click(f.optHelp)
-check(p:IsShown() and has(p.edit:GetText(), "ПКМ по кнопке -> Опции"), "help opens inside window")
+check(p:IsShown() and has(p.edit:GetText(), "ПКМ по кнопке - открыть это окно"), "help opens inside window")
 check(not has(p.edit:GetText(), "/vibeprof"), "help has no slash commands")
 f:Hide()
 f:GetScript("OnHide")(f)

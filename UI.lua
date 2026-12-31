@@ -190,7 +190,7 @@ function UI.LauncherText(d, plan)
       local info = A.scanInfo
       local o = info and info.over
       if not (A.results and #A.results > 0) and o then
-        local cmd = o.needPercent <= 1000 and ("Поднять потолок до " .. o.needPercent .. "%: ПКМ по кнопке -> Опции") or "Цена выше максимального потолка 1000%: ПКМ по кнопке -> Опции"
+        local cmd = o.needPercent <= 1000 and ("Поднять потолок до " .. o.needPercent .. "%: ПКМ по кнопке -> Общие") or "Цена выше максимального потолка 1000%: ПКМ по кнопке -> Общие"
         return "Дешевле всего: " .. VP.Money(o.unit) .. "/шт\nНа " .. VP.Money(o.excess) .. " выше потолка (+" .. o.excessPercent .. "%)\n" .. cmd
       end
       if d.click == "buy" and A.results and A.results[1] then
@@ -419,6 +419,9 @@ end
 UI.WIN_W = 720
 UI.PAD = 14
 UI.INNER = UI.WIN_W - UI.PAD * 2
+local CONTENT_W = 668
+UI.CONTENT_W = CONTENT_W
+UI.SCROLL_TOP = 80
 
 function UI.TextWidth(text, px)
   text = tostring(text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
@@ -446,10 +449,12 @@ end
 
 function UI.FlowButtons(parent, list, y)
   local x, any = 0, false
+  local limit = UI.INNER
+  if UI.window and parent == UI.window.options then limit = math.min(limit, CONTENT_W) end
   for _, b in ipairs(list) do
     if b:IsShown() then
-      local w = math.min(UI.INNER, UI.ButtonWidth(b))
-      if x > 0 and x + w > UI.INNER then
+      local w = math.min(limit, UI.ButtonWidth(b))
+      if x > 0 and x + w > limit then
         x = 0
         y = y + 28
       end
@@ -491,36 +496,6 @@ function UI.CreateWindow()
   UI.Place(close, f, UI.WIN_W - 34, 6, 28, 28)
   f.close = close
 
-  local function headerLine(font)
-    local fs = f:CreateFontString(nil, "OVERLAY", font)
-    fs:SetJustifyH("LEFT")
-    fs:SetJustifyV("TOP")
-    fs:SetWidth(UI.INNER)
-    return fs
-  end
-  f.headSkill = headerLine("GameFontNormal")
-  f.headMoney = headerLine("GameFontHighlightSmall")
-  f.headNow = headerLine("GameFontHighlight")
-  f.headAuction = headerLine("GameFontHighlightSmall")
-
-  local alt = CreateFrame("Button", nil, f)
-  local altText = alt:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  altText:SetPoint("CENTER", alt, "CENTER", 0, 0)
-  altText:SetText("|cff66ccff[другой рецепт]|r")
-  alt.text = altText
-  alt:SetScript("OnClick", function()
-    local ok, err = pcall(function()
-      local plan = VP.plan
-      if VP.IsActive() and plan and plan.current and #plan.current.step.options > 1 then
-        VP.Planner.CycleOption(plan.prof, plan.current.step.id)
-        VP.Refresh()
-      end
-    end)
-    if not ok then VP.RecordError("клик", err) end
-  end)
-  alt:Hide()
-  f.alt = alt
-
   local scroll = CreateFrame("ScrollFrame", "VibeProfScrollFrame", f, "UIPanelScrollFrameTemplate")
   scroll:SetSize(668, 160)
   scroll:SetPoint("TOPLEFT", f, "TOPLEFT", UI.PAD, -120)
@@ -539,6 +514,41 @@ function UI.CreateWindow()
     end)
   end
 
+  f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+  f.title:SetJustifyH("LEFT")
+  f.title:SetText("|cffffb347VibeProf|r" .. (VP.version and (" |cffaaaaaa" .. tostring(VP.version) .. "|r") or ""))
+  UI.Place(f.title, f, UI.PAD, 12, UI.INNER - 36, 22)
+
+  local function headerLine(font)
+    local fs = child:CreateFontString(nil, "OVERLAY", font)
+    fs:SetJustifyH("LEFT")
+    fs:SetJustifyV("TOP")
+    fs:SetWidth(CONTENT_W)
+    return fs
+  end
+  f.headSkill = headerLine("GameFontNormal")
+  f.headMoney = headerLine("GameFontHighlightSmall")
+  f.headNow = headerLine("GameFontHighlight")
+  f.headAuction = headerLine("GameFontHighlightSmall")
+
+  local alt = CreateFrame("Button", nil, child)
+  local altText = alt:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  altText:SetPoint("CENTER", alt, "CENTER", 0, 0)
+  altText:SetText("|cff66ccff[другой рецепт]|r")
+  alt.text = altText
+  alt:SetScript("OnClick", function()
+    local ok, err = pcall(function()
+      local plan = VP.plan
+      if VP.IsActive() and plan and plan.current and #plan.current.step.options > 1 then
+        VP.Planner.CycleOption(plan.prof, plan.current.step.id)
+        VP.Refresh()
+      end
+    end)
+    if not ok then VP.RecordError("клик", err) end
+  end)
+  alt:Hide()
+  f.alt = alt
+
   f.blocks = {}
   f.grid = {}
   f.toggles = {}
@@ -546,6 +556,8 @@ function UI.CreateWindow()
   UI.window = f
   UI.CreateOptions(f)
 
+  f:EnableMouseWheel(true)
+  f:SetScript("OnMouseWheel", wheelContent)
   f:SetScript("OnHide", function()
     if UI.CommitCapEdit then UI.CommitCapEdit() end
     if f.detail then UI.CloseDetail() end
@@ -562,7 +574,6 @@ local function stepName(sp)
 end
 
 UI.PANEL_H = 320
-local CONTENT_W = 668
 local COLS = {
   { title = "Материал", x = 0,   w = 280, align = "LEFT" },
   { title = "нужно",    x = 280, w = 56,  align = "RIGHT" },
@@ -592,6 +603,7 @@ function UI.ScrollWindow(offset)
   if f.scrollBar then
     f.scrollBar:SetMinMaxValues(0, max)
     f.scrollBar:SetValue(offset)
+    if max > 0.5 then f.scrollBar:Show() else f.scrollBar:Hide() end
   end
 end
 
@@ -650,21 +662,22 @@ end
 
 function UI.PlaceScroll(f)
   local pad = UI.PAD
-  local top = f.scrollTop or 120
-  local bottom = pad + (f.optionsHeight or UI.PANEL_H) + 12
+  local top = f.scrollTop or UI.SCROLL_TOP
   local h = tonumber((f:GetHeight())) or 640
-  local view = math.max(1, h - top - bottom)
+  local view = math.max(1, h - top - pad)
   UI.Place(f.scroll, f, pad, top, CONTENT_W, view)
   f.viewHeight = view
   if f.detail then
-    -- Help and log cover the content area, keeping the same lower boundary.
-    local detailTop = f.detailTop or top
-    UI.Place(f.detail, f, pad, detailTop, UI.INNER, math.max(1, h - detailTop - bottom))
+    UI.Place(f.detail, f, pad, top, UI.INNER, math.max(1, h - top - pad))
   end
 end
 
 local function layoutWindow(f, content, tables)
-  local y = 0
+  local y = f.statusBottom or 0
+  local optH = math.max(1, f.optionsHeight or 1)
+  UI.Place(f.options, f.child, 0, y, CONTENT_W, optH)
+  y = y + optH
+  if content:gsub("%s", "") ~= "" then y = y + 16 end
   local blocks, cells = 0, 0
   for _, b in pairs(f.toggles) do b:Hide() end
 
@@ -777,11 +790,10 @@ local function layoutWindow(f, content, tables)
   local screenH = tonumber((UIParent:GetHeight())) or 700
   if screenH <= 0 then screenH = 700 end
   local maxH = math.max(420, math.min(780, screenH - 60))
-  local chrome = (f.scrollTop or 120) + 12 + (f.optionsHeight or UI.PANEL_H) + UI.PAD
+  local chrome = (f.scrollTop or UI.SCROLL_TOP) + UI.PAD
   local desired = math.max(y, 36) + chrome
   if f.detail and f.detail:IsShown() then desired = math.max(desired, 640) end
-  local winH = math.min(maxH, math.max(420, desired))
-  if winH < chrome + 36 then winH = chrome + 36 end
+  local winH = math.min(maxH, math.max(300, desired))
   f:SetSize(UI.WIN_W, winH)
   f.contentHeight = y
   f.child:SetSize(CONTENT_W, math.max(1, y))
@@ -797,8 +809,8 @@ local function putHeader(f, fs, text, y, width)
     fs:Hide()
     return y
   end
-  width = width or UI.INNER
-  UI.Place(fs, f, UI.PAD, y, width)
+  width = width or CONTENT_W
+  UI.Place(fs, f.child, 0, y, width)
   fs._w = width
   fs:SetText(text)
   fs:Show()
@@ -823,6 +835,7 @@ end
 function UI.UpdateWindow(d, plan)
   local f = UI.window
   if not f then return end
+  f.updatingWindow = true
   UI.RefreshOptions()
   local prof = plan.prof
 
@@ -851,7 +864,7 @@ function UI.UpdateWindow(d, plan)
     skill = prof.name .. ": |cffffffffне изучено|r"
   end
   f.headSkillTop = "|cffffb347VibeProf|r"
-  local first = f.headSkillTop .. "    " .. skill
+  local first = skill
   if plan.current then
     local st = plan.current
     first = first .. "    Шаг " .. st.index .. " (" .. st.step.from .. "-" .. st.step.to .. "): " .. stepName(st)
@@ -869,25 +882,47 @@ function UI.UpdateWindow(d, plan)
     second = second .. "    |cffffd100Итого на прокачку: " .. VP.MoneyFull(t.net) .. "|r"
   end
 
-  local y = UI.PAD - 2
-  y = putHeader(f, f.headSkill, first, y, UI.INNER - 28) + 5
-  y = putHeader(f, f.headMoney, second, y) + 10
-  f.detailTop = y
-
+  local general = UI.ViewTab and UI.ViewTab() == "general"
+  local tab = VP.Modes.Current()
+  f.scrollTop = UI.SCROLL_TOP
+  f.detailTop = UI.SCROLL_TOP
+  local y = 0
+  if not f.statusTitle then
+    f.statusTitle = f.child:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    f.statusTitle:SetJustifyH("LEFT")
+    f.statusExtra = f.child:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.statusExtra:SetJustifyH("LEFT")
+    f.statusExtra:SetJustifyV("TOP")
+  end
+  local mode = VP.Modes.Get()
   local now = "|cffffd100Сейчас:|r " .. UI.Instruction(d, plan)
   if d.designRecipe and d.designRecipe.designVendor then
     now = now .. "\n" .. d.designRecipe.designVendor
   end
-  local nowWidth = UI.INNER
-  if plan.current and #plan.current.step.options > 1 then
-    local linkW = UI.TextWidth("[другой рецепт]", 7) + 8
-    UI.Place(f.alt, f, UI.WIN_W - UI.PAD - linkW, y - 1, linkW, 16)
-    f.alt:Show()
-    nowWidth = UI.INNER - linkW - 8
-  else
+  if general then
+    putHeader(f, f.headSkill, "", 0)
+    putHeader(f, f.headMoney, "", 0)
+    putHeader(f, f.headNow, "", 0)
+    putHeader(f, f.statusTitle, "", 0)
     f.alt:Hide()
+  else
+    y = putHeader(f, f.statusTitle, "|cffffb347Состояние: " .. (mode and mode.title or "") .. "|r", y) + 8
+    y = putHeader(f, f.headSkill, first, y) + 6
+    local nowWidth = CONTENT_W
+    if plan.current and #plan.current.step.options > 1 then
+      local linkW = UI.TextWidth("[другой рецепт]", 7) + 8
+      UI.Place(f.alt, f.child, CONTENT_W - linkW, y - 1, linkW, 16)
+      f.alt:Show()
+      nowWidth = CONTENT_W - linkW - 8
+    else
+      f.alt:Hide()
+    end
+    y = putHeader(f, f.headNow, now, y, nowWidth) + 6
+    -- Keep the alternate-recipe link inside the status area.
+    local _, _, _, _, altY = f.alt:GetPoint(1)
+    if f.alt:IsShown() and type(altY) == "number" then y = math.max(y, -altY + 20) end
+    y = putHeader(f, f.headMoney, second, y) + 6
   end
-  y = putHeader(f, f.headNow, now, y, nowWidth) + 5
 
   local auction = {}
   if VP.Auction.IsOpen() then
@@ -921,7 +956,41 @@ function UI.UpdateWindow(d, plan)
   else
     putHeader(f, f.headAuction, "", y)
   end
-  f.scrollTop = y + 5
+  if general then
+    putHeader(f, f.headAuction, "", 0)
+    putHeader(f, f.statusExtra, "", 0)
+    f.statusBottom = 0
+  else
+    local extra = {}
+    local tasks = plan.tasks or {}
+    local nextActions = d.nextActions or {}
+    if #nextActions > 0 then
+      local list = {}
+      for i, action in ipairs(nextActions) do
+        if i > 3 then break end
+        if type(action) == "string" then list[#list + 1] = action end
+      end
+      if #list > 0 then extra[#extra + 1] = "|cffffd100Основные действия:|r " .. table.concat(list, "; ") end
+    end
+    local optional = {}
+    for _, task in ipairs(tasks.optional or {}) do
+      if #optional >= 3 then break end
+      if type(task.action) == "string" and task.action ~= "" then optional[#optional + 1] = task.action end
+    end
+    if d.optionalSend and d.optionalSend.label then optional[#optional + 1] = d.optionalSend.label end
+    if #optional > 0 then extra[#extra + 1] = "|cffffd100Можно заодно:|r " .. table.concat(optional, "; ") end
+    local target = tonumber(prof.target) or 450
+    if tab ~= "earn" and plan.learned then
+      local skillNow = tonumber(plan.skill) or 0
+      extra[#extra + 1] = "|cffffd100Прогресс:|r " .. skillNow .. " из " .. target .. " (" .. math.min(100, math.floor(skillNow / target * 100)) .. "%)"
+    elseif tab == "earn" and VP.Earn and VP.Earn.Stats then
+      local st = VP.Earn.Stats()
+      extra[#extra + 1] = "|cffffd100Прогресс:|r потрачено " .. VP.MoneyFull(st.spent or 0) .. ", получено " .. VP.MoneyFull(st.earned or 0)
+    end
+    local endY = putHeader(f, f.statusExtra, table.concat(extra, "\n"), y)
+    if #extra > 0 then y = endY end
+    f.statusBottom = y + 16
+  end
   f.headerText = table.concat({ first, second, now, auctionText }, "\n") .. "\n"
 
   local s = ""
@@ -1002,6 +1071,26 @@ function UI.UpdateWindow(d, plan)
   if VP.lastError then
     s = s .. "\n|cffff4040Последняя ошибка:|r " .. tostring(VP.lastError)
   end
+  if general then
+    s = ""
+    if tables.money then s = "\1money\1" end
+    if VP.lastError then s = s .. "\n|cffff4040Последняя ошибка:|r " .. tostring(VP.lastError) end
+  elseif tab == "ench" then
+    local lines = VP.Enchant and VP.Enchant.TooltipLines and VP.Enchant.TooltipLines(plan) or {}
+    s = "|cffffb347Ход прокачки наложения чар|r\n" .. table.concat(lines, "\n")
+  elseif tab == "earn" then
+    local ok, lines = pcall(VP.Earn.TooltipLines, plan)
+    s = "|cffffb347План заработка|r"
+    if ok and type(lines) == "table" then
+      for i, line in ipairs(lines) do
+        if i > 1 then s = s .. "\n" .. tostring(line) end
+      end
+    end
+  else
+    s = "|cffffb347Материалы и прокачка|r\n" .. s
+  end
+  f.lastDecision, f.lastPlan = d, plan
+  f.updatingWindow = nil
   layoutWindow(f, s, tables)
 end
 

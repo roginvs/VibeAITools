@@ -119,9 +119,12 @@ VP.UI.CreateWindow()
 local w = VP.UI.window
 VP.UI.CreateOptions(w)
 check(w.tabs and w.tabs.jc and w.tabs.earn and w.tabs.ench, "options has three tabs")
-eq(w.tabs.jc:GetText(), "Ювелирка", "tab title jc")
-eq(w.tabs.earn:GetText(), "Зарабатывание", "tab title earn")
-eq(w.tabs.ench:GetText(), "Наложение чар", "tab title ench")
+local function tabPlain(id)
+  return (tostring(w.tabs[id]:GetText()):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+end
+eq(tabPlain("jc"), "Ювелирка", "tab title jc")
+eq(tabPlain("earn"), "Зарабатывание", "tab title earn")
+eq(tabPlain("ench"), "Наложение чар", "tab title ench")
 db.workMode = "level"; db.tab = nil
 w.tabs.earn:GetScript("OnClick")(w.tabs.earn)
 eq(db.workMode, "earn", "earn tab switches to earn")

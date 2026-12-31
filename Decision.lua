@@ -1326,7 +1326,7 @@ function VP.Refresh()
   local capNow = tonumber(db.capPercent) or 200
   if capNow >= 500 and not db.capHintShown then
     db.capHintShown = true
-    UI.ShowHint("Потолок цены сейчас " .. capNow .. "%. Обычная цена больше не сбивается случайными дешёвыми лотами: можно снизить потолок до 200%: ПКМ по кнопке -> Опции")
+    UI.ShowHint("Потолок цены сейчас " .. capNow .. "%. Обычная цена больше не сбивается случайными дешёвыми лотами: можно снизить потолок до 200%: ПКМ по кнопке -> Общие")
     if UI.hint then UI.hint.remaining = 8 end
   end
 

@@ -32,6 +32,11 @@ E.Enchanting = {
 
 local function db() return VP.InitDB() end
 
+function E.StrategyOn(id)
+  local s = db().earnStrategies
+  return not (type(s) == "table" and s[id] == false)
+end
+
 function E.On()
   if VP.Modes then return VP.Modes.Current() == "earn" end
   return db().workMode == "earn"
@@ -205,7 +210,7 @@ function E.Plan(plan)
   local skill = plan.skill or 0
   local limit = E.Limit()
   local known, designs = {}, {}
-  for _, cut in ipairs(E.AllCuts()) do
+  for _, cut in ipairs(E.StrategyOn("cuts") and E.AllCuts() or {}) do
     local have = count(total, cut.gem)
     local profit, cost, info = E.CraftProfit(prof, cut, have)
     local row = { cut = cut, profit = profit, cost = cost, info = info, gems = have }
@@ -243,6 +248,7 @@ end
 -- this character's own enchanting route plus other characters' recorded needs.
 function E.EnchantingStacks()
   local out = {}
+  if not E.StrategyOn("enchmats") then return out end
   local byId = {}
   for bag = 0, (NUM_BAG_SLOTS or 4) do
     local slots = tonumber((VP.Safe(GetContainerNumSlots, bag))) or 0

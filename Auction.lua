@@ -600,7 +600,7 @@ local function finishScan(prof, needed)
     if info.over then
       local o = info.over
       A.status = "Все лоты дороже потолка (" .. info.expensive .. " шт.), не покупаю. Дешевле всего: "
-        .. VP.Money(o.unit) .. "/шт, на " .. VP.Money(o.excess) .. " выше потолка. Поднять потолок до " .. math.min(o.needPercent, 1000) .. "%: ПКМ по кнопке -> Опции"
+        .. VP.Money(o.unit) .. "/шт, на " .. VP.Money(o.excess) .. " выше потолка. Поднять потолок до " .. math.min(o.needPercent, 1000) .. "%: ПКМ по кнопке -> Общие"
     else
       A.status = "На аукционе нет лотов с ценой выкупа: " .. tostring(A.itemName) .. " (просмотрено " .. tostring(info.pages) .. " стр.)"
     end

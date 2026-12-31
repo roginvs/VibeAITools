@@ -9,14 +9,14 @@ VP.Store = ST
 
 ST.OWNERS = {
   Core = { "schema", "capPercent", "prof", "button", "window", "hidden", "capMigrated200", "launcherShown041", "capHintShown", "sellAH", "sellPriceMode", "autoBags" },
-  Modes = { "tab", "workMode" },
+  Modes = { "tab", "workMode", "optionsGeneral" },
   Planner = { "choices", "bank", "milestones" },
   Recipes = { "recipes", "recipesUnknown", "recipesScanned" },
   Mail = { "mail", "mailMeta", "mailPending", "mailBuys", "mailBuysMigrated", "moneyMail", "mailScannedAt" },
   Store = { "spentByProf", "bulkByProf", "spent", "bulk" },
-  Earn = { "earnLimit", "earnStats" },
+  Earn = { "earnLimit", "earnStats", "earnStrategies" },
   Auction = { "ahPosted" },
-  Enchant = { "enchBought", "enchJunk", "enchDEConfirmed" },
+  Enchant = { "enchBought", "enchJunk", "enchDEConfirmed", "enchDEOff", "enchBuyGreensOff" },
   Debug = { "debug", "lastError" },
   Account = { "VibeProfAccountDB.enchNeeds" },
 }

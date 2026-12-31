@@ -52,6 +52,10 @@ local db = VP.InitDB()
 
 -- Bounds relative to the top-left corner of the main window.
 local function bounds(w)
+  if w == f.child then
+    local b = bounds(f.scroll)
+    return b and { x = b.x, y = b.y, w = f.child:GetWidth(), h = f.child:GetHeight() }
+  end
   if w == f then return { x = 0, y = 0, w = f:GetWidth(), h = f:GetHeight() } end
   local point, rel, relPoint, x, y = w:GetPoint(1)
   if not rel then return nil end
@@ -113,28 +117,73 @@ local function verify(case)
   check(opts and sc, case .. ": main bounds resolved")
   if not opts or not sc then return end
 
-  local header = { f.headSkill, f.headMoney, f.headNow, f.headAuction, f.alt }
-  for i, w in ipairs(header) do
+  local title = bounds(f.title)
+  check(title ~= nil, case .. ": title bound")
+  local previous
+  for _, mode in ipairs(f.tabList) do
+    local tab = f.tabs[mode.id]
+    local b = bounds(tab)
+    check(tab.parent == f and visible(tab), case .. ": fixed tab " .. mode.id)
+    check(b ~= nil, case .. ": tab bound " .. mode.id)
+    if b then
+      check(title and title.y + title.h <= b.y, case .. ": title above tab " .. mode.id)
+      check(b.y + b.h <= sc.y, case .. ": tab above content " .. mode.id)
+      check(inside(b, { x = 10, y = 0, w = W - 20, h = H }), case .. ": tab inside window " .. mode.id)
+      check(b.w >= len(tab:GetText()) * 7 + 16, case .. ": tab fits text " .. mode.id)
+      if previous then check(previous.x + previous.w <= b.x and previous.y == b.y, case .. ": tabs in one row") end
+      previous = b
+    end
+    local active = UI.ViewTab() == mode.id
+    check(tab.mark:IsShown() == active and tab.fill:IsShown() == active, case .. ": active highlight " .. mode.id)
+  end
+
+  local header = { f.statusTitle, f.headSkill, f.headNow, f.headMoney, f.headAuction, f.statusExtra }
+  local last
+  for _, w in ipairs(header) do
     if visible(w) then
       local b = bounds(w)
       check(b ~= nil, case .. ": header bound " .. desc(w))
       if b then
-        check(inside(b, { x = 0, y = 0, w = W, h = sc.y }), case .. ": header above scroll " .. desc(w))
-        for j = i + 1, #header do
-          local o = header[j]
-          if visible(o) then
-            local c = bounds(o)
-            check(c and not overlap(b, c), case .. ": header overlap " .. desc(w) .. " / " .. desc(o))
+        check(w.parent == f.child and b.y >= sc.y, case .. ": status below tabs " .. desc(w))
+        check(b.y + b.h <= opts.y + 0.01, case .. ": status above settings " .. desc(w))
+        if last then check(last.y + last.h <= b.y + 0.01, case .. ": status order " .. desc(w)) end
+        if not f.detail or true then
+          if f.alt:IsShown() then
+            local al = bounds(f.alt)
+            check(al and not overlap(b, al), case .. ": alternate recipe overlap " .. desc(w))
           end
         end
+        last = b
       end
     end
   end
 
-  check(opts.y - (sc.y + sc.h) >= 10, case .. ": gap between scroll and options: " .. tostring(opts.y - (sc.y + sc.h)))
+  check(f.options.parent == f.child, case .. ": settings scroll with content")
   check(sc.x >= 10 and sc.x + sc.w + 6 + 16 <= W - 10, case .. ": scrollbar inside window")
   check(math.abs(sc.h - f.viewHeight) < 0.01 and sc.h > 0, case .. ": fixed scroll height")
-  check(inside(opts, { x = 10, y = 10, w = W - 20, h = H - 20 }), case .. ": options inside margins")
+  check(inside(sc, { x = 10, y = 10, w = W - 20, h = H - 20 }), case .. ": scroll inside window")
+  check(inside(opts, bounds(f.child)), case .. ": options inside content")
+  check(f.scrollBar:IsShown() == (f.contentHeight - f.viewHeight > 0.5), case .. ": scrollbar only for long content")
+
+  local expected = {
+    jc = { "bulkMode", "materialsToggle" },
+    earn = { "earnMinus", "earnPlus", "cutToggle", "prospectToggle", "enchMatsToggle", "emblemToggle", "emblemMinus" },
+    ench = { "junkBtn", "deToggle", "deBuyToggle" },
+    general = { "optCap", "sellPriceMode", "bagToggle", "optHelp", "optDebug" },
+  }
+  for id, keys in pairs(expected) do
+    for _, key in ipairs(keys) do
+      check(f[key]:IsShown() == (UI.ViewTab() == id), case .. ": " .. key .. " visibility")
+    end
+  end
+  for _, list in ipairs({ f.blocks, f.grid, f.toggles }) do
+    for _, w in pairs(list) do
+      if visible(w) then
+        local b = bounds(w)
+        check(b and b.y >= opts.y + opts.h - 0.01, case .. ": details after settings " .. desc(w))
+      end
+    end
+  end
 
   for i = 1, #f.sections do
     local sec = f.sections[i]
@@ -193,7 +242,7 @@ local function verify(case)
 
   local bulk = VP.Planner.BulkOn()
   for _, w in ipairs({ f.bulkLabel, f.bulkMinus, f.bulkEdit, f.bulkPlus }) do
-    check(w:IsShown() == bulk, case .. ": bulk target visibility")
+    check(w:IsShown() == (UI.ViewTab() == "jc" and bulk), case .. ": bulk target visibility")
   end
 end
 
@@ -253,6 +302,7 @@ local sales = {
 }
 for i, st in ipairs(sales) do st.bag, st.slot = 0, i end
 VP.Sell.Surplus = function() return { sales[1], sales[2] }, { sales[3], sales[4] } end
+UI.SelectTab("general")
 VP.Refresh()
 check(#f.sellRows == 4, "sale rows collected")
 check(plain(f.sellCells[1]:GetText()) == "Предмет" and plain(f.sellCells[5]:GetText()) == "куда", "sale table headers")
@@ -276,8 +326,10 @@ UI.RefreshOptions = function()
 end
 VP.Refresh()
 check(f.optRaise:IsShown(), "raise cap visible")
-check(plain(f.headAuction:GetText()):find("Аукцион", 1, true) ~= nil, "auction info in header")
 verify("auction")
+UI.SelectTab("jc")
+check(plain(f.headAuction:GetText()):find("Аукцион", 1, true) ~= nil, "auction info in header")
+verify("auction jc")
 
 f.bulkMode:GetScript("OnClick")(f.bulkMode)
 check(VP.Planner.BulkOn(), "switch to bulk")
@@ -306,12 +358,13 @@ VP.Refresh()
 
 UI.ShowDetail("debug")
 verify("detail")
-local d, o = bounds(f.detail), bounds(f.options)
-check(d and d.y + d.h <= o.y - 10, "detail panel ends before options")
+local d, o = bounds(f.detail), bounds(f.scroll)
+check(d and d.y == o.y and d.y + d.h <= f:GetHeight(), "detail panel stays below tabs and inside window")
 UI.CloseDetail()
 
 -- Service buttons wrap when the available width is smaller.
 local savedInner = UI.INNER
+UI.SelectTab("general")
 UI.INNER = 400
 local endY = UI.FlowButtons(f.options, f.serviceButtons, 0)
 check(endY > 22, "buttons wrap to another row in a narrow area")
@@ -381,6 +434,47 @@ typeText("600")
 f:Hide()
 f:GetScript("OnHide")(f)
 check(db.capPercent == 600, "closing window saves pending edit")
+
+-- Every tab, including long content and persisted selection.
+UI.ShowWindow()
+UI.SelectTab("jc")
+local dbTabs = VP.InitDB()
+for _, id in ipairs({ "jc", "earn", "ench" }) do
+  f.tabs[id]:GetScript("OnClick")(f.tabs[id])
+  check(dbTabs.tab == id and UI.ViewTab() == id, "tab selects mode " .. id)
+  VP.Refresh()
+  verify("tab " .. id)
+end
+f.tabs.general:GetScript("OnClick")(f.tabs.general)
+check(dbTabs.tab == "ench" and dbTabs.optionsGeneral == true, "general tab keeps active mode and is saved")
+check(UI.ViewTab() == "general", "saved general tab is shown")
+verify("general")
+VP.Mail.AddRecord(36929, 2, "layout-test")
+VP.Refresh()
+local mailText = ""
+for _, t in ipairs(f.extraTexts) do if visible(t) then mailText = mailText .. plain(t:GetText()) end end
+check(mailText:find("x2", 1, true) ~= nil and f.clearTransit:IsShown(), "general shows in-transit mail and clear button")
+verify("general mail")
+f.tabs.earn:GetScript("OnClick")(f.tabs.earn)
+local cut = VP.Earn.StrategyOn("cuts")
+f.cutToggle:GetScript("OnClick")(f.cutToggle)
+check(VP.Earn.StrategyOn("cuts") == not cut, "cutting strategy toggles")
+f.cutToggle:GetScript("OnClick")(f.cutToggle)
+f.tabs.ench:GetScript("OnClick")(f.tabs.ench)
+f.deToggle:GetScript("OnClick")(f.deToggle)
+check(dbTabs.enchDEOff == true and #VP.Enchant.DisenchantCandidates(VP.plan) == 0, "disenchanting can be disabled")
+f.deToggle:GetScript("OnClick")(f.deToggle)
+f.tabs.jc:GetScript("OnClick")(f.tabs.jc)
+local original = VP.decision
+local longDecision = {}
+for k, v in pairs(original) do longDecision[k] = v end
+longDecision.nextActions = { string.rep("длинное действие ", 60) }
+UIParent:SetHeight(600)
+UI.UpdateWindow(longDecision, VP.plan)
+verify("long content")
+check(f.scrollBar:IsShown(), "long content enables scrolling")
+UIParent:SetHeight(1080)
+VP.Refresh()
 
 print(string.format("%d checks, %d failures", checks, fails))
 if fails > 0 then os.exit(1) end

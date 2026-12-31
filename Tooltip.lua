@@ -279,7 +279,7 @@ function T.Build(d, plan)
         add(col(RED, string.format("Самый дешёвый лот дороже потолка: %d шт. за %s (%s/шт)",
           o.lot.count, VP.Money(o.lot.buyout), VP.Money(o.unit))))
         add(col(RED, "На " .. VP.Money(o.excess) .. " выше потолка (+" .. o.excessPercent .. "%)"))
-        add(col(YELLOW, "Поднять потолок до " .. math.min(o.needPercent, 1000) .. "%: ПКМ по кнопке -> Опции"))
+        add(col(YELLOW, "Поднять потолок до " .. math.min(o.needPercent, 1000) .. "%: ПКМ по кнопке -> Общие"))
       elseif same and A.waiting then
         add(col(YELLOW, "Идёт поиск..."))
       else
@@ -911,7 +911,7 @@ function T.BuildStable(d, plan, width, measure)
           detail[2] = col(RED, string.format("Самый дешёвый лот дороже потолка: %d шт. за %s (%s/шт)",
             o.lot.count, VP.Money(o.lot.buyout), VP.Money(o.unit)))
           detail[3] = col(RED, "На " .. VP.Money(o.excess) .. " выше потолка (+" .. o.excessPercent .. "%)")
-          warn(YELLOW, "Поднять потолок до " .. math.min(o.needPercent, 1000) .. "%: ПКМ по кнопке -> Опции")
+          warn(YELLOW, "Поднять потолок до " .. math.min(o.needPercent, 1000) .. "%: ПКМ по кнопке -> Общие")
         elseif same and A.waiting then
           detail[2] = col(YELLOW, "Идёт поиск...")
         else

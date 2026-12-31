@@ -101,6 +101,7 @@ check((M.TransitPending()[24243] or 0) == 0, "stale transit auto-expires after 1
 M.AddRecord(24243, 4, "clear-1")
 VP.Refresh()
 UI.ShowWindow()
+UI.SelectTab("general")
 check(UI.window.clearTransit and UI.window.clearTransit:IsShown(), "clearTransit button shown when items are in transit")
 UI.window.clearTransit:GetScript("OnClick")(UI.window.clearTransit)
 check((M.TransitPending()[24243] or 0) == 0, "clearTransit button clears transit")
