@@ -96,10 +96,14 @@ check(VP.decision.click ~= "search" and VP.decision.click ~= "buy", "in transit 
 
 AuctionFrame:Show()
 VP.Refresh()
-check(VP.decision.click == "estimate", "AH warns before buying over estimate: " .. tostring(VP.decision.click))
+check(VP.decision.click == "window" and has(VP.decision.label, "Иди на почту / забери покупки"), "AH sends player to mail: " .. tostring(VP.decision.label))
 left()
 VP.Refresh()
-check(VP.decision.click == "search" or VP.decision.click == "buy", "second click allows buying: " .. tostring(VP.decision.click))
+check(VP.decision.click == "window", "second click does not buy again: " .. tostring(VP.decision.click))
+UI.ShowWindow()
+UI.window.rebuy._scripts.OnClick(UI.window.rebuy)
+check(VP.decision.click == "search" or VP.decision.click == "buy", "explicit rebuy from window allows buying: " .. tostring(VP.decision.click))
+UI.window:Hide()
 
 -- Stale query timeout
 AuctionFrame:Show()

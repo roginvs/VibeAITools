@@ -598,16 +598,51 @@ function UI.MailDecision(d, plan)
     local buy = UI.NextBuy(plan)
     if buy then return d end
     local est = UI.EstimateBuy(plan)
-    if est then
-      local name = VP.Planner.ItemName(prof, est.id)
-      if M.buyOverride == est.id then
-        local nd = ahDecision(plan, est)
-        nd.estimateOverride = true
-        return nd
+    if est and M.buyOverride == est.id then
+      local nd = ahDecision(plan, est)
+      nd.estimateOverride = true
+      return nd
+    end
+    local mailCount = mailForStep(plan)
+    if est or mailCount > 0 then
+      local canCraft = false
+      if d.click == "craft" then
+        local spell = C.TargetRecipe(plan)
+        local recipe = spell and prof.recipes[spell]
+        if recipe then
+          canCraft = true
+          for _, rg in ipairs(recipe.reagents) do
+            if (plan.bags[rg[1]] or 0) - ((prof.reserve or {})[rg[1]] or 0) < rg[2] then canCraft = false end
+          end
+        end
       end
-      return { click = "estimate", buy = est,
-        label = "В пути: " .. name .. ". ЛКМ ещё раз: всё равно купить",
-        todo = "По оценке " .. name .. " на почте. Зайди на почту и проверь. Если письма нет, нажми ещё раз, чтобы купить." }
+      if not canCraft then
+        local ids, list = {}, {}
+        local gross = plan.current and plan.current.gross or {}
+        for id, c in pairs(plan.mail or {}) do
+          if c > 0 and (gross[id] or 0) > 0 then ids[#ids + 1] = id end
+        end
+        for id, c in pairs(plan.transit or {}) do
+          if c > 0 and (gross[id] or 0) > 0 and (plan.mail[id] or 0) <= 0 then ids[#ids + 1] = id end
+        end
+        table.sort(ids, function(x, y)
+          local design = plan.part and plan.part.recipe.design
+          if (x == design) ~= (y == design) then return x == design end
+          return x < y
+        end)
+        for i, id in ipairs(ids) do
+          if i > 2 then break end
+          local c = (plan.mail[id] or 0) + (plan.transit[id] or 0)
+          list[#list + 1] = VP.Planner.ItemName(prof, id) .. " x" .. c
+        end
+        if #ids > 2 then list[#list + 1] = "ещё " .. (#ids - 2) .. " " .. VP.Plural(#ids - 2, "вид", "вида", "видов") end
+        local text = "Иди на почту / забери покупки"
+        local detail = text
+        if #list > 0 then detail = text .. ": " .. table.concat(list, ", ") end
+        detail = detail .. ". На этом шаге больше ничего покупать не нужно."
+        return { click = "window", mailItems = math.max(mailCount, 1), label = text, instruction = detail, todo = detail,
+          designRecipe = d.designRecipe, needsRecipe = d.needsRecipe }
+      end
     end
     return d
   end
@@ -669,7 +704,11 @@ function UI.MailDecision(d, plan)
     end
     local buy = UI.NextBuy(plan)
     if mailCoversStep(plan) or (not buy and n > 0 and d.click ~= "learn" and not plan.rankNeeded) then
-      return decision()
+      local md = decision()
+      local text = "Иди на почту / забери покупки"
+      md.instruction = text .. ". " .. md.label
+      md.label, md.todo = text, md.instruction
+      return md
     end
     if buy and not plan.rankNeeded and d.click ~= "learn" then
       local md = decision()
@@ -930,6 +969,21 @@ function VP.Refresh()
     local est = UI.EstimateBuy and UI.EstimateBuy(plan)
     if est and VP.Mail.buyOverride == est.id then buy = est end
   end
+  if not buy and VP.Auction.IsOpen() and (plan.current or plan.state == "done") then
+    local A = VP.Auction
+    local fallbackDesign = false
+    local part = plan.part
+    local design = part and part.recipe and part.recipe.design
+    -- Rare fallback: the UI lets the user buy a design that is missing but not listed as a purchase.
+    if design and A.itemID == design and VP.Planner.KnowsRecipe(prof, part.spell) ~= true
+        and (plan.owned[design] or 0) == 0 then
+      fallbackDesign = true
+    end
+    if not fallbackDesign and (A.waiting or A.queued or A.resultsReady) then
+      if VP.Debug then VP.Debug.Add("nothing left to buy, scan cancelled") end
+      A.StopScan()
+    end
+  end
   if buy and VP.Auction.IsOpen() then
     if VP.Auction.itemID ~= buy.id then
       VP.Auction.results = nil
@@ -1173,6 +1227,30 @@ function UI.ShowHint(text)
   f:Show()
 end
 
+-- A stale launcher decision must not search for or buy an item that is already covered.
+local function staleSearch(d)
+  if d.click ~= "search" and d.click ~= "buy" then return false end
+  local old = VP.plan
+  local profKey = VP.InitDB().prof or "jc"
+  local fresh = VP.Planner.Build(profKey)
+  local buy = UI.NextBuy(fresh)
+  local want = d.buy or UI.NextBuy(old)
+  local est = not buy and UI.EstimateBuy(fresh) or nil
+  if est and VP.Mail and VP.Mail.buyOverride == est.id and want and want.id == est.id then return false end
+  if buy then
+    if not want or buy.id == want.id then return false end
+    -- Another still-needed item is allowed (designs).
+    if (fresh.buyNow and fresh.buyNow[want.id] or 0) > 0 then return false end
+  elseif d.designRecipe and want and want.id == d.designRecipe.design
+      and (fresh.owned[want.id] or 0) == 0 then
+    return false
+  end
+  VP.Auction.StopScan()
+  VP.Refresh()
+  UI.ShowHint(UI.Instruction(VP.decision, VP.plan))
+  return true
+end
+
 function UI.Perform(d)
   if not VP.IsActive() then
     local paused = UI.PausedInstruction()
@@ -1183,6 +1261,7 @@ function UI.Perform(d)
   if not d or not plan then UI.ShowHint(UI.Instruction(d, plan)); return end
   local prof = plan.prof
   local msg
+  if staleSearch(d) then return end
   UI.ShowHint(UI.Instruction(d, plan))
   if d.click == "design" then
     local use = d.useDesign
@@ -1638,6 +1717,21 @@ function UI.CreateWindow()
   end)
   f.alt = alt
 
+  -- Explicit fallback if purchased items never arrived by mail.
+  local rebuy = makeButton(f, "Письма нет: купить снова", 210, 22)
+  rebuy:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 10)
+  rebuy:SetScript("OnClick", function()
+    if not VP.IsActive() then return end
+    local plan = VP.plan
+    local est = plan and UI.EstimateBuy(plan)
+    if est and VP.Auction.IsOpen() then
+      VP.Mail.buyOverride = est.id
+      VP.Refresh()
+    end
+  end)
+  rebuy:Hide()
+  f.rebuy = rebuy
+
   UI.CreateOptions(f)
 
   f:Hide()
@@ -1912,6 +2006,14 @@ function UI.UpdateWindow(d, plan)
     action = table.concat(ac) .. "..."
   end
   f.act:SetText(d.click == "window" and "Подсказка" or action)
+  if f.rebuy then
+    local est = UI.EstimateBuy(plan)
+    if est and VP.Auction.IsOpen() and VP.Mail and VP.Mail.buyOverride ~= est.id and not VP.Mail.HasPending() then
+      f.rebuy:Show()
+    else
+      f.rebuy:Hide()
+    end
+  end
   if plan.current and #plan.current.step.options > 1 then f.alt:Show() else f.alt:Hide() end
 end
 

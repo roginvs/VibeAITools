@@ -65,7 +65,7 @@ VP.Refresh()
 UI.Perform(VP.decision)
 settle()
 check(pagesQueried() == "0", "enough on page 0 stops paging: " .. pagesQueried())
-check(sorts[2] == "unitprice:false", "sorted by unit price: " .. tostring(sorts[2]))
+check(sorts[2] == "buyout:false", "sorted by supported buyout column: " .. tostring(sorts[2]))
 check(VP.decision.click == "buy", "ready to buy: " .. tostring(VP.decision.click))
 
 -- Buy, then next click buys the next lot on the same page without a new query.

@@ -27,6 +27,34 @@ local function lotFromIndex(i)
   return { index = i, name = name, itemID = id, count = tonumber(count) or 0, buyout = tonumber(buyout) or 0 }
 end
 
+-- Accept a result page regardless of price: expensive lots must still be reported as over the cap.
+local function fold(s)
+  s = tostring(s or ""):lower()
+  return (s:gsub("[\208\209][\128-\191]", function(c)
+    local a, b = c:byte(1, 2)
+    local cp = (a - 192) * 64 + (b - 128)
+    if cp >= 0x410 and cp <= 0x42F then cp = cp + 32
+    elseif cp == 0x401 then cp = 0x451
+    else return c end
+    return string.char(192 + math.floor(cp / 64), 128 + cp % 64)
+  end))
+end
+
+function A.RelevantBatch()
+  local n = tonumber((VP.Safe(GetNumAuctionItems, "list"))) or 0
+  if n == 0 then return true end
+  local query = fold(A.itemName)
+  if query == "" then return true end
+  for i = 1, n do
+    local lot = lotFromIndex(i)
+    if lot then
+      if lot.itemID and lot.itemID == A.itemID then return true end
+      if fold(lot.name):find(query, 1, true) then return true end
+    end
+  end
+  return false
+end
+
 -- Reference price per unit (copper) and cap.
 function A.Cap(prof, itemID)
   local ref = VP.Planner.Price(prof, itemID)
@@ -115,21 +143,26 @@ function A.SendPage(page)
   A.page = page
   A.queued = nil
   A.queuedPage = nil
-  A.waiting = true
+  A.waiting = false
   A.resultsReady = nil
+  A.rejectedBatch = nil
   A.queryAt = GetTime and GetTime() or 0
   A.status = "Ищу: " .. tostring(A.itemName) .. ", стр. " .. tostring(page + 1)
-  -- Sort by unit buyout ascending so cheap lots come first and paging can stop early.
+  -- 3.3.5 has no unitprice sort column; buyout is supported. Lots are sorted per unit locally.
+  -- Sorting can fire AUCTION_ITEM_LIST_UPDATE for the old list: do it before waiting for results.
   A.sortedByUnit = false
+  A.sorting = true
   if SortAuctionClearSort and SortAuctionSetSort then
     local ok = pcall(function()
       SortAuctionClearSort("list")
-      SortAuctionSetSort("list", "unitprice", false)
+      SortAuctionSetSort("list", "buyout", false)
       if SortAuctionApplySort then SortAuctionApplySort("list") end
     end)
     A.sortedByUnit = ok and true or false
   end
-  log("QueryAuctionItems " .. tostring(A.itemName) .. " page=" .. tostring(page) .. (A.sortedByUnit and " sorted=unitprice" or ""))
+  A.sorting = nil
+  log("QueryAuctionItems " .. tostring(A.itemName) .. " page=" .. tostring(page) .. (A.sortedByUnit and " sorted=buyout" or ""))
+  A.waiting = true
   QueryAuctionItems(A.itemName, nil, nil, nil, nil, nil, page, nil, nil)
   ensurePoll()
   return true
@@ -217,12 +250,36 @@ function A.CheckTimeout()
   return false
 end
 
+-- Cancel automatic auction work when this item is no longer needed.
+function A.StopScan()
+  A.waiting = false
+  A.resultsReady = nil
+  A.queued = nil
+  A.queuedPage = nil
+  A.rejectedBatch = nil
+  A.mode = nil
+  A.retries = 0
+  A.results = nil
+  A.found = nil
+  A.collected = nil
+  A.confirm = nil
+  A.scanInfo = nil
+  if A.poll then A.poll:Hide() end
+end
+
 function A.Poll()
   if not A.IsOpen() then
     if A.poll then A.poll:Hide() end
     return
   end
   A.CheckTimeout()
+  if A.waiting and A.rejectedBatch and A.RelevantBatch() then
+    A.waiting = false
+    A.resultsReady = true
+    A.retries = 0
+    A.rejectedBatch = nil
+    log("auction list became relevant page " .. tostring(A.page))
+  end
   if A.queued and A.itemID and canQuery() then
     local page = A.queuedPage or 0
     log("throttle ended, sending queued page " .. tostring(page))
@@ -234,16 +291,23 @@ end
 
 VP.On("AUCTION_ITEM_LIST_UPDATE", function()
   if not VP.IsActive() then return end
-  if A.waiting and A.itemID then
-    A.waiting = false
-    A.resultsReady = true
-    A.retries = 0
-    log("AUCTION_ITEM_LIST_UPDATE page " .. tostring(A.page))
+  if A.waiting and A.itemID and not A.sorting then
+    if A.RelevantBatch() then
+      A.waiting = false
+      A.resultsReady = true
+      A.retries = 0
+      A.rejectedBatch = nil
+      log("AUCTION_ITEM_LIST_UPDATE page " .. tostring(A.page))
+    else
+      A.rejectedBatch = true
+      log("ignored unrelated AUCTION_ITEM_LIST_UPDATE page " .. tostring(A.page))
+    end
   end
   VP.RequestUpdate()
 end)
 
 function A.ClearSession()
+  A.rejectedBatch = nil
   A.results = nil
   A.resultsReady = nil
   A.waiting = false
@@ -413,6 +477,10 @@ end
 function A.CollectResults(prof, needed)
   if not (A.resultsReady and A.itemID) then return end
   A.resultsReady = nil
+  if tonumber(needed) and tonumber(needed) <= 0 then
+    A.StopScan()
+    return
+  end
   A.loadedPage = A.page or 0
   local batch, total = VP.Safe(GetNumAuctionItems, "list")
   batch = tonumber(batch) or 0
@@ -443,8 +511,13 @@ function A.CollectResults(prof, needed)
   A.pagesSeen = (A.pagesSeen or 0) + 1
   local pages = math.max(1, math.ceil((total > 0 and total or batch) / A.PAGE_SIZE))
   local nextPage = (A.page or 0) + 1
-  log("page " .. tostring(A.loadedPage) .. " batch=" .. tostring(batch) .. " total=" .. tostring(total) .. " matched=" .. tostring(#lots))
-  if nextPage < pages and nextPage < A.MAX_PAGES and not A.EnoughCollected(needed) then
+  log("page " .. tostring(A.loadedPage) .. " batch=" .. tostring(batch) .. " total=" .. tostring(total)
+    .. " matched=" .. tostring(#lots) .. " overCap=" .. tostring(info.expensive or 0)
+    .. " noBuyout=" .. tostring(info.noBuyout or 0)
+    .. (info.over and (" cheapestOver=" .. tostring(info.over.unit)) or ""))
+  -- Every matching lot found so far is above the cap: report the price immediately.
+  local allOver = #(A.collected or {}) == 0 and A.cheapestOver ~= nil and (info.expensive or 0) > 0
+  if nextPage < pages and nextPage < A.MAX_PAGES and not A.EnoughCollected(needed) and not allOver then
     if canQuery() then A.SendPage(nextPage) else A.QueuePage(nextPage) end
     return
   end
@@ -454,6 +527,11 @@ end
 -- Buy the cheapest valid lot (call only from a click handler).
 -- Returns true if a purchase was placed.
 function A.Buy(prof, needed)
+  if tonumber(needed) and tonumber(needed) <= 0 then
+    A.StopScan()
+    log("nothing left to buy, no scan")
+    return false
+  end
   if VP.Mail and VP.Mail.HasPending() then
     A.status = "Жду подтверждения предыдущей покупки."
     return false
@@ -537,6 +615,15 @@ function A.Buy(prof, needed)
         end
         A.found = A.results
         A.requery = nil
+        log("bought " .. tostring(lot.name) .. " x" .. tostring(lot.count) .. " needed=" .. tostring(needed)
+          .. " cached=" .. tostring(#A.results))
+        if tonumber(needed) and lot.count >= tonumber(needed) then
+          -- The whole stack counts. Do not scan or load another page for an item already bought.
+          A.StopScan()
+          A.status = "Куплено: " .. lot.name .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
+          log("enough " .. tostring(lot.name) .. ", no further scan")
+          return true
+        end
         if #A.results == 0 then
           -- Nothing cached left: rescan automatically.
           A.results = nil
