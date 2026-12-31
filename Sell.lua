@@ -661,7 +661,17 @@ function S.Where(prof, id, count, vendor, market)
   vendor = vendor or sellPrice(id)
   local vendorTotal = vendor * count
   local ref = market or VP.Planner.Price(prof, id)
-  if not ref or ref <= 0 then return "vendor", nil, vendorTotal end
+  if not ref or ref <= 0 then
+    -- No usable price: green or better crafted products with an Auctionator price go to the auction.
+    local auctionator = VP.Planner.Price(prof, id)
+    local quality = select(3, VP.Safe(GetItemInfo, id))
+    local products = S.Products(prof)
+    if products[id] and auctionator and auctionator > 0 and (tonumber(quality) or 0) >= 2 then
+      ref = auctionator
+    else
+      return "vendor", nil, vendorTotal
+    end
+  end
   local net = ref * count * S.AH_CUT - S.Deposit(id, count, vendor)
   if net >= vendorTotal * S.AH_MARGIN and net >= vendorTotal + S.AH_MARGIN_ADD * math.max(count or 1, 1) then
     return "ah", net, vendorTotal

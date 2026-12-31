@@ -1096,6 +1096,16 @@ function A.CachedSellScan(id)
   return c
 end
 
+-- A finished sell-price scan is usable for 60 seconds, same as the cache.
+function A.SellScanFresh(scan)
+  if not scan or not scan.scanned then return false end
+  local now = time and time() or 0
+  local at = tonumber(scan.scannedAt)
+  if not at then return true end
+  local age = now - at
+  return age >= 0 and age <= 60
+end
+
 function A.SellScan(prof, id)
   local name = VP.Planner.ItemName(prof, id)
   local cached = A.CachedSellScan(id)

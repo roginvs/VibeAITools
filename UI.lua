@@ -866,12 +866,20 @@ local function postDecision(d, plan)
   local st, S
   for _, o in ipairs(whole) do
     local scan = A.sell
+    if scan and scan.id == o.id and scan.scanned and A.SellScanFresh and not A.SellScanFresh(scan) then
+      scan = nil
+      if A.sell and A.sell.id == o.id then A.sell = nil end
+    end
     if (not scan or scan.id ~= o.id or not (scan.scanned or scan.waiting or scan.queued))
         and A.CachedSellScan and A.CachedSellScan(o.id) then
       local c = A.CachedSellScan(o.id)
       scan = { id = o.id, scanned = true, lowestUnit = c.lowestUnit, scannedAt = c.at }
     elseif scan and scan.id ~= o.id then
       scan = nil
+      if A.CachedSellScan and A.CachedSellScan(o.id) then
+        local c = A.CachedSellScan(o.id)
+        scan = { id = o.id, scanned = true, lowestUnit = c.lowestUnit, scannedAt = c.at }
+      end
     end
     local rejected = false
     if scan and scan.scanned and scan.lowestUnit and scan.lowestUnit > 0 then
@@ -1554,7 +1562,26 @@ function UI.Instruction(d, plan)
   local busy = UI.BusyStatus and UI.BusyStatus(d)
   if busy then return busy end
   local text = baseInstruction(d, plan)
-  if UI.DoneHere(d, plan, text) and not text:find("^Хватит:", 1) then
+  if d and (d.click == "sellscan" or d.click == "post") and d.label then
+    text = d.label
+  end
+  local vendorText = nil
+  if VP.Auction and VP.Auction.IsOpen() and d and d.click ~= "buy" and d.click ~= "search"
+      and d.click ~= "post" and d.click ~= "sellscan" and d.click ~= "wait" and d.click ~= "sell"
+      and not d.splitBlocked and VP.Sell and VP.Sell.VendorList and plan then
+    local list = VP.Sell.VendorList(plan)
+    local parts = {}
+    for _, e in ipairs(list or {}) do
+      if (e.count or 0) > 0 then
+        parts[#parts + 1] = tostring(e.name) .. " x" .. tostring(e.count)
+      end
+    end
+    if #parts > 0 then vendorText = table.concat(parts, ", ") end
+  end
+  if vendorText and not text:find("продай", 1, true) then
+    local rest = text:gsub("^Иди ", "иди "):gsub("^Закрой ", "закрой "):gsub("^Открой ", "открой "):gsub("^Дождись ", "дождись ")
+    text = "На аукционе всё. Теперь: иди к торговцу и продай " .. vendorText .. ", потом " .. rest
+  elseif UI.DoneHere(d, plan, text) and not text:find("^Хватит:", 1) then
     text = "Хватит: здесь всё сделано - теперь " .. text:gsub("^Иди ", "иди "):gsub("^Закрой ", "закрой ")
   end
   if d and d.organize and plan and not UI.PausedInstruction() and VP.Bags and VP.Bags.Enabled() then
