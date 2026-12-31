@@ -51,9 +51,34 @@ local function buyListSorted(plan, list)
 end
 UI.SortedList = buyListSorted
 
+-- Bulk mode is shopping while it is on, the skill is below the target and something is missing.
+function UI.BulkShopping(plan)
+  if not plan or not plan.bulk or not plan.current then return false end
+  if (plan.skill or 0) >= plan.bulk.target then return false end
+  for _, n in pairs(plan.bulk.buy) do if n > 0 then return true end end
+  return false
+end
+
+function UI.BulkNext(plan)
+  local prof = plan.prof
+  local current = plan.buyNow or {}
+  local best
+  for id, n in pairs(plan.bulk.buy) do
+    if n > 0 then
+      local rank = (current[id] or 0) > 0 and 0 or 1
+      if not best or rank < best.rank or (rank == best.rank and id < best.id) then
+        best = { id = id, count = n, rank = rank }
+      end
+    end
+  end
+  if best then return { id = best.id, count = best.count } end
+  return nil
+end
+
 -- Next item to buy for the current step: first missing item (by list order).
 function UI.NextBuy(plan)
   if not plan or not plan.current then return nil end
+  if UI.BulkShopping(plan) then return UI.BulkNext(plan) end
   local part = plan.part
   local design = part and part.recipe and part.recipe.design
   if design and plan.buyNow and (plan.buyNow[design] or 0) > 0
@@ -783,6 +808,33 @@ function UI.MailDecision(d, plan)
   return d
 end
 
+-- At the auction house, post one surplus stack when nothing has to be bought.
+function UI.SellDecision(d, plan)
+  local A = VP.Auction
+  if not A.IsOpen() or not plan or not VP.Sell.AHEnabled() then return d end
+  if d.click == "search" or d.click == "buy" or d.click == "wait" or d.click == "learn" or d.click == "design" then return d end
+  if VP.Mail and VP.Mail.HasPending() then return d end
+  if UI.NextBuy(plan) then return d end
+  if plan.state == "learn" then return d end
+  local ah = VP.Sell.Surplus(plan)
+  local st = ah[1]
+  if not st then return d end
+  if A.waiting or A.queued then return d end
+  local S = A.sell
+  if S and S.id == st.id and (S.waiting or S.queued) then
+    return { click = "wait", label = "Жди: идёт поиск цены продажи", todo = "Жди: идёт поиск цены продажи." }
+  end
+  if S and S.id == st.id and S.scanned then
+    local buyout, unit = A.SellPrice(plan.prof, st)
+    return { click = "post", sell = st,
+      label = "ЛКМ: выставить " .. st.name .. " x" .. st.count .. " за " .. VP.Money(buyout) .. " (" .. VP.Money(unit) .. "/шт)",
+      todo = "Выстави на аукцион " .. st.name .. " x" .. st.count .. "." }
+  end
+  return { click = "sellscan", sell = st,
+    label = "ЛКМ: узнать цену для продажи " .. st.name .. " x" .. st.count,
+    todo = "Узнай цену на аукционе, затем выставь " .. st.name .. " x" .. st.count .. "." }
+end
+
 -- Mark decisions whose left click should open the Jewelcrafting window.
 function UI.MarkOpenJC(d, plan)
   if not d or not plan then return d end
@@ -1022,6 +1074,9 @@ function VP.Refresh()
   if VP.Recipes and VP.Craft.TrainerOpen() then VP.Recipes.ScanTrainer(false) end
   local plan = VP.Planner.Build(prof.key)
   VP.plan = plan
+  if VP.Planner.BulkOn() and plan.learned and plan.state == "level" then
+    plan.bulk = VP.Planner.BulkPlan(plan)
+  end
   local milestone = UI.Milestone(plan)
   if milestone then
     if type(db.milestones) ~= "table" then db.milestones = {} end
@@ -1050,6 +1105,7 @@ function VP.Refresh()
         and (plan.owned[design] or 0) == 0 then
       fallbackDesign = true
     end
+    if A.sell and (A.sell.waiting or A.sell.queued or A.sell.scanned) then fallbackDesign = true end
     if not fallbackDesign and (A.waiting or A.queued or A.resultsReady) then
       if VP.Debug then VP.Debug.Add("nothing left to buy, scan cancelled") end
       A.StopScan()
@@ -1064,7 +1120,7 @@ function VP.Refresh()
 
   local d = UI.Decide(plan)
   -- At a vendor: left click sells finished leveling products.
-  plan.sellList, plan.sellItems, plan.sellValue, plan.sellStacks = VP.Sell.BuildList(plan)
+  plan.sellList, plan.sellItems, plan.sellValue, plan.sellStacks = VP.Sell.VendorList(plan)
   if VP.Sell.IsOpen() and plan.sellStacks > 0 and not d.useDesign then
     d = { click = "sell", todo = d.todo,
       label = "ЛКМ: продать " .. plan.sellItems .. " " .. VP.Plural(plan.sellItems, "вещь", "вещи", "вещей") .. " от прокачки (~" .. VP.Money(plan.sellValue) .. ")" }
@@ -1074,6 +1130,7 @@ function VP.Refresh()
   end
   VP.Auction.CheckTimeout()
   d = UI.MailDecision(d, plan)
+  d = UI.SellDecision(d, plan)
   d = UI.MarkOpenJC(d, plan)
   d = UI.SpaceDecision(d, plan)
   d.nextActions = UI.NextActions(d, plan)
@@ -1334,6 +1391,27 @@ function UI.Perform(d)
   local msg
   if staleSearch(d) then return end
   UI.ShowHint(UI.Instruction(d, plan))
+  if (d.click == "search" or d.click == "buy") and VP.Auction.IsOpen() and UI.BulkShopping(plan) then
+    if VP.Auction.BulkNeedsConfirm(plan) then
+      UI.ShowHint("Подтверди закупку всех реагентов в окне")
+      return
+    end
+  end
+  if d.click == "sellscan" then
+    local st = d.sell
+    if st then VP.Auction.SellScan(prof, st.id) end
+    UI.ShowHint(VP.Auction.status or "Ищу цену продажи")
+    return
+  end
+  if d.click == "post" then
+    local st = d.sell
+    if st then
+      local ok, msg = VP.Auction.PostOne(prof, st)
+      UI.ShowHint(msg or "")
+      VP.Refresh()
+    end
+    return
+  end
   if d.click == "design" then
     local use = d.useDesign
     if use then
@@ -1728,7 +1806,7 @@ function UI.CreateWindow()
   if UI.window then return UI.window end
   local db = VP.InitDB()
   local f = CreateFrame("Frame", "VibeProfFrame", UIParent)
-  f:SetSize(560, 560)
+  f:SetSize(660, 640)
   f:SetFrameStrata("HIGH")
   f:SetToplevel(true)
   f:SetMovable(true)
@@ -1749,10 +1827,10 @@ function UI.CreateWindow()
   close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -2)
 
   local scroll = CreateFrame("ScrollFrame", "VibeProfScrollFrame", f)
-  scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -30)
-  scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 146)
+  scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -62)
+  scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, UI.PANEL_H + 16)
   local child = CreateFrame("Frame", nil, scroll)
-  child:SetSize(536, 480)
+  child:SetSize(636, 480)
   scroll:SetScrollChild(child)
   scroll:EnableMouseWheel(true)
   f.scroll = scroll
@@ -1763,13 +1841,13 @@ function UI.CreateWindow()
   end)
 
   local hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  hint:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 132)
+  hint:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, UI.PANEL_H + 2)
   hint:SetText("")
   f.scrollHint = hint
 
   local body = child:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   body:SetPoint("TOPLEFT", child, "TOPLEFT", 0, 0)
-  body:SetWidth(536)
+  body:SetWidth(636)
   body:SetJustifyH("LEFT")
   body:SetJustifyV("TOP")
   f.body = body
@@ -1801,6 +1879,7 @@ function UI.CreateWindow()
   -- Explicit fallback if purchased items never arrived by mail.
   local rebuy = makeButton(f, "Письма нет: купить снова", 210, 22)
   rebuy:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 10)
+  rebuy:Hide()
   rebuy:SetScript("OnClick", function()
     if not VP.IsActive() then return end
     local plan = VP.plan
@@ -1826,14 +1905,15 @@ local function stepName(sp)
   return table.concat(names, " + ")
 end
 
-local CONTENT_W = 536
+UI.PANEL_H = 318
+local CONTENT_W = 636
 local COLS = {
-  { title = "Материал", x = 0,   w = 210, align = "LEFT" },
-  { title = "нужно",    x = 210, w = 46,  align = "CENTER" },
-  { title = "есть",     x = 256, w = 42,  align = "CENTER" },
-  { title = "на почте", x = 298, w = 68,  align = "CENTER" },
-  { title = "купить",   x = 366, w = 56,  align = "CENTER" },
-  { title = "цена/шт",  x = 424, w = 112, align = "LEFT" },
+  { title = "Материал", x = 0,   w = 280, align = "LEFT" },
+  { title = "нужно",    x = 280, w = 52,  align = "CENTER" },
+  { title = "есть",     x = 332, w = 52,  align = "CENTER" },
+  { title = "на почте", x = 384, w = 76,  align = "CENTER" },
+  { title = "купить",   x = 460, w = 60,  align = "CENTER" },
+  { title = "цена/шт",  x = 524, w = 112, align = "LEFT" },
 }
 
 local function tableRows(plan, total)
@@ -1963,12 +2043,13 @@ local function layoutWindow(f, content, tables)
   local screenH = UIParent:GetHeight()
   if type(screenH) ~= "number" or screenH <= 0 then screenH = 700 end
   local maxH = math.max(300, math.min(700, screenH - 60))
-  local desired = y + 176
-  if f.detail and f.detail:IsShown() then desired = math.max(desired, 560) end
-  local winH = math.min(maxH, math.max(340, desired))
+  local chrome = UI.PANEL_H + 78
+  local desired = y + chrome
+  if f.detail and f.detail:IsShown() then desired = math.max(desired, 640) end
+  local winH = math.min(maxH, math.max(420, desired))
   f:SetHeight(winH)
   f.contentHeight = y
-  f.viewHeight = winH - 176
+  f.viewHeight = winH - chrome
   f.child:SetHeight(math.max(1, y))
   UI.ScrollWindow(f.offset or 0)
   f.scrollHint:SetText(y > f.viewHeight and "Колесо мыши: прокрутка" or "")
@@ -2200,8 +2281,8 @@ function UI.ShowDetail(kind)
   local p = f.detail
   if not p then
     p = CreateFrame("Frame", "VibeProfDetailPanel", f)
-    p:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -30)
-    p:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 146)
+    p:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -62)
+    p:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, UI.PANEL_H + 16)
     local level = tonumber((f:GetFrameLevel())) or 1
     p:SetFrameLevel(level + 10)
     backdrop(p, 1)
@@ -2235,7 +2316,7 @@ function UI.ShowDetail(kind)
     local font = _G.ChatFontNormal or _G.GameFontHighlightSmall
     if font then edit:SetFontObject(font) else edit:SetFont("Fonts\\FRIZQT__.TTF", 12, "") end
     edit:SetTextColor(1, 1, 1)
-    edit:SetWidth(516)
+    edit:SetWidth(616)
     edit:SetHeight(300)
     edit:EnableMouse(true)
     p.edit = edit
@@ -2307,7 +2388,7 @@ function UI.ShowDetail(kind)
   local maxH = math.max(300, math.min(700, screenH - 60))
   local want = math.min(maxH, 560)
   if (tonumber((f:GetHeight())) or 0) < want then f:SetHeight(want) end
-  f.viewHeight = (tonumber((f:GetHeight())) or want) - 176
+  f.viewHeight = (tonumber((f:GetHeight())) or want) - (UI.PANEL_H + 78)
   p.edit:ClearFocus()
   UI.ScrollDetail(0)
 end
@@ -2315,6 +2396,7 @@ end
 function UI.RefreshOptions()
   local f = UI.window
   if not f or not f.optCap then return end
+  UI.RefreshSections()
   local db = VP.InitDB()
   f.optCap:SetText("Потолок цены: " .. tostring(db.capPercent or 200) .. "% от цены Аукционатора")
   if f.optEdit and f.optEdit:HasFocus() ~= true then
@@ -2346,112 +2428,258 @@ function UI.ApplyCapFromOptions(value)
   UI.RefreshOptions()
 end
 
+local function tip(widget, title, text)
+  widget:SetScript("OnEnter", function(self)
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:AddLine(title, 1, 0.82, 0)
+    if text then GameTooltip:AddLine(text, 1, 1, 1, true) end
+    GameTooltip:Show()
+  end)
+  widget:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+end
+
+local function sectionTitle(parent, text, x, y)
+  local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  fs:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+  fs:SetText("|cffffb347" .. text .. "|r")
+  local line = parent:CreateTexture(nil, "ARTWORK")
+  line:SetTexture(1, 0.7, 0.28, 0.35)
+  line:SetHeight(1)
+  line:SetPoint("LEFT", fs, "RIGHT", 8, 0)
+  line:SetPoint("RIGHT", parent, "RIGHT", -8, 0)
+  return fs
+end
+
+local function label(parent, text, x, y, width)
+  local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  fs:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+  fs:SetJustifyH("LEFT")
+  if width then fs:SetWidth(width) end
+  fs:SetText(text)
+  return fs
+end
+
 function UI.CreateOptions(f)
   if f.options then return end
   local box = CreateFrame("Frame", nil, f)
-  box:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 10, 38)
-  box:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -10, 38)
-  box:SetHeight(90)
+  box:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 10, 40)
+  box:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -10, 40)
+  box:SetHeight(UI.PANEL_H - 8)
   f.options = box
 
-  local title = box:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  title:SetPoint("TOPLEFT", box, "TOPLEFT", 2, 0)
-  title:SetText("|cffffd100Опции|r")
+  -- Header inside the window top.
+  local h1 = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  h1:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -28)
+  h1:SetPoint("TOPRIGHT", f, "TOPRIGHT", -32, -28)
+  h1:SetJustifyH("LEFT")
+  f.headSkill = h1
+  local h2 = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  h2:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -44)
+  h2:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -44)
+  h2:SetJustifyH("LEFT")
+  f.headMoney = h2
 
-  local cap = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  cap:SetPoint("TOPLEFT", box, "TOPLEFT", 2, -20)
-  f.optCap = cap
+  local W = 636
+  local BH = 22
 
-  local minus = makeButton(box, "-", 24, 20)
-  minus:SetPoint("TOPLEFT", box, "TOPLEFT", 250, -16)
+  -- Режим
+  sectionTitle(box, "Режим", 4, -2)
+  label(box, "Цель закупки, уровень:", 4, -24, 150)
+  local tminus = makeButton(box, "-", 24, BH)
+  tminus:SetPoint("TOPLEFT", box, "TOPLEFT", 158, -20)
+  local tedit = CreateFrame("EditBox", "VibeProfBulkEdit", box, "InputBoxTemplate")
+  tedit:SetSize(46, 20)
+  tedit:SetPoint("LEFT", tminus, "RIGHT", 8, 0)
+  tedit:SetAutoFocus(false)
+  tedit:SetNumeric(true)
+  tedit:SetMaxLetters(3)
+  local tplus = makeButton(box, "+", 24, BH)
+  tplus:SetPoint("LEFT", tedit, "RIGHT", 8, 0)
+  local mode = makeButton(box, "Режим: по шагам", 230, BH)
+  mode:SetPoint("TOPLEFT", box, "TOPLEFT", 300, -20)
+  f.bulkEdit = tedit
+  f.bulkMode = mode
+  tip(tminus, "Цель закупки", "Уменьшить уровень, до которого закупать реагенты.")
+  tip(tplus, "Цель закупки", "Увеличить уровень, до которого закупать реагенты.")
+  tip(tedit, "Цель закупки", "Уровень от текущего + 1 до 450. По умолчанию следующая веха.")
+  tip(mode, "Режим", "Переключить закупку всех реагентов до выбранного уровня или покупку по шагам.")
+
+  local function setTarget(v)
+    if not optionsAllowed() then return end
+    local plan = VP.plan
+    if not plan then return end
+    local db = VP.InitDB()
+    db.bulk = db.bulk or {}
+    local n = tonumber(v)
+    if not n then UI.RefreshOptions(); return end
+    db.bulk.target = math.floor(n)
+    db.bulk.auth = nil
+    tedit:ClearFocus()
+    VP.Refresh()
+  end
+  tminus:SetScript("OnClick", function()
+    local plan = VP.plan
+    setTarget(VP.Planner.BulkTarget(plan.prof, plan.skill) - 5)
+  end)
+  tplus:SetScript("OnClick", function()
+    local plan = VP.plan
+    setTarget(VP.Planner.BulkTarget(plan.prof, plan.skill) + 5)
+  end)
+  tedit:SetScript("OnEnterPressed", function(self) setTarget(self:GetText()) end)
+  tedit:SetScript("OnEscapePressed", function(self) self:ClearFocus(); UI.RefreshOptions() end)
+  mode:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    local db = VP.InitDB()
+    db.bulk = db.bulk or {}
+    db.bulk.on = not db.bulk.on
+    db.bulk.auth = nil
+    VP.Refresh()
+  end)
+  local modeInfo = label(box, "", 4, -46, 620)
+  f.bulkInfo = modeInfo
+
+  -- Покупки
+  sectionTitle(box, "Покупки", 4, -68)
+  f.optCap = label(box, "", 4, -90, 250)
+  local minus = makeButton(box, "-", 24, BH)
+  minus:SetPoint("TOPLEFT", box, "TOPLEFT", 262, -86)
   minus:SetScript("OnClick", function()
     if not optionsAllowed() then return end
     UI.ApplyCapFromOptions((VP.InitDB().capPercent or 200) - 50)
   end)
-
   local edit = CreateFrame("EditBox", "VibeProfCapEdit", box, "InputBoxTemplate")
   edit:SetSize(46, 20)
   edit:SetPoint("LEFT", minus, "RIGHT", 8, 0)
   edit:SetAutoFocus(false)
   edit:SetNumeric(true)
   edit:SetMaxLetters(4)
-  edit:SetScript("OnEnterPressed", function(self)
-    UI.ApplyCapFromOptions(self:GetText())
-  end)
-  edit:SetScript("OnEscapePressed", function(self)
-    self:ClearFocus()
-    UI.RefreshOptions()
-  end)
+  edit:SetScript("OnEnterPressed", function(self) UI.ApplyCapFromOptions(self:GetText()) end)
+  edit:SetScript("OnEscapePressed", function(self) self:ClearFocus(); UI.RefreshOptions() end)
   f.optEdit = edit
-
-  local plus = makeButton(box, "+", 24, 20)
+  local plus = makeButton(box, "+", 24, BH)
   plus:SetPoint("LEFT", edit, "RIGHT", 8, 0)
   plus:SetScript("OnClick", function()
     if not optionsAllowed() then return end
     UI.ApplyCapFromOptions((VP.InitDB().capPercent or 200) + 50)
   end)
-
-  local apply = makeButton(box, "OK", 36, 20)
+  local apply = makeButton(box, "OK", 36, BH)
   apply:SetPoint("LEFT", plus, "RIGHT", 6, 0)
-  apply:SetScript("OnClick", function()
-    UI.ApplyCapFromOptions(edit:GetText())
-  end)
-
-  local spent = makeButton(box, "Сбросить потраченное", 170, 22)
-  spent:SetPoint("TOPLEFT", box, "TOPLEFT", 2, -42)
-  spent:SetScript("OnClick", function()
-    if not optionsAllowed() then return end
-    VP.ResetSpent()
-  end)
-
-  local corner = makeButton(box, "Вернуть кнопку в угол", 180, 22)
-  corner:SetPoint("LEFT", spent, "RIGHT", 6, 0)
-  corner:SetScript("OnClick", function()
-    if not optionsAllowed() then return end
-    VP.ReturnButton()
-  end)
-
-  local dbg = makeButton(box, "Журнал отладки", 140, 22)
-  dbg:SetPoint("LEFT", corner, "RIGHT", 6, 0)
-  dbg:SetScript("OnClick", function()
-    if not optionsAllowed() then return end
-    if f.detail and f.detail:IsShown() and f.detail.kind == "debug" then
-      UI.CloseDetail()
-      VP.Refresh()
-    else
-      UI.ShowDetail("debug")
-    end
-  end)
-  f.optDebug = dbg
-
-  local reset = makeButton(box, "Полный сброс", 120, 22)
-  reset:SetPoint("TOPLEFT", box, "TOPLEFT", 2, -66)
-  reset:SetScript("OnClick", function()
-    if not optionsAllowed() then return end
-    if StaticPopup_Show then StaticPopup_Show("VIBEPROF_FULL_RESET") else VP.FullReset() end
-  end)
-
-  local help = makeButton(box, "Справка", 90, 22)
-  help:SetPoint("LEFT", reset, "RIGHT", 6, 0)
-  help:SetScript("OnClick", function()
-    if not optionsAllowed() then return end
-    if f.detail and f.detail:IsShown() and f.detail.kind == "help" then
-      UI.CloseDetail()
-      VP.Refresh()
-    else
-      UI.ShowDetail("help")
-    end
-  end)
-  f.optHelp = help
-
-  local raise = makeButton(box, "Поднять потолок", 200, 22)
-  raise:SetPoint("LEFT", help, "RIGHT", 6, 0)
+  apply:SetScript("OnClick", function() UI.ApplyCapFromOptions(edit:GetText()) end)
+  local raise = makeButton(box, "Поднять потолок", 170, BH)
+  raise:SetPoint("TOPLEFT", box, "TOPLEFT", 462, -86)
   raise:SetScript("OnClick", function(self)
     if not optionsAllowed() or not self.value then return end
     UI.ApplyCapFromOptions(self.value)
   end)
   raise:Hide()
   f.optRaise = raise
+  tip(minus, "Потолок цены", "Уменьшить потолок на 50%.")
+  tip(plus, "Потолок цены", "Увеличить потолок на 50%.")
+  tip(edit, "Потолок цены", "Максимальная цена покупки в процентах от цены Аукционатора, от 100 до 1000.")
+  tip(apply, "Потолок цены", "Применить введённый потолок.")
+  tip(raise, "Поднять потолок", "Поднять потолок до цены самого дешёвого найденного лота.")
+
+  label(box, "Подтверждение: цена выше 3 цен Аукционатора; больше 300з за один визит на аукцион.", 4, -112, 620)
+  local rebuy = makeButton(box, "Письма нет: купить снова", 210, BH)
+  rebuy:SetPoint("TOPLEFT", box, "TOPLEFT", 4, -130)
+  rebuy:SetScript("OnClick", function()
+    if not VP.IsActive() then return end
+    local plan = VP.plan
+    local est = plan and UI.RebuyItem(plan)
+    if est and VP.Auction.IsOpen() then UI.ConfirmMissingMail(plan, est) end
+  end)
+  rebuy:Hide()
+  f.rebuy = rebuy
+  tip(rebuy, "Письма нет", "Если купленное письмо так и не пришло, перестать учитывать его. Сначала проверь почту.")
+  local reauth = makeButton(box, "Разрешить закупку заново", 210, BH)
+  reauth:SetPoint("TOPLEFT", box, "TOPLEFT", 222, -130)
+  reauth:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    local b = VP.Auction.BulkState()
+    b.auth = nil
+    VP.Refresh()
+  end)
+  f.bulkReauth = reauth
+  tip(reauth, "Закупка", "Сбросить разрешение на закупку, чтобы снова увидеть сумму и список.")
+
+  -- Продажа
+  sectionTitle(box, "Продажа", 4, -158)
+  local sellToggle = makeButton(box, "Продавать излишки на аукционе: вкл", 280, BH)
+  sellToggle:SetPoint("TOPLEFT", box, "TOPLEFT", 4, -176)
+  sellToggle:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    local db = VP.InitDB()
+    db.sellAH = not VP.Sell.AHEnabled()
+    VP.Refresh()
+  end)
+  f.sellToggle = sellToggle
+  tip(sellToggle, "Продажа излишков", "Если включено, изделия и лишние материалы выгоднее продать на аукционе. Иначе всё идёт торговцу.")
+  local sellPreview = label(box, "", 4, -202, 624)
+  f.sellPreview = sellPreview
+
+  -- Сервис
+  sectionTitle(box, "Сервис", 4, -244)
+  local corner = makeButton(box, "Вернуть кнопку в угол", 170, BH)
+  corner:SetPoint("TOPLEFT", box, "TOPLEFT", 4, -262)
+  corner:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    VP.ReturnButton()
+  end)
+  tip(corner, "Кнопка", "Вернуть кнопку VibeProf в правый нижний угол.")
+  local dbg = makeButton(box, "Журнал отладки", 130, BH)
+  dbg:SetPoint("LEFT", corner, "RIGHT", 6, 0)
+  dbg:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    if f.detail and f.detail:IsShown() and f.detail.kind == "debug" then
+      UI.CloseDetail(); VP.Refresh()
+    else
+      UI.ShowDetail("debug")
+    end
+  end)
+  f.optDebug = dbg
+  tip(dbg, "Журнал отладки", "Показать последние события и ошибки. Текст можно выделить и скопировать.")
+  local help = makeButton(box, "Справка", 80, BH)
+  help:SetPoint("LEFT", dbg, "RIGHT", 6, 0)
+  help:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    if f.detail and f.detail:IsShown() and f.detail.kind == "help" then
+      UI.CloseDetail(); VP.Refresh()
+    else
+      UI.ShowDetail("help")
+    end
+  end)
+  f.optHelp = help
+  tip(help, "Справка", "Как пользоваться аддоном.")
+  local spent = makeButton(box, "Сбросить потраченное", 160, BH)
+  spent:SetPoint("LEFT", help, "RIGHT", 6, 0)
+  spent:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    VP.ResetSpent()
+  end)
+  tip(spent, "Расходы", "Обнулить только счётчик расходов на прокачку.")
+  local reset = makeButton(box, "Полный сброс", 110, BH)
+  reset:SetPoint("LEFT", spent, "RIGHT", 6, 0)
+  reset:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    if StaticPopup_Show then StaticPopup_Show("VIBEPROF_FULL_RESET") else VP.FullReset() end
+  end)
+  tip(reset, "Полный сброс", "После подтверждения вернуть кнопку и окно на место и сбросить состояние аукциона и почты.")
+
+  -- Action row
+  local act = f.act
+  act:ClearAllPoints()
+  act:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 10, 10)
+  act:SetSize(180, BH)
+  tip(act, "Действие", "То же, что левый клик по кнопке VibeProf.")
+  local alt = f.alt
+  alt:ClearAllPoints()
+  alt:SetPoint("LEFT", act, "RIGHT", 6, 0)
+  alt:SetSize(140, BH)
+  tip(alt, "Другой рецепт", "Выбрать другой вариант рецепта для текущего шага.")
+  if f.rebuy then
+    -- moved into Покупки
+  end
 
   if StaticPopupDialogs and not StaticPopupDialogs["VIBEPROF_FULL_RESET"] then
     StaticPopupDialogs["VIBEPROF_FULL_RESET"] = {
@@ -2498,4 +2726,75 @@ function UI.Init()
   UI.CreateWindow()
   UI.ApplyState()
   VP.RequestUpdate()
+end
+
+function UI.RefreshSections()
+  local f = UI.window
+  if not f or not f.bulkMode then return end
+  local plan = VP.plan
+  local db = VP.InitDB()
+  if plan and plan.prof then
+    local prof = plan.prof
+    local target = VP.Planner.BulkTarget(prof, plan.skill or 0)
+    if f.bulkEdit and f.bulkEdit:HasFocus() ~= true then f.bulkEdit:SetText(tostring(target)) end
+    local on = VP.Planner.BulkOn()
+    f.bulkMode:SetText(on and ("Режим: закупить всё до " .. target) or "Режим: по шагам")
+    if f.bulkInfo then
+      if on then
+        local b = plan.bulk
+        local left, kinds = 0, 0
+        if b then
+          for _, n in pairs(b.buy) do if n > 0 then left = left + n; kinds = kinds + 1 end end
+        end
+        local auth = VP.Auction.BulkAuthorized(plan) and "закупка разрешена" or "закупка ещё не подтверждена"
+        f.bulkInfo:SetText("Закупить всё до " .. target .. ": осталось купить " .. left .. " шт., видов " .. kinds .. ". " .. auth .. ".")
+      else
+        f.bulkInfo:SetText("Покупка по шагам: на аукционе покупаются материалы только текущего шага.")
+      end
+    end
+    if f.headSkill then
+      local step = ""
+      if plan.current then
+        step = "    Шаг " .. plan.current.index .. " (" .. plan.current.step.from .. "-" .. plan.current.step.to .. ")"
+      elseif plan.state == "done" then
+        step = "    прокачка завершена"
+      end
+      f.headSkill:SetText(prof.name .. ": " .. tostring(plan.skill or 0) .. "/" .. tostring(plan.maxRank or 0) .. step)
+    end
+    if f.headMoney then
+      local t = VP.Spend and VP.Spend.Totals()
+      local spent = t and VP.MoneyFull(t.purchases) or "0"
+      f.headMoney:SetText("Золото: " .. VP.MoneyFull(VP.Safe(GetMoney) or 0) .. "    Потрачено на покупки: " .. spent)
+    end
+  end
+  if f.sellToggle then
+    f.sellToggle:SetText("Продавать излишки на аукционе: " .. (VP.Sell.AHEnabled() and "вкл" or "выкл"))
+  end
+  if f.sellPreview and plan then
+    local ah, vendor = VP.Sell.Surplus(plan)
+    local function join(list, pred)
+      local parts, seen = {}, {}
+      for _, st in ipairs(list) do
+        if pred(st) and not seen[st.id] then
+          seen[st.id] = true
+          local n = 0
+          for _, o in ipairs(list) do if o.id == st.id and pred(o) then n = n + o.sell end end
+          parts[#parts + 1] = st.name .. " x" .. n
+        end
+      end
+      if #parts == 0 then return "ничего" end
+      if #parts > 4 then
+        local more = #parts - 4
+        local cut = { parts[1], parts[2], parts[3], parts[4] }
+        return table.concat(cut, ", ") .. " и ещё " .. more
+      end
+      return table.concat(parts, ", ")
+    end
+    local vtext = join(vendor, function(st) return st.where ~= "keep" end)
+    local atext = join(ah, function() return true end)
+    f.sellPreview:SetText("На аукцион: " .. atext .. "\nТорговцу: " .. vtext)
+  end
+  if f.bulkReauth then
+    if VP.Planner.BulkOn() then f.bulkReauth:Show() else f.bulkReauth:Hide() end
+  end
 end

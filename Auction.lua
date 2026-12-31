@@ -280,6 +280,12 @@ function A.Poll()
     A.rejectedBatch = nil
     log("auction list became relevant page " .. tostring(A.page))
   end
+  if A.sell and A.sell.queued and A.sell.id and canQuery() then
+    A.sell.queued = false
+    A.sell.waiting = true
+    A.sell.at = GetTime and GetTime() or 0
+    QueryAuctionItems(A.itemName, nil, nil, nil, nil, nil, 0, nil, nil)
+  end
   if A.queued and A.itemID and canQuery() then
     local page = A.queuedPage or 0
     log("throttle ended, sending queued page " .. tostring(page))
@@ -539,6 +545,14 @@ function A.RemainingNeed(prof, itemID)
   local plan = VP.Planner.Build(prof.key)
   if not plan or not plan.current then return 0 end
   local remaining = tonumber(plan.buyNow and plan.buyNow[itemID]) or 0
+  if VP.Planner.BulkOn() and plan.learned and plan.state == "level" then
+    local bulk = VP.Planner.BulkPlan(plan)
+    if (plan.skill or 0) < bulk.target then
+      local shopping = false
+      for _, n in pairs(bulk.buy) do if n > 0 then shopping = true end end
+      if shopping then remaining = tonumber(bulk.buy[itemID]) or 0 end
+    end
+  end
   -- Rare fallback shown by the UI: the current recipe's design is missing.
   local part = plan.part
   local design = part and part.recipe and part.recipe.design
@@ -735,6 +749,21 @@ local function buyOne(prof, needed)
           return false
         end
 
+        local bulkState = A.BulkState()
+        local bulkPlan = VP.plan
+        if VP.Planner.BulkOn() and bulkPlan and VP.UI.BulkShopping(bulkPlan) then
+          if not A.BulkAuthorized(bulkPlan) then
+            A.status = "Сначала подтверди закупку в окне."
+            return false
+          end
+          if (bulkState.spent or 0) + lot.buyout > (bulkState.budget or 0) then
+            A.status = "Покупка отменена: закупка превысит разрешённую сумму " .. VP.MoneyFull(bulkState.budget or 0)
+              .. ". Подтверди новую сумму: ПКМ по кнопке -> Режим."
+            A.bulkOver = true
+            return false
+          end
+        end
+
         local reasons = {}
         if nowRef and lot.buyout / lot.count > nowRef * A.PRICE_CONFIRM_MULTIPLIER then
           reasons[#reasons + 1] = "Цена больше чем в 3 раза выше цены Аукционатора (" .. VP.Money(nowRef) .. " за шт.)."
@@ -761,6 +790,10 @@ local function buyOne(prof, needed)
         local pending
         if VP.Mail then pending = VP.Mail.BeginPurchase(A.itemID, lot) end
         A.visitSpent = spent + lot.buyout
+        if VP.Planner.BulkOn() and bulkPlan and VP.UI.BulkShopping(bulkPlan) then
+          bulkState.spent = (bulkState.spent or 0) + lot.buyout
+          if pending then pending.bulk = true end
+        end
         if pending then pending.visit = A.visit end
         if overLimit and approved then
           -- The approval covers this purchase; ask again at the next 300g boundary.
@@ -830,4 +863,192 @@ function A.NextClickKind(itemID)
   if A.itemID ~= itemID then return "search" end
   if A.results and #A.results > 0 then return "buy" end
   return "search"
+end
+
+-- Selling on the auction house ----------------------------------------------
+-- One click performs one auction action: either a price search or posting one stack.
+
+A.sell = nil -- { id, lowestUnit, scanned, waiting, queued }
+
+local function sellSlot()
+  if not GetAuctionSellItemInfo then return nil end
+  local name, _, count = VP.Safe(GetAuctionSellItemInfo)
+  if not name then return nil end
+  return { name = name, count = tonumber(count) or 0 }
+end
+
+function A.SellScan(prof, id)
+  local S = A.sell
+  A.sell = { id = id, waiting = false, queued = false }
+  S = A.sell
+  A.itemID = id
+  A.itemName = VP.Planner.ItemName(prof, id)
+  A.prof = prof
+  if not canQuery() then
+    S.queued = true
+    A.status = "Жди: аукцион ещё не готов к поиску цены"
+    return false
+  end
+  S.waiting = true
+  S.at = GetTime and GetTime() or 0
+  QueryAuctionItems(A.itemName, nil, nil, nil, nil, nil, 0, nil, nil)
+  A.status = "Ищу цену для продажи: " .. tostring(A.itemName)
+  log("sell scan " .. tostring(A.itemName))
+  return true
+end
+
+VP.On("AUCTION_ITEM_LIST_UPDATE", function()
+  local S = A.sell
+  if not S or not S.waiting then return end
+  if not A.RelevantBatch() then return end
+  local name = VP.Planner.ItemName(A.prof or VP.professions.jc, S.id)
+  local lowest
+  local n = tonumber(VP.Safe(GetNumAuctionItems, "list")) or 0
+  for i = 1, n do
+    local lot = lotFromIndex(i)
+    if lot and lot.count > 0 and lot.buyout > 0 and (lot.itemID == S.id or (lot.itemID == nil and lot.name == name)) then
+      local unit = lot.buyout / lot.count
+      if not lowest or unit < lowest then lowest = unit end
+    end
+  end
+  S.waiting = false
+  S.scanned = true
+  S.lowestUnit = lowest
+  A.status = lowest and ("Минимальная цена выкупа: " .. VP.Money(lowest) .. "/шт") or "Других лотов нет, цена по Аукционатору"
+  log("sell scan done lowest=" .. tostring(lowest))
+  VP.RequestUpdate()
+end)
+
+-- Price for one stack. Returns buyout for the stack, unit price.
+function A.SellPrice(prof, st)
+  local vendor = st.vendor or 0
+  local floor = math.ceil(vendor * VP.Sell.AH_FLOOR)
+  local unit
+  local S = A.sell
+  if S and S.id == st.id and S.scanned and S.lowestUnit then
+    unit = math.floor(S.lowestUnit) - 1
+  else
+    unit = VP.Planner.Price(prof, st.id) or floor
+  end
+  if unit < floor then unit = floor end
+  if unit < 1 then unit = 1 end
+  return unit * st.count, unit
+end
+
+-- Post one stack from bags. Call only from a click handler.
+function A.PostOne(prof, st)
+  if not VP.IsActive() or not A.IsOpen() then return false, "Открой аукцион" end
+  if not PickupContainerItem or not ClickAuctionSellItemButton or not StartAuction then
+    return false, "Аукцион не поддерживает выставление предметов"
+  end
+  local link = VP.Safe(GetContainerItemLink, st.bag, st.slot)
+  local id = type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+  local _, count, locked = VP.Safe(GetContainerItemInfo, st.bag, st.slot)
+  if id ~= st.id or (tonumber(count) or 0) ~= st.count or (locked and locked ~= 0) then
+    return false, "Предмет в сумке изменился. Нажми ЛКМ ещё раз"
+  end
+  if CursorHasItem and CursorHasItem() then
+    return false, "Сначала положи предмет из курсора в сумку"
+  end
+  local before = sellSlot()
+  if before then
+    -- Something is already in the sell slot: do not replace it silently.
+    return false, "В ячейке продажи аукциона уже лежит предмет. Забери его, затем нажми ЛКМ"
+  end
+  PickupContainerItem(st.bag, st.slot)
+  ClickAuctionSellItemButton()
+  local placed = sellSlot()
+  if not placed or placed.count ~= st.count then
+    if placed then ClickAuctionSellItemButton() end
+    if ClearCursor then ClearCursor() end
+    return false, "Не удалось положить предмет в ячейку продажи. Открой вкладку аукциона и нажми ЛКМ ещё раз"
+  end
+  local buyout, unit = A.SellPrice(prof, st)
+  local bid = math.max(1, math.floor(buyout * 0.95))
+  if bid > buyout then bid = buyout end
+  local deposit = 0
+  if CalculateAuctionDeposit then deposit = tonumber(VP.Safe(CalculateAuctionDeposit, 2)) or 0 end
+  if GetMoney and GetMoney() < deposit then
+    ClickAuctionSellItemButton()
+    if ClearCursor then ClearCursor() end
+    return false, "Не хватает денег на залог " .. VP.Money(deposit)
+  end
+  -- 24 hours. WotLK 3.3.5 also accepts stack size and number of stacks.
+  StartAuction(bid, buyout, 2, st.count, 1)
+  local db = VP.InitDB()
+  db.ahPosted = db.ahPosted or {}
+  db.ahPosted[#db.ahPosted + 1] = { id = st.id, count = st.count, buyout = buyout, at = time and time() or 0 }
+  A.status = "Выставлено: " .. st.name .. " x" .. st.count .. " за " .. VP.Money(buyout) .. " (" .. VP.Money(unit) .. "/шт), 24 ч"
+  log("posted " .. st.name .. " x" .. st.count .. " buyout=" .. tostring(buyout))
+  A.sell = nil
+  return true, A.status
+end
+
+-- Bulk purchase authorization ----------------------------------------------
+
+function A.BulkState()
+  local db = VP.InitDB()
+  if type(db.bulk) ~= "table" then db.bulk = {} end
+  return db.bulk
+end
+
+function A.BulkEstimate(plan)
+  local total, unknown, rows = 0, 0, {}
+  if not plan.bulk then return 0, 0, rows end
+  local ids = {}
+  for id, n in pairs(plan.bulk.buy) do if n > 0 then ids[#ids + 1] = id end end
+  table.sort(ids)
+  for _, id in ipairs(ids) do
+    local n = plan.bulk.buy[id]
+    local price = VP.Planner.Price(plan.prof, id)
+    if price then total = total + price * n else unknown = unknown + 1 end
+    rows[#rows + 1] = { id = id, count = n, price = price, name = VP.Planner.ItemName(plan.prof, id) }
+  end
+  return total, unknown, rows
+end
+
+function A.BulkAuthorized(plan)
+  local b = A.BulkState()
+  if not plan.bulk or not b.auth then return false end
+  return b.authTarget == plan.bulk.target
+end
+
+-- Ask once before bulk shopping starts. Returns true if the click was consumed.
+function A.BulkNeedsConfirm(plan)
+  if not plan or not VP.UI.BulkShopping(plan) then return false end
+  if A.BulkAuthorized(plan) then return false end
+  if not A.IsOpen() then return false end
+  if not StaticPopupDialogs or not StaticPopup_Show then return false end
+  local total, unknown, rows = A.BulkEstimate(plan)
+  local lines = {}
+  for i, r in ipairs(rows) do
+    if i > 12 then lines[#lines + 1] = "и ещё " .. (#rows - 12); break end
+    lines[#lines + 1] = r.name .. " x" .. r.count .. (r.price and (" - " .. VP.Money(r.price * r.count)) or " - цена ?")
+  end
+  local limit = math.floor(total * 1.15)
+  local text = "Закупить всё до " .. plan.bulk.target .. "?\n" .. table.concat(lines, "\n")
+    .. "\nОценка по Аукционатору: " .. VP.MoneyFull(total)
+    .. (unknown > 0 and (" + нет цены для " .. unknown .. " " .. VP.Plural(unknown, "товара", "товаров", "товаров")) or "")
+    .. "\nРазрешить траты до " .. VP.MoneyFull(limit) .. " (оценка + 15%)."
+  local target = plan.bulk.target
+  StaticPopupDialogs["VIBEPROF_BULK_CONFIRM"] = {
+    text = "%s",
+    button1 = "Закупить",
+    button2 = "Отмена",
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    OnAccept = function()
+      if not VP.IsActive() then return end
+      local b = A.BulkState()
+      b.auth = true
+      b.authTarget = target
+      b.budget = limit
+      b.spent = 0
+      VP.RequestUpdate()
+    end,
+  }
+  StaticPopup_Show("VIBEPROF_BULK_CONFIRM", text)
+  A.status = "Подтверди закупку в окне"
+  return true
 end

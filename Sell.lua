@@ -120,11 +120,62 @@ function S.BuildList(plan)
   return list, items, value, stacks
 end
 
+-- Vendor list without stacks that should go to the auction house, plus surplus
+-- materials that are better sold to the vendor.
+function S.VendorList(plan)
+  local list, items, value, stacks = S.BuildList(plan)
+  local ah = S.Surplus(plan)
+  local ahSlots = {}
+  for _, st in ipairs(ah) do ahSlots[st.bag .. ":" .. st.slot] = true end
+  local out = {}
+  items, value, stacks = 0, 0, 0
+  local seen = {}
+  for _, e in ipairs(list) do
+    local keep = { id = e.id, name = e.name, count = 0, price = e.price, total = 0, slots = {} }
+    for _, sl in ipairs(e.slots) do
+      if not ahSlots[sl.bag .. ":" .. sl.slot] then
+        keep.slots[#keep.slots + 1] = sl
+        if not sl.locked then
+          keep.count = keep.count + sl.count
+          keep.total = keep.total + sl.count * e.price
+        end
+      end
+    end
+    if keep.count > 0 then
+      out[#out + 1] = keep
+      seen[keep.id] = keep
+      items = items + keep.count
+      value = value + keep.total
+      for _, sl in ipairs(keep.slots) do if not sl.locked then stacks = stacks + 1 end end
+    end
+  end
+  local _, vend = S.Surplus(plan)
+  local products = S.Products(plan.prof)
+  for _, st in ipairs(vend) do
+    if st.where == "vendor" and not products[st.id] and st.vendor > 0 then
+      local e = seen[st.id]
+      if not e then
+        e = { id = st.id, name = st.name, count = 0, price = st.vendor, total = 0, slots = {} }
+        seen[st.id] = e
+        out[#out + 1] = e
+      end
+      e.slots[#e.slots + 1] = { bag = st.bag, slot = st.slot, count = st.sell, locked = false }
+      e.count = e.count + st.sell
+      e.total = e.total + st.sell * st.vendor
+      items = items + st.sell
+      value = value + st.sell * st.vendor
+      stacks = stacks + 1
+    end
+  end
+  table.sort(out, function(a, b) return a.id < b.id end)
+  return out, items, value, stacks
+end
+
 -- Sell up to MAX_PER_CLICK stacks. Call only from a click handler.
 function S.Sell(plan)
   if not VP.IsActive() then return "Дождись окончания боя или выйди из подземелья, затем продай изделия от прокачки любому торговцу." end
   if not S.IsOpen() then return "Иди к любому торговцу: открой его окно и продай изделия от прокачки." end
-  local list = S.BuildList(plan)
+  local list = S.VendorList(plan)
   local sold, value = 0, 0
   local n = 0
   for _, e in ipairs(list) do
@@ -151,3 +202,126 @@ end
 
 VP.On("MERCHANT_SHOW", function() S.open = true; VP.RequestUpdate() end)
 VP.On("MERCHANT_CLOSED", function() S.open = false; VP.RequestUpdate() end)
+
+-- Auction house selling -----------------------------------------------------
+
+S.AH_CUT = 0.95          -- auction house keeps 5%
+S.AH_MARGIN = 1.5        -- AH net must be at least 1.5x vendor value
+S.AH_MARGIN_ADD = 10000  -- and at least 1 gold more
+S.AH_FLOOR = 1.2         -- never post below 1.2x vendor price
+S.DEPOSIT_RATE = 0.05    -- faction auction house deposit per 12h, share of vendor price
+S.DEPOSIT_MULT = 2       -- 24h
+
+function S.AHEnabled()
+  local db = VP.InitDB()
+  return db.sellAH ~= false
+end
+
+local function sellPrice(id)
+  local _, _, _, _, _, _, _, _, _, _, price = VP.Safe(GetItemInfo, id)
+  return tonumber(price) or 0
+end
+S.VendorPrice = sellPrice
+
+-- Deposit for one stack of count items for 24h.
+function S.Deposit(id, count, vendor)
+  vendor = vendor or sellPrice(id)
+  return math.floor(vendor * count * S.DEPOSIT_RATE * S.DEPOSIT_MULT)
+end
+
+-- Decide where one item goes. Returns "ah" or "vendor", ahNet, vendorTotal.
+function S.Where(prof, id, count, vendor)
+  vendor = vendor or sellPrice(id)
+  local vendorTotal = vendor * count
+  local ref = VP.Planner.Price(prof, id)
+  if not ref or ref <= 0 then return "vendor", nil, vendorTotal end
+  local net = ref * count * S.AH_CUT - S.Deposit(id, count, vendor)
+  if net >= vendorTotal * S.AH_MARGIN and net >= vendorTotal + S.AH_MARGIN_ADD then
+    return "ah", net, vendorTotal
+  end
+  return "vendor", net, vendorTotal
+end
+
+-- Protected items: never sold anywhere by the addon.
+function S.Protected(prof)
+  local prot = {}
+  for id in pairs(NEVER) do prot[id] = true end
+  for _, r in pairs(prof.recipes) do
+    if r.design then prot[r.design] = true end
+  end
+  if prof.reserve then for id in pairs(prof.reserve) do prot[id] = true end end
+  if prof.tool then prot[prof.tool] = true end
+  if prof.finish then
+    if prof.finish.questItem then prot[prof.finish.questItem] = true end
+    if prof.finish.token then prot[prof.finish.token] = true end
+  end
+  return prot
+end
+
+-- Surplus stacks in bags: leveling products and materials left over after the
+-- remaining route to the target. Returns ah, vendor lists of stacks.
+function S.Surplus(plan)
+  local prof = plan.prof
+  local products = S.Products(prof)
+  local prot = S.Protected(prof)
+  local left = plan.leftover or {}
+  -- Materials: only items the route uses as reagents or intermediates.
+  local material = {}
+  for _, r in pairs(prof.recipes) do
+    for _, rg in ipairs(r.reagents) do material[rg[1]] = true end
+  end
+  for id in pairs(prof.crafted or {}) do material[id] = true end
+
+  local bagLeft = {}
+  local stacks = {}
+  for bag = 0, (NUM_BAG_SLOTS or 4) do
+    local slots = VP.Safe(GetContainerNumSlots, bag) or 0
+    for slot = 1, slots do
+      local link = VP.Safe(GetContainerItemLink, bag, slot)
+      local id = type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+      if id and not prot[id] and (products[id] or material[id]) then
+        local _, count, locked = VP.Safe(GetContainerItemInfo, bag, slot)
+        count = tonumber(count) or 1
+        local avail
+        if products[id] then
+          avail = count
+        else
+          if bagLeft[id] == nil then bagLeft[id] = math.max(0, tonumber(left[id]) or 0) end
+          avail = math.min(count, bagLeft[id])
+          bagLeft[id] = bagLeft[id] - avail
+        end
+        if avail > 0 and not (locked and locked ~= 0) then
+          stacks[#stacks + 1] = { id = id, bag = bag, slot = slot, count = count, sell = avail,
+            partial = avail < count, name = VP.Planner.ItemName(prof, id) }
+        end
+      end
+    end
+  end
+
+  -- Decide per item using its total surplus count.
+  local totals = {}
+  for _, st in ipairs(stacks) do totals[st.id] = (totals[st.id] or 0) + st.sell end
+  local ah, vendor = {}, {}
+  for _, st in ipairs(stacks) do
+    local vendorPrice = sellPrice(st.id)
+    st.vendor = vendorPrice
+    local where, net = S.Where(prof, st.id, totals[st.id], vendorPrice)
+    st.where = where
+    st.ahNet = net
+    st.ref = VP.Planner.Price(prof, st.id)
+    if where == "ah" and S.AHEnabled() and not st.partial then
+      ah[#ah + 1] = st
+    else
+      if st.partial then st.where = "keep" end
+      vendor[#vendor + 1] = st
+    end
+  end
+  local function byId(a, b)
+    if a.id ~= b.id then return a.id < b.id end
+    if a.bag ~= b.bag then return a.bag < b.bag end
+    return a.slot < b.slot
+  end
+  table.sort(ah, byId)
+  table.sort(vendor, byId)
+  return ah, vendor
+end

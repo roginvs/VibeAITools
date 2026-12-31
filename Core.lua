@@ -7,7 +7,7 @@ local VP = {}
 _G.VibeProf = VP
 
 VP.name = ADDON_NAME
-VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.5.0"
+VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.6.0"
 VP.professions = {}   -- data modules register here (Data_JC.lua, later others)
 VP.profOrder = {}
 
@@ -74,6 +74,8 @@ local defaults = {
   mailMeta = {},    -- [itemID] = { at, confirmed, verified }
   mailPending = {}, -- purchases awaiting confirmation
   spent = nil,      -- { purchases, training, sales, steps }
+  bulk = nil,       -- { on, target, auth, budget, spent, base }
+  sellAH = true,    -- sell surplus on the auction house when it pays clearly more
 }
 
 VP.SCHEMA = 2

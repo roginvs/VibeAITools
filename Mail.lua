@@ -253,6 +253,10 @@ local function failPending(index, reason)
     if p.visit and p.visit == A.visit then
       A.visitSpent = math.max(0, (A.visitSpent or 0) - (p.buyout or 0))
     end
+    if p.bulk then
+      local b = VP.InitDB().bulk
+      if type(b) == "table" then b.spent = math.max(0, (b.spent or 0) - (p.buyout or 0)) end
+    end
     A.status = "Покупка не прошла: " .. tostring(p.name) .. (reason and (" (" .. reason .. ")") or "")
   end
   VP.RequestUpdate()

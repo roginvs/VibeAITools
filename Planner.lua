@@ -386,8 +386,14 @@ local function copy(t)
   return r
 end
 
+-- A step belongs to a horizon when it starts before the horizon.
+local function s0(step, horizon)
+  return (step.from or 0) < horizon
+end
+
 -- Simulate the remaining route. Returns a plan table.
-function P.Build(profKey)
+-- horizon: optional skill to stop the simulation at (bulk buying).
+function P.Build(profKey, horizon)
   local prof = VP.professions[profKey or VP.InitDB().prof or "jc"]
   local plan = { prof = prof, steps = {}, buyNow = {}, buyTotal = {}, notes = {} }
   local learned, skill, maxRank = P.GetSkill(prof)
@@ -445,6 +451,8 @@ function P.Build(profKey)
     return plan
   end
   plan.state = "level"
+  horizon = tonumber(horizon) or prof.target
+  plan.horizon = horizon
 
   -- Stock available for consumption (reserves removed).
   local stock = copy(owned)
@@ -457,7 +465,7 @@ function P.Build(profKey)
   local produced = {}
   local stepPlans = {}
   for si, step in ipairs(prof.steps) do
-    if step.to > skill then
+    if step.to > skill and s0(step, horizon) then
       local option, oi, reason = P.ChooseOption(prof, step, math.max(skill, step.from), owned)
       local sp = { step = step, index = si, option = option, optionIndex = oi, reason = reason, parts = {}, crafts = 0 }
       local s = math.max(simSkill, step.from)
@@ -466,14 +474,16 @@ function P.Build(profKey)
         local recipe = prof.recipes[spell]
         local live = nil
         if s == skill then live = P.LiveColour(prof, spell) end
-        local n = P.CraftsToReach(recipe, s, part[2], live)
-        table.insert(sp.parts, { spell = spell, recipe = recipe, crafts = n, to = part[2], from = s })
+        local partTo = math.min(part[2], horizon)
+        local n = 0
+        if s < partTo then n = P.CraftsToReach(recipe, s, partTo, live) end
+        table.insert(sp.parts, { spell = spell, recipe = recipe, crafts = n, to = partTo, from = s })
         sp.crafts = sp.crafts + n
         if prof.crafted[recipe.item] then
           stock[recipe.item] = (stock[recipe.item] or 0) + n
           produced[recipe.item] = (produced[recipe.item] or 0) + n
         end
-        s = math.max(s, part[2])
+        s = math.max(s, partTo)
       end
       simSkill = s
       table.insert(stepPlans, sp)
@@ -527,6 +537,11 @@ function P.Build(profKey)
   for _, sp in ipairs(stepPlans) do
     for id, n in pairs(sp.gross) do plan.grossTotal[id] = (plan.grossTotal[id] or 0) + n end
   end
+  -- What stays unused after the simulated route (reserves already removed).
+  plan.leftover = {}
+  for id, n in pairs(stock) do
+    if (tonumber(n) or 0) > 0 then plan.leftover[id] = n end
+  end
 
   -- Current step = first remaining step.
   plan.current = plan.steps[1]
@@ -557,4 +572,46 @@ for _, ev in ipairs({ "PLAYERBANKSLOTS_CHANGED", "PLAYERBANKBAGSLOTS_CHANGED", "
   VP.On(ev, function()
     if P.BankIsOpen() then P.SnapshotBank() end
   end)
+end
+
+-- Bulk buying ------------------------------------------------------------
+
+P.MILESTONES = { 75, 150, 225, 300, 350, 375, 450 }
+
+function P.NextMilestone(prof, skill)
+  skill = tonumber(skill) or 0
+  for _, m in ipairs(P.MILESTONES) do
+    if m > skill and m <= prof.target then return m end
+  end
+  return prof.target
+end
+
+-- Target level for bulk buying, clamped to skill+1 .. target.
+function P.BulkTarget(prof, skill)
+  local db = VP.InitDB()
+  local t = tonumber(db.bulk and db.bulk.target)
+  local lo = math.min(prof.target, (tonumber(skill) or 0) + 1)
+  if not t then t = P.NextMilestone(prof, skill) end
+  t = math.floor(t)
+  if t < lo then t = lo end
+  if t > prof.target then t = prof.target end
+  return t
+end
+
+function P.BulkOn()
+  local db = VP.InitDB()
+  return type(db.bulk) == "table" and db.bulk.on == true
+end
+
+-- Raw materials for the whole route from the current skill to the bulk target.
+-- Uses the same recipe choices and subtracts bags, bank, mail and transit.
+function P.BulkPlan(plan)
+  local prof = plan.prof
+  local target = P.BulkTarget(prof, plan.skill)
+  local bp = P.Build(prof.key, target)
+  local list = {}
+  for id, n in pairs(bp.buyTotal or {}) do
+    if n > 0 then list[id] = n end
+  end
+  return { target = target, buy = list, gross = bp.grossTotal or {}, plan = bp }
 end

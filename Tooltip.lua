@@ -197,6 +197,25 @@ function T.Build(d, plan)
   if reminder then add(col(YELLOW, reminder)) end
   local milestone = UI.Milestone and UI.Milestone(plan)
   if milestone then add(col(GREEN, milestone)) end
+  if plan.bulk then
+    local b = plan.bulk
+    add(col(HEAD, "Закупка всего до " .. b.target))
+    local ids = {}
+    for id in pairs(b.gross or {}) do ids[#ids + 1] = id end
+    table.sort(ids)
+    local left = 0
+    for _, id in ipairs(ids) do
+      local need = b.gross[id] or 0
+      local buy = b.buy[id] or 0
+      if need > 0 then
+        if buy > 0 then left = left + 1 end
+        local have = math.max(0, need - buy)
+        add(col(buy > 0 and YELLOW or GREEN, VP.Planner.ItemName(plan.prof, id) .. ": нужно " .. need
+          .. " | есть " .. have .. " | купить " .. buy))
+      end
+    end
+    if left == 0 then add(col(GREEN, "Все реагенты до " .. b.target .. " есть или в пути")) end
+  end
   local design = d and d.designRecipe
   if not design and plan.part and plan.part.recipe.design
       and not VP.Planner.KnowsRecipe(plan.prof, plan.part.spell) then
