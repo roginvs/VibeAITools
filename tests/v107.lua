@@ -1,4 +1,4 @@
--- VibeProf 0.10.7: never move items out of profession bags; eviction is opt-in (default off); log & hint moves
+-- VibeProf 0.10.8: never move items out of profession bags; eviction is on by default and can be turned off; log & hint moves
 dofile("tests/mock.lua")
 local count, fails = 0, 0
 local function check(cond, msg)
@@ -82,8 +82,20 @@ local function tick(dt)
 end
 local function run(n) for _ = 1, n or 20 do tick() end end
 
--- 1. Default: autoBagsEvict is OFF. A grinding stone in a full JC kit bag is NOT evicted.
-check(not B.EvictEnabled(), "autoBagsEvict is off by default")
+-- 0. One-time migration restores eviction for saved 0.10.7 settings.
+check(db.evictDefault108 == true, "migration flag saved")
+do
+  db.autoBagsEvict = false
+  db.evictDefault108 = nil
+  local migrated = VP.InitDB()
+  check(migrated.autoBagsEvict == true and migrated.evictDefault108 == true, "0.10.7 saved false is migrated to true")
+  migrated.autoBagsEvict = false
+  check(VP.InitDB().autoBagsEvict == false, "migration runs only once; later user choice is kept")
+  migrated.autoBagsEvict = true
+end
+
+-- 1. Default: autoBagsEvict is ON. A grinding stone in a full JC kit bag is evicted when space is needed.
+check(B.EvictEnabled(), "autoBagsEvict is on by default")
 BAG_TYPES = { [0] = 0, [1] = 0, [2] = 512 }
 MOCK.bags = {
   [0] = bag(4, { I(COPPER, 5) }),
@@ -91,13 +103,41 @@ MOCK.bags = {
   [2] = bag(4),
 }
 calls = 0; clock = clock + 10
+db.debug = {}
+hints = {}
 B.SetEnabled(true)
 local plan, info = B.Plan()
-check(#plan == 0, "does not evict шлифовальный камень from full kit bag by default: moves=" .. #plan)
+check(plan[1] and plan[1].kind == "evict" and plan[1].id == STONE, "default plan evicts шлифовальный камень from full kit bag")
+run()
+check(MOCK.bags[1][2] and MOCK.bags[1][2].id == COPPER, "jewelcrafting item moved into freed slot")
+local stoneMoved = false
+for i = 1, 4 do if MOCK.bags[0][i] and MOCK.bags[0][i].id == STONE then stoneMoved = true end end
+check(stoneMoved, "шлифовальный камень moved to a normal bag")
+local evictLogged, evictHint = false, false
+for _, line in ipairs(VP.InitDB().debug or {}) do
+  if has(line, "сумки (evict)") and has(line, "Тяжелый шлифовальный камень") then evictLogged = true end
+end
+for _, h in ipairs(hints) do
+  if has(h, "Освобождаю место в сумке с набором") and has(h, "Тяжелый шлифовальный камень") then evictHint = true end
+end
+check(evictLogged, "eviction is logged")
+check(evictHint, "eviction shows a hint")
+
+-- The user can still turn eviction off.
+B.SetEvict(false)
+MOCK.bags = {
+  [0] = bag(4, { I(COPPER, 5) }),
+  [1] = bag(2, { I(KIT), I(STONE, 10) }),
+  [2] = bag(4),
+}
+calls = 0; clock = clock + 10
+plan, info = B.Plan()
+check(#plan == 0, "does not evict when turned off: moves=" .. #plan)
 check(not (info and info.full), "does not falsely warn 'Сумки полны' when normal bag has free slots")
 run()
 check(calls == 0, "no PickupContainerItem calls when kit bag has unrelated stone and evict is off")
-check(MOCK.bags[1][2] and MOCK.bags[1][2].id == STONE, "шлифовальный камень stays in bag 1")
+check(MOCK.bags[1][2] and MOCK.bags[1][2].id == STONE, "шлифовальный камень stays in bag 1 when eviction is off")
+B.SetEvict(true)
 
 -- 2. Never pull items OUT of a profession bag (bagType ~= 0), even when kit bag has free slots.
 MOCK.bags = {
@@ -122,7 +162,6 @@ MOCK.bags = {
 calls = 0; clock = clock + 10
 plan = B.Plan()
 check(#plan == 0, "even with evict enabled, never evicts out of a profession bag: moves=" .. #plan)
-B.SetEvict(false)
 
 -- 4. Normal move logs to db.debug and shows a Russian hint explaining what and why.
 BAG_TYPES = { [0] = 0, [1] = 0, [2] = 512 }
@@ -145,16 +184,16 @@ check(logged, "bag move is logged to debug log")
 check(#hints >= 1 and has(hints[#hints], "Перекладываю") and has(hints[#hints], "Медный слиток"),
   "bag move shows Russian hint: " .. tostring(hints[#hints]))
 
--- 5. Right-click options window exposes the opt-in evict toggle (no slash commands).
+-- 5. Right-click options window exposes the evict toggle (no slash commands).
 UI.CreateWindow()
 check(UI.window and UI.window.bagEvictToggle ~= nil, "bagEvictToggle exists in options window")
 if UI.window and UI.window.bagEvictToggle then
   local onClick = UI.window.bagEvictToggle._scripts and UI.window.bagEvictToggle._scripts.OnClick
   if onClick then
     onClick(UI.window.bagEvictToggle)
-    check(B.EvictEnabled(), "clicking bagEvictToggle enables eviction")
+    check(not B.EvictEnabled(), "clicking bagEvictToggle disables eviction")
     onClick(UI.window.bagEvictToggle)
-    check(not B.EvictEnabled(), "clicking bagEvictToggle again disables eviction")
+    check(B.EvictEnabled(), "clicking bagEvictToggle again enables eviction")
   end
 end
 

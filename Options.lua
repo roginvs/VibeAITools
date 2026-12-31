@@ -597,7 +597,7 @@ function UI.CreateOptions(f)
   end)
   f.bagNow = bagNow
   tip(bagNow, "Разложить сейчас", "Переложить ювелирку в сумку с набором ювелира, даже если автоматическое перекладывание выключено.")
-  local bagEvictToggle = UI._makeButton(box, "Выселять чужие вещи из сумки с набором: выкл", 440, BH)
+  local bagEvictToggle = UI._makeButton(box, "Выселять чужие вещи из сумки с набором: вкл", 440, BH)
   bagEvictToggle:SetPoint("TOPLEFT", bagToggle, "BOTTOMLEFT", 0, -6)
   bagEvictToggle:SetScript("OnClick", function()
     if not optionsAllowed() then return end
@@ -605,7 +605,7 @@ function UI.CreateOptions(f)
     VP.Refresh()
   end)
   f.bagEvictToggle = bagEvictToggle
-  tip(bagEvictToggle, "Выселение из сумки с набором", "Если сумка с Набором ювелира заполнена, переносить из неё посторонние предметы в обычные сумки. Профильные сумки не трогаются. По умолчанию выключено.")
+  tip(bagEvictToggle, "Выселение из сумки с набором", "Если сумка с Набором ювелира заполнена, переносить из неё посторонние предметы в обычные сумки. Профильные сумки не трогаются. По умолчанию включено.")
 
   -- Сервис
   f.sections[5] = { title = sectionTitle(box, "Сервис"), widgets = {} }

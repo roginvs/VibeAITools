@@ -349,7 +349,7 @@ local function nextMove(state, prof, items)
   end
 
   -- 3. Make room by moving a non-profession item into a free slot elsewhere.
-  -- Only when explicitly enabled in options, and never out of a profession bag.
+  -- Enabled by default, can be turned off in options; never out of a profession bag.
   if not B.EvictEnabled() or isProfBag(target) then
     local anyFree = false
     for _, bag in ipairs(state.order) do

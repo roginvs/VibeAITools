@@ -82,7 +82,7 @@ local defaults = {
   earnLimit = 3,      -- crafts per cut in earning mode
   sellPriceMode = "fast", -- "fast" sells quickly, "high" posts at lowest - 1c
   autoBags = true,  -- move profession items into the bag holding the profession tool
-  autoBagsEvict = false, -- evict unrelated items from the tool bag when full (opt-in)
+  autoBagsEvict = true, -- evict unrelated items from the tool bag when full
 }
 
 VP.SCHEMA = 2
@@ -330,6 +330,11 @@ function VP.InitDB()
   if not VibeProfDB.capMigrated200 then
     if VibeProfDB.capPercent == 130 then VibeProfDB.capPercent = 200 end
     VibeProfDB.capMigrated200 = true
+  end
+  -- 0.10.7 changed the default to off; restore eviction from the jewelcrafting kit bag once.
+  if not VibeProfDB.evictDefault108 then
+    VibeProfDB.autoBagsEvict = true
+    VibeProfDB.evictDefault108 = true
   end
   -- The launcher is the only way into the window, so restore it if an older version hid it.
   if not VibeProfDB.launcherShown041 then
