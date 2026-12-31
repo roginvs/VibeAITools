@@ -155,6 +155,23 @@ function E.Knows(prof, spell)
   if VP.Planner.KnowsRecipe(prof, spell) == true then return true end
   local d = db()
   if d.recipesUnknown and d.recipesUnknown[prof.key] and d.recipesUnknown[prof.key][spell] then return false end
+  if E.VibeExportKnows(prof, spell) then return true end
+  return false
+end
+
+-- Fallback before the profession window was opened: VibeExport snapshots learned recipes
+-- into VibeExportDB.recipes[professionName]. Only positive knowledge is used.
+function E.VibeExportKnows(prof, spell)
+  local ext = _G.VibeExportDB
+  if type(ext) ~= "table" or type(ext.recipes) ~= "table" then return false end
+  for name in pairs(prof.skillNames or {}) do
+    local entry = ext.recipes[name]
+    if type(entry) == "table" and type(entry.recipes) == "table" then
+      for _, r in ipairs(entry.recipes) do
+        if type(r) == "table" and tonumber(r.spellID) == spell then return true end
+      end
+    end
+  end
   return false
 end
 
@@ -440,8 +457,23 @@ function E.Decide(plan)
     local text = "Иди к аукционеру: выставить на продажу " .. saleCount .. " " .. VP.Plural(saleCount, "предмет", "предмета", "предметов")
     if not ahOpen then return { click = "window", earn = true, label = text, todo = text } end
   end
-  local vendorCount = 0
-  for _, s in ipairs(E.EnchantingStacks()) do vendorCount = vendorCount + 1 end
+  local vendorStacks = E.VendorStacks(prof)
+  if #vendorStacks > 0 then
+    local names, total = {}, 0
+    for _, s in ipairs(vendorStacks) do
+      names[#names + 1] = s.name .. " x" .. s.count
+      total = total + s.count * (s.vendor or 0)
+    end
+    if VP.Sell.IsOpen() then
+      local text = "ЛКМ: продать торговцу " .. table.concat(names, ", ") .. " (~" .. VP.Money(total) .. ")"
+      return { click = "earnvendor", earn = true, vendorStacks = vendorStacks, label = text, todo = text }
+    end
+    if not ahOpen then
+      local text = "Иди к любому торговцу: продай " .. table.concat(names, ", ")
+        .. " (на аукционе за них дадут меньше, чем торговец)"
+      return { click = "window", earn = true, label = text, todo = text }
+    end
+  end
 
   local text = "Хватит: прибыльных огранок сейчас нет"
   if #ep.designs > 0 then text = text .. ". Посмотри «Стоит купить эскизы» в подсказке" end
@@ -495,7 +527,46 @@ function E.TooltipLines(plan)
   end
   local st = E.Stats()
   lines[#lines + 1] = "В этом режиме: потрачено " .. VP.MoneyFull(st.spent or 0) .. ", получено " .. VP.MoneyFull(st.earned or 0)
+  local net = (st.earned or 0) - (st.spent or 0)
+  lines[#lines + 1] = "Итого: " .. (net < 0 and "-" or "+") .. VP.MoneyFull(math.abs(net))
   return lines
+end
+
+-- Enchanting materials whose auction price is below what the vendor pays.
+function E.VendorStacks(prof)
+  local out = {}
+  for _, s in ipairs(E.EnchantingStacks()) do
+    local vendor = vendorPrice(s.id)
+    local floor = VP.Auction.SellFloor(s.id, vendor, s.count)
+    local ref = E.Reference(prof, s.id)
+    if vendor > 0 and ref and floor > ref and not s.locked then
+      s.vendor = vendor
+      out[#out + 1] = s
+    end
+  end
+  return out
+end
+
+function E.SellVendor(stacks)
+  if not VP.IsActive() then return "Дождись окончания боя, затем продай материалы торговцу." end
+  if not VP.Sell.IsOpen() then return "Иди к любому торговцу и открой его окно." end
+  local sold, value, n = 0, 0, 0
+  for _, s in ipairs(stacks or {}) do
+    if n >= (VP.Sell.MAX_PER_CLICK or 10) then break end
+    local link = VP.Safe(GetContainerItemLink, s.bag, s.slot)
+    local id = VP.Inventory.ItemID(link)
+    if id == s.id then
+      UseContainerItem(s.bag, s.slot)
+      n = n + 1
+      sold = sold + s.count
+      value = value + s.count * (s.vendor or 0)
+    end
+  end
+  local st = E.Stats()
+  st.earned = (st.earned or 0) + value
+  VP.Sell.earned = (VP.Sell.earned or 0) + value
+  if n == 0 then return "Материалы уже проданы. Нажми ЛКМ ещё раз." end
+  return "Продано торговцу: " .. sold .. " шт. примерно за " .. VP.Money(value) .. "."
 end
 
 -- Surplus stacks for posting: in earning mode add cuts and enchanting materials.

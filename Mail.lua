@@ -824,6 +824,10 @@ local function confirmMailLog(st, p)
   if p.kind == "money" then
     local money = tonumber(p.money) or 0
     log.money = log.money + money
+    if p.auction and VP.Earn and VP.Earn.Stats then
+      local es = VP.Earn.Stats()
+      es.earned = (es.earned or 0) + money
+    end
     st.gotMoney = (st.gotMoney or 0) + money
   else
     addCollected(log.items, log.order, p.name, p.count)
