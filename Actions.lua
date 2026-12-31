@@ -248,6 +248,8 @@ performAction = function(d)
     end
   elseif d.click == "craft" then
     if d.earn and d.earnRow then msg = VP.Earn.Craft(plan, d.earnRow) else msg = VP.Craft.DoCraft(plan) end
+  elseif d.click == "cook" then
+    msg = VP.Cook.Craft(d.cookBest)
   elseif d.click == "learn" then
     msg = VP.Craft.Learn(plan)
   elseif d.click == "sendowl" then

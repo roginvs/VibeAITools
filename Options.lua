@@ -295,6 +295,53 @@ local function label(parent, text, x, y, width)
   return fs
 end
 
+
+-- 0.12.0: on/off options are real checkboxes with the label next to them.
+local function makeCheck(parent, text, onToggle, hintTitle, hintText)
+  local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+  cb:SetSize(24, 24)
+  local lbl = label(parent, text, 0, 0, 420)
+  local w = { cb = cb, fs = lbl, _shown = false, _enabled = true, isCheck = true }
+  function w:SetText(t) self.text = t; lbl:SetText(t) end
+  function w:GetText() return self.text or "" end
+  function w:Show() self._shown = true; cb:Show(); lbl:Show() end
+  function w:Hide() self._shown = false; cb:Hide(); lbl:Hide() end
+  function w:IsShown() return self._shown end
+  function w:SetChecked(v) if cb.SetChecked then cb:SetChecked(v and true or false) end self._checked = v and true or false end
+  function w:GetChecked() return self._checked end
+  function w:Enable()
+    self._enabled = true
+    if cb.Enable then cb:Enable() end
+    lbl:SetText(self.text or "")
+  end
+  function w:Disable()
+    self._enabled = false
+    if cb.Disable then cb:Disable() end
+    local t = tostring(self.text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    lbl:SetText("|cff888888" .. t .. "|r")
+  end
+  function w:IsEnabled() return self._enabled end
+  -- Tests and callers that click the old button use the checkbox script.
+  function w:GetScript(name) return cb:GetScript(name) end
+  setmetatable(w, { __index = function(_, k) if k == "_scripts" then return cb._scripts end return nil end })
+  function w:Click() local f = cb:GetScript("OnClick"); if f then f(cb) end end
+  w.text = text
+  lbl:SetText(text)
+  cb:SetScript("OnClick", function(self)
+    if not optionsAllowed() or not w._enabled then
+      if cb.SetChecked then cb:SetChecked(w._checked and true or false) end
+      return
+    end
+    onToggle()
+    UI.RefreshOptions()
+    VP.Refresh()
+  end)
+  if hintTitle then tip(cb, hintTitle, hintText or "") end
+  cb:Hide(); lbl:Hide()
+  return w
+end
+UI._makeCheck = makeCheck
+
 function UI.CreateOptions(f)
   if f.options then return end
   local box = CreateFrame("Frame", nil, f.child or f)
@@ -543,43 +590,27 @@ function UI.CreateOptions(f)
 
   -- Продажа
   f.sections[3] = { title = sectionTitle(box, "Продажа"), widgets = {} }
-  local sellToggle = UI._makeButton(box, "Продавать излишки на аукционе: вкл", 280, BH)
-  sellToggle:SetPoint("TOPLEFT", box, "TOPLEFT", 4, -176)
-  sellToggle:SetScript("OnClick", function()
-    if not optionsAllowed() then return end
+  local sellToggle = makeCheck(box, "Продавать излишки на аукционе", function()
     local db = VP.InitDB()
     db.sellAH = not VP.Sell.AHEnabled()
-    VP.Refresh()
-  end)
+  end, "Продажа излишков", "Если включено, изделия и лишние материалы выгоднее продать на аукционе. Иначе всё идёт торговцу.")
   f.sellToggle = sellToggle
-  tip(sellToggle, "Продажа излишков", "Если включено, изделия и лишние материалы выгоднее продать на аукционе. Иначе всё идёт торговцу.")
-  local priceMode = UI._makeButton(box, "Цена продажи: быстро продать", 280, BH)
-  priceMode:SetPoint("LEFT", sellToggle, "RIGHT", 6, 0)
-  priceMode:SetScript("OnClick", function()
-    if not optionsAllowed() then return end
+  local priceMode = makeCheck(box, "Цена продажи: быстро продать", function()
     local db = VP.InitDB()
     db.sellPriceMode = VP.Auction.SellPriceMode() == "fast" and "high" or "fast"
-    VP.Refresh()
-  end)
+  end, "Цена продажи", "Включено - быстро продать: ниже минимальной цены и не выше рынка Аукционатора; если дешёвые лоты сильно дороже рынка, чуть ниже рынка. Выключено - дороже: на 1 медяк ниже минимальной цены.")
   f.sellPriceMode = priceMode
-  tip(priceMode, "Цена продажи", "Быстро продать: ниже минимальной цены и не выше рынка Аукционатора; если дешёвые лоты сильно дороже рынка, чуть ниже рынка. Дороже: на 1 медяк ниже минимальной цены, как раньше.")
   local sellPreview = label(box, "", 4, -202, 624)
   f.sellPreview = sellPreview
   f.sellCells = {}
 
   -- Сумки
   f.sections[4] = { title = sectionTitle(box, "Сумки"), widgets = {} }
-  local bagToggle = UI._makeButton(box, "Складывать ювелирку в сумку с набором ювелира: вкл", 440, BH)
-  bagToggle:SetPoint("TOPLEFT", box, "TOPLEFT", 4, -262)
-  bagToggle:SetScript("OnClick", function()
-    if not optionsAllowed() then return end
+  local bagToggle = makeCheck(box, "Складывать ювелирку в сумку с набором ювелира", function()
     if VP.Bags then VP.Bags.SetEnabled(not VP.Bags.Enabled()) end
-    VP.Refresh()
-  end)
+  end, "Сумки", "Автоматически перекладывать материалы, изделия и эскизы ювелирного дела в сумку, где лежит Набор ювелира.")
   f.bagToggle = bagToggle
-  tip(bagToggle, "Сумки", "Автоматически перекладывать материалы, изделия и эскизы ювелирного дела в сумку, где лежит Набор ювелира.")
   local bagNow = UI._makeButton(box, "Разложить сейчас", 180, BH)
-  bagNow:SetPoint("LEFT", bagToggle, "RIGHT", 6, 0)
   bagNow:SetScript("OnClick", function()
     if not VP.Bags then return end
     local started = VP.Bags.Start(true)
@@ -597,15 +628,10 @@ function UI.CreateOptions(f)
   end)
   f.bagNow = bagNow
   tip(bagNow, "Разложить сейчас", "Переложить ювелирку в сумку с набором ювелира, даже если автоматическое перекладывание выключено.")
-  local bagEvictToggle = UI._makeButton(box, "Выселять чужие вещи из сумки с набором: вкл", 440, BH)
-  bagEvictToggle:SetPoint("TOPLEFT", bagToggle, "BOTTOMLEFT", 0, -6)
-  bagEvictToggle:SetScript("OnClick", function()
-    if not optionsAllowed() then return end
+  local bagEvictToggle = makeCheck(box, "Выселять чужие вещи из сумки с набором", function()
     if VP.Bags and VP.Bags.SetEvict then VP.Bags.SetEvict(not VP.Bags.EvictEnabled()) end
-    VP.Refresh()
-  end)
+  end, "Выселение из сумки с набором", "Если сумка с Набором ювелира заполнена, переносить из неё посторонние предметы в обычные сумки. Профильные сумки не трогаются. По умолчанию включено.")
   f.bagEvictToggle = bagEvictToggle
-  tip(bagEvictToggle, "Выселение из сумки с набором", "Если сумка с Набором ювелира заполнена, переносить из неё посторонние предметы в обычные сумки. Профильные сумки не трогаются. По умолчанию включено.")
 
   -- Сервис
   f.sections[5] = { title = sectionTitle(box, "Сервис"), widgets = {} }
@@ -635,14 +661,9 @@ function UI.CreateOptions(f)
   end
   f.extraTitle = sectionTitle2("Эмблемы")
   f.summaryTitle = sectionTitle2("Сводка")
-  f.emblemToggle = UI._makeButton(box, "Эмблемы в заработке: выкл", 230, BH)
-  f.emblemToggle:SetScript("OnClick", function()
-    if not optionsAllowed() then return end
+  f.emblemToggle = makeCheck(box, "Эмблемы в заработке", function()
     VP.Emblem.SetEnabled(not VP.Emblem.Enabled())
-    UI.RefreshOptions()
-    VP.Refresh()
-  end)
-  tip(f.emblemToggle, "Эмблемы", "В режиме зарабатывания, когда других дел нет: обменять лишние эмблемы вниз до Эмблема героизма и купить эпические камни. Запас Эмблема триумфа не тратится.")
+  end, "Эмблемы", "В режиме зарабатывания, когда других дел нет: обменять лишние эмблемы вниз до Эмблема героизма и купить эпические камни. Запас Эмблема триумфа не тратится.")
   f.emblemMinus = UI._makeButton(box, "-", 24, BH)
   f.emblemPlus = UI._makeButton(box, "+", 24, BH)
   f.emblemReserveLabel = label(box, "", 0, 0, 300)
@@ -732,8 +753,13 @@ function UI.CreateOptions(f)
     if hint then tip(b, text, hint) end
     return b
   end
+  local function check(key, text, onToggle, hint)
+    local w = makeCheck(box, text, function() onToggle(VP.InitDB()) end, text, hint)
+    f[key] = w
+    return w
+  end
   local function strategyButton(key, id, title)
-    return button(key, title, function(d)
+    return check(key, title, function(d)
       if type(d.earnStrategies) ~= "table" then d.earnStrategies = {} end
       d.earnStrategies[id] = not VP.Earn.StrategyOn(id)
     end, "Включить или выключить этот способ заработка.")
@@ -742,25 +768,25 @@ function UI.CreateOptions(f)
   strategyButton("prospectToggle", "prospect", "Просеивание руды")
   strategyButton("enchMatsToggle", "enchmats", "Продажа материалов для чар")
 
-  button("ownGearToggle", "Чарить свои вещи: вкл", function(d)
+  check("ownGearToggle", "Чарить свои вещи", function(d)
     d.enchOwnGear = not VP.Enchant.OwnGearOn()
     d.enchOwnDeclined = nil
     d.enchOwnApproved = nil
   end, "При прокачке накладывать чары на свои надетые вещи вместо свитков. Чужие чары, которые ты сам сделать не можешь, без вопроса не заменяются.")
-  button("deToggle", "Распыление: вкл", function(d)
+  check("deToggle", "Распыление", function(d)
     d.enchDEOff = not d.enchDEOff
   end, "Распылять купленные и помеченные зелёные и синие вещи, если не хватает материалов.")
-  button("deBuyToggle", "Покупка зелёнок для распыления: вкл", function(d)
+  check("deBuyToggle", "Покупка зелёнок для распыления", function(d)
     d.enchBuyGreensOff = not d.enchBuyGreensOff
   end, "Предлагать купить на аукционе зелёные и синие вещи, если распылить их дешевле, чем купить материал.")
   button("deClear", "Снять пометки с вещей для распыления", function(d)
     d.enchJunk = {}
   end, "Очистить пометки, поставленные кнопкой выше.")
-  button("deConfirm", "Спрашивать подтверждение распыления", function(d)
+  check("deConfirm", "Спрашивать подтверждение распыления", function(d)
     d.enchDEConfirmed = not d.enchDEConfirmed or nil
   end, "Переключить: подтверждать распыление перед использованием или разрешить его сразу.")
 
-  button("sellKeepToggle", "Не продавать предмет из подсказки", function()
+  check("sellKeepToggle", "Не продавать текущий предмет", function()
     local d = VP.decision
     local st = d and d.sell
     if not st or not st.id then
@@ -773,11 +799,11 @@ function UI.CreateOptions(f)
     VP.Print((on and "Не продавать: " or "Снова можно продавать: ") .. tostring(st.name or st.id))
     VP.RequestUpdate()
   end)
-  button("sellFirstToggle", "На аукционе сначала продавать излишки: вкл", function(d)
+  check("sellFirstToggle", "На аукционе сначала продавать излишки", function(d)
     d.sellFirst = not VP.Sell.SellFirst()
   end, "При открытом аукционе сначала продавать все излишки (остатки прокачки, материалы чар, огранённые камни и свитки), а потом покупать для профессии. Выключи, чтобы сначала покупать.")
 
-  button("dailyToggle", "Ежедневки ювелира: вкл", function()
+  check("dailyToggle", "Ежедневки ювелира", function()
     if VP.Daily then VP.Daily.SetEnabled(not VP.Daily.Enabled()) end
   end, "Включить или выключить подсказки по ежедневным заданиям ювелира в Даларане (от 375).")
 
@@ -916,7 +942,7 @@ function UI.LayoutOptions(f)
     "bagToggle", "bagNow", "bagEvictToggle", "emblemToggle", "emblemMinus", "emblemPlus", "emblemReserveLabel",
     "mailStop", "cutToggle", "prospectToggle", "enchMatsToggle",
     "ownGearToggle", "deToggle", "deBuyToggle", "deClear", "deConfirm", "materialsToggle",
-    "sellFirstToggle", "sellKeepToggle", "dailyToggle",
+    "sellFirstToggle", "sellKeepToggle", "dailyToggle", "scrollToggle", "cookToggle",
   }
   for _, key in ipairs(controls) do
     local w = f[key]
@@ -1037,6 +1063,33 @@ function UI.LayoutOptions(f)
 
   local function onoff(v) return v and "вкл" or "выкл" end
 
+  -- Row of checkboxes: box 24px, label to the right, wraps to the next line.
+  local function checks(list)
+    local visible = {}
+    for _, c in ipairs(list) do
+      if c then
+        setShown(c, true)
+        if c:IsShown() then visible[#visible + 1] = c end
+      end
+    end
+    if #visible == 0 then return end
+    gap()
+    local x = 0
+    for _, c in ipairs(visible) do
+      local lw = math.ceil(UI.TextWidth(c:GetText(), 7)) + 6
+      local w = 26 + lw
+      if x > 0 and x + w > W then
+        x = 0
+        y = y + 26
+      end
+      UI.Place(c.cb, box, x, y, 24, 24)
+      UI.Place(c.fs, box, x + 26, y + 5, math.min(lw, W - x - 26), 15)
+      c.cb:Show(); c.fs:Show()
+      x = x + w + 14
+    end
+    y = y + 24
+  end
+
   if view == "jc" then
     section("Закупка для ювелирного дела")
     if bulk then
@@ -1059,8 +1112,8 @@ function UI.LayoutOptions(f)
     local jcLearned, jcSkill = VP.Planner.GetSkill(VP.professions.jc)
     if jcLearned and (jcSkill or 0) >= (VP.JCDaily and VP.JCDaily.skill or 375) and VP.Daily then
       section("Ежедневки ювелира")
-      f.dailyToggle:SetText("Ежедневки ювелира: " .. onoff(VP.Daily.Enabled()))
-      buttons({ f.dailyToggle })
+      f.dailyToggle:SetChecked(VP.Daily.Enabled())
+      checks({ f.dailyToggle })
       for _, qid in ipairs(VP.Daily.QuestOrder or {}) do
         local cb = f.dailyChecks and f.dailyChecks[qid]
         local lbl = f.dailyLabels and f.dailyLabels[qid]
@@ -1083,25 +1136,37 @@ function UI.LayoutOptions(f)
     section("Огранка")
     stepper(f.earnLimitLabel, f.earnMinus, nil, f.earnPlus)
     section("Способы заработка")
-    f.cutToggle:SetText("Огранка камней: " .. onoff(VP.Earn.StrategyOn("cuts")))
-    f.prospectToggle:SetText("Просеивание руды: " .. onoff(VP.Earn.StrategyOn("prospect")))
-    f.enchMatsToggle:SetText("Продажа материалов для чар: " .. onoff(VP.Earn.StrategyOn("enchmats")))
-    f.emblemToggle:SetText("Эмблемы в заработке: " .. onoff(VP.Emblem.Enabled()))
-    buttons({ f.cutToggle, f.prospectToggle, f.enchMatsToggle })
-    buttons({ f.emblemToggle })
-    f.emblemReserveLabel:SetText("Оставить без обмена: Эмблема триумфа - " .. VP.Emblem.Reserve())
-    stepper(f.emblemReserveLabel, f.emblemMinus, nil, f.emblemPlus)
+    local hasJC = VP.Planner.GetSkill(VP.professions.jc) and true or false
+    local hasEnch = VP.professions.ench and VP.Planner.GetSkill(VP.professions.ench) and true or false
+    f.cutToggle:SetChecked(VP.Earn.StrategyOn("cuts"))
+    f.prospectToggle:SetChecked(VP.Earn.StrategyOn("prospect"))
+    f.enchMatsToggle:SetChecked(VP.Earn.StrategyOn("enchmats"))
+    f.emblemToggle:SetChecked(VP.Emblem.Enabled())
+    checks({ hasJC and f.cutToggle or nil, hasJC and f.prospectToggle or nil, f.enchMatsToggle })
+    if f.scrollToggle then
+      f.scrollToggle:SetChecked(VP.ScrollEarn and VP.ScrollEarn.Enabled() or false)
+      checks({ hasEnch and f.scrollToggle or nil })
+    end
+    if f.cookToggle then
+      f.cookToggle:SetChecked(VP.Cook and VP.Cook.Enabled() or false)
+      checks({ VP.Cook and VP.Cook.HasCooking() and f.cookToggle or nil })
+    end
+    checks({ f.emblemToggle })
+    if VP.Emblem.Enabled() then
+      f.emblemReserveLabel:SetText("Оставить без обмена: Эмблема триумфа - " .. VP.Emblem.Reserve())
+      stepper(f.emblemReserveLabel, f.emblemMinus, nil, f.emblemPlus)
+    end
   elseif view == "ench" then
     section("Прокачка")
-    f.ownGearToggle:SetText("Чарить свои вещи: " .. onoff(VP.Enchant.OwnGearOn()))
-    buttons({ f.ownGearToggle })
+    f.ownGearToggle:SetChecked(VP.Enchant.OwnGearOn())
+    checks({ f.ownGearToggle })
     section("Распыление")
-    f.deToggle:SetText("Распыление: " .. onoff(not db.enchDEOff))
-    f.deBuyToggle:SetText("Покупка зелёнок для распыления: " .. onoff(not db.enchBuyGreensOff))
-    f.deConfirm:SetText("Подтверждение распыления: " .. (db.enchDEConfirmed and "не спрашивать" or "спрашивать"))
+    f.deToggle:SetChecked(not db.enchDEOff)
+    f.deBuyToggle:SetChecked(not db.enchBuyGreensOff)
+    f.deConfirm:SetChecked(not db.enchDEConfirmed)
     buttons({ f.junkBtn, f.deClear })
-    buttons({ f.deToggle, f.deBuyToggle })
-    buttons({ f.deConfirm })
+    checks({ f.deToggle, f.deBuyToggle })
+    checks({ f.deConfirm })
     local marked = 0
     for _ in pairs(db.enchJunk or {}) do marked = marked + 1 end
     extra("|cffaaaaaaПомечено видов вещей: " .. marked .. ". Надетые вещи и вещи с камнями или чарами не распыляются.|r")
@@ -1111,11 +1176,12 @@ function UI.LayoutOptions(f)
     text(f.capInfo, "Потолок цены - единственный предел: лоты дороже потолка не покупаются.")
 
     section("Продажа и сумки")
-    buttons({ f.sellFirstToggle })
-    buttons({ f.sellKeepToggle })
-    buttons({ f.sellToggle, f.sellPriceMode })
-    buttons({ f.bagToggle, f.bagNow })
-    buttons({ f.bagEvictToggle })
+    checks({ f.sellFirstToggle })
+    checks({ f.sellKeepToggle })
+    checks({ f.sellToggle, f.sellPriceMode })
+    checks({ f.bagToggle })
+    buttons({ f.bagNow })
+    checks({ f.bagEvictToggle })
     local rows = f.sellRows or {}
     local used = 0
     if #rows == 0 then
@@ -1257,23 +1323,29 @@ function UI.RefreshSections()
     f.earnLimitLabel:SetText("Лимит на одну огранку: " .. VP.Earn.Limit())
   end
   if f.sellToggle then
-    f.sellToggle:SetText("Продавать излишки на аукционе: " .. (VP.Sell.AHEnabled() and "вкл" or "выкл"))
+    if f.sellToggle.SetChecked then f.sellToggle:SetChecked(VP.Sell.AHEnabled()) end
   end
   if f.sellFirstToggle then
     if f.sellKeepToggle then
       local st = VP.decision and VP.decision.sell
       if st and st.id and VP.SellRules.Kept(st.id) then
         f.sellKeepToggle:SetText("Снова продавать: " .. tostring(st.name or st.id))
+        f.sellKeepToggle:SetChecked(true)
+        f.sellKeepToggle:Enable()
       elseif st and st.id then
         f.sellKeepToggle:SetText("Не продавать: " .. tostring(st.name or st.id))
+        f.sellKeepToggle:SetChecked(false)
+        f.sellKeepToggle:Enable()
       else
-        f.sellKeepToggle:SetText("Не продавать предмет из подсказки")
+        f.sellKeepToggle:SetText("Не продавать текущий предмет")
+        f.sellKeepToggle:SetChecked(false)
+        f.sellKeepToggle:Disable()
       end
     end
-    f.sellFirstToggle:SetText("На аукционе сначала продавать излишки: " .. (VP.Sell.SellFirst() and "вкл" or "выкл"))
+    if f.sellFirstToggle.SetChecked then f.sellFirstToggle:SetChecked(VP.Sell.SellFirst()) end
   end
   if f.sellPriceMode then
-    f.sellPriceMode:SetText("Цена продажи: " .. (VP.Auction.SellPriceMode() == "high" and "дороже" or "быстро продать"))
+    if f.sellPriceMode.SetChecked then f.sellPriceMode:SetChecked(VP.Auction.SellPriceMode() ~= "high") end
   end
   if f.sellPreview and plan then
     local ah, vendor = VP.Sell.Surplus(plan)
@@ -1307,10 +1379,10 @@ function UI.RefreshSections()
     f.sellRows = rows
   end
   if f.bagToggle and VP.Bags then
-    f.bagToggle:SetText("Складывать ювелирку в сумку с набором ювелира: " .. (VP.Bags.Enabled() and "вкл" or "выкл"))
+    if f.bagToggle.SetChecked then f.bagToggle:SetChecked(VP.Bags.Enabled()) end
   end
   if f.bagEvictToggle and VP.Bags then
-    f.bagEvictToggle:SetText("Выселять чужие вещи из сумки с набором: " .. (VP.Bags.EvictEnabled() and "вкл" or "выкл"))
+    if f.bagEvictToggle.SetChecked then f.bagEvictToggle:SetChecked(VP.Bags.EvictEnabled()) end
   end
   if f.bulkReauth then
     if VP.Planner.BulkOn() then f.bulkReauth:Show() else f.bulkReauth:Hide() end

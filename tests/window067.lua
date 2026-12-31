@@ -167,7 +167,7 @@ local function verify(case)
 
   local expected = {
     jc = { "bulkMode", "materialsToggle" },
-    earn = { "earnMinus", "earnPlus", "cutToggle", "prospectToggle", "enchMatsToggle", "emblemToggle", "emblemMinus" },
+    earn = { "earnMinus", "earnPlus", "cutToggle", "prospectToggle", "enchMatsToggle", "emblemToggle" },
     ench = { "junkBtn", "deToggle", "deBuyToggle" },
     general = { "optCap", "sellPriceMode", "bagToggle", "optHelp", "optDebug" },
   }

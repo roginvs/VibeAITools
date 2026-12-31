@@ -40,7 +40,7 @@ MOCK.skills = {}
 plan = P.Build("jc")
 eq(plan.state, "learn", "no profession -> learn")
 local d = VP.UI.Decide(plan)
-check(d.label:find("тренеру", 1, true) ~= nil, "label says go to trainer: " .. tostring(d.label))
+check(d.label:find("У персонажа нет ювелирного дела", 1, true) ~= nil, "label says no jewelcrafting: " .. tostring(d.label))
 MOCK.skills = { { name = "Ювелирное дело", rank = 82, max = 150 } }
 
 -- Rank cap reached

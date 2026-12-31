@@ -210,7 +210,8 @@ function E.Plan(plan)
   local skill = plan.skill or 0
   local limit = E.Limit()
   local known, designs = {}, {}
-  for _, cut in ipairs(E.StrategyOn("cuts") and E.AllCuts() or {}) do
+  local hasJC = VP.Planner.GetSkill(VP.professions.jc) and true or false
+  for _, cut in ipairs(hasJC and E.StrategyOn("cuts") and E.AllCuts() or {}) do
     local have = count(total, cut.gem)
     local profit, cost, info = E.CraftProfit(prof, cut, have)
     local row = { cut = cut, profit = profit, cost = cost, info = info, gems = have }
@@ -546,7 +547,9 @@ function E.Decide(plan)
     return { click = "unavailable", earn = true, buy = { id = firstUnavail.id, count = firstUnavail.count }, unavailable = u, label = text, todo = text }
   end
   local text = "Хватит: прибыльных огранок сейчас нет"
-  if #ep.designs > 0 then text = text .. ". Посмотри «Стоит купить эскизы» в подсказке" end
+  if not (VP.Planner.GetSkill(VP.professions.jc)) then
+    text = "Хватит: сейчас нечего продать"
+  elseif #ep.designs > 0 then text = text .. ". Посмотри «Стоит купить эскизы» в подсказке" end
   return { click = "window", earn = true, done = true, label = text, todo = text }
 end
 
@@ -556,7 +559,9 @@ function E.TooltipLines(plan)
   local ep = plan.earn or E.Plan(plan)
   local lines = {}
   lines[#lines + 1] = "|cffffb347Режим: зарабатывание|r"
-  if #ep.planned == 0 then
+  if not VP.Planner.GetSkill(VP.professions.jc) then
+    lines[#lines + 1] = "У персонажа нет ювелирного дела: огранка не предлагается"
+  elseif #ep.planned == 0 then
     lines[#lines + 1] = "Прибыльных огранок из известных рецептов сейчас нет"
   else
     lines[#lines + 1] = "Выгодные огранки (прибыль за шт., план):"
@@ -682,3 +687,160 @@ function E.AllCuts()
 end
 
 E.RegisterStrategy({ id = "cuts", title = "Огранка камней", Cuts = function() return VP.EarnCuts or {} end })
+
+-- VibeProf 0.12.0: cooking in earning mode.
+-- Recipes are learned from the cooking window itself (GetTradeSkillInfo, reagents,
+-- created item), so names come from the client. Nothing is hardcoded.
+local CK = {}
+VP.Cook = CK
+
+CK.skillNames = { ["Кулинария"] = true, ["Cooking"] = true }
+
+function CK.HasCooking()
+  local n = VP.Safe(GetNumSkillLines) or 0
+  for i = 1, n do
+    local sname, isHeader = VP.Safe(GetSkillLineInfo, i)
+    if sname and not isHeader and CK.skillNames[sname] then return true end
+  end
+  return false
+end
+
+function CK.Enabled()
+  if not CK.HasCooking() then return false end
+  return db().earnCooking ~= false
+end
+function CK.SetEnabled(v) db().earnCooking = v and true or false end
+
+local function windowOpen()
+  if not TradeSkillFrame or not TradeSkillFrame:IsShown() then return false end
+  if VP.Safe(IsTradeSkillLinked) then return false end
+  local line = VP.Safe(GetTradeSkillLine)
+  return line ~= nil and CK.skillNames[line] == true
+end
+CK.WindowOpen = windowOpen
+
+local function idFromLink(link)
+  return type(link) == "string" and tonumber((link:match("item:(%d+)"))) or nil
+end
+
+function CK.Scan()
+  if not windowOpen() then return end
+  local d = db()
+  local list = {}
+  for i = 1, (VP.Safe(GetNumTradeSkills) or 0) do
+    local rname, kind = VP.Safe(GetTradeSkillInfo, i)
+    if rname and kind ~= "header" and kind ~= "subheader" then
+      local item = idFromLink(VP.Safe(GetTradeSkillItemLink, i))
+      local madeMin, madeMax = VP.Safe(GetTradeSkillNumMade, i)
+      local reagents = {}
+      for j = 1, (VP.Safe(GetTradeSkillNumReagents, i) or 0) do
+        local rn, _, need = VP.Safe(GetTradeSkillReagentInfo, i, j)
+        local rid = idFromLink(VP.Safe(GetTradeSkillReagentItemLink, i, j))
+        if rid then reagents[#reagents + 1] = { id = rid, count = tonumber(need) or 1, name = rn } end
+      end
+      if item and #reagents > 0 then
+        list[#list + 1] = { name = rname, item = item, made = math.max(1, tonumber(madeMin) or 1), reagents = reagents }
+      end
+    end
+  end
+  if #list > 0 then d.cookRecipes = list end
+end
+VP.On("TRADE_SKILL_SHOW", function() pcall(CK.Scan) end)
+VP.On("TRADE_SKILL_UPDATE", function() pcall(CK.Scan) end)
+
+local function bagCount(id)
+  local c = VP.Safe(GetItemCount, id, false)
+  return type(c) == "number" and c or 0
+end
+
+local function vendorSell(id)
+  local _, _, _, _, _, _, _, _, _, _, v = VP.Safe(GetItemInfo, id)
+  return tonumber(v) or 0
+end
+
+-- Reagent cost: Auctionator price, otherwise vendor price if the item has one
+-- (spices and the like are bought from vendors). Unknown price -> recipe skipped.
+local function reagentPrice(id)
+  local p = VP.Prices.ByID(VP.professions.jc, id)
+  if p and p > 0 then return p end
+  local v = vendorSell(id)
+  if v > 0 then return v * 4 end
+  return nil
+end
+
+function CK.Best(plan)
+  local d = db()
+  local best
+  for _, r in ipairs(d.cookRecipes or {}) do
+    local sell = E.SellUnit(plan.prof, r.item)
+    if sell then
+      local net = (E.NetSale(r.item, sell) or 0) * r.made
+      local cost, ok, missing = 0, true, {}
+      for _, rg in ipairs(r.reagents) do
+        local p = reagentPrice(rg.id)
+        if not p then ok = false break end
+        cost = cost + p * rg.count
+        local have = bagCount(rg.id)
+        if have < rg.count then missing[#missing + 1] = { id = rg.id, count = rg.count - have, name = rg.name } end
+      end
+      if ok then
+        local profit = net - cost
+        if E.Profitable(profit, cost) and (not best or profit > best.profit) then
+          best = { recipe = r, profit = profit, cost = cost, missing = missing }
+        end
+      end
+    end
+  end
+  return best
+end
+
+function CK.Craft(best)
+  if not windowOpen() then return "Открой окно кулинарии" end
+  for i = 1, (VP.Safe(GetNumTradeSkills) or 0) do
+    local rname = VP.Safe(GetTradeSkillInfo, i)
+    if rname == best.recipe.name then
+      VP.Safe(DoTradeSkill, i, 1)
+      return "Готовлю: " .. tostring(rname)
+    end
+  end
+  return "Рецепт не найден в окне кулинарии: " .. tostring(best.recipe.name)
+end
+
+function CK.Decide(plan)
+  if not E.On() or not CK.Enabled() then return nil end
+  CK.Scan()
+  local d = db()
+  if not d.cookRecipes then
+    if VP.Debug then VP.Debug.Add("кулинария: рецепты ещё не прочитаны, открой окно кулинарии") end
+    return { click = "window", earn = true, done = true, cook = true,
+      label = "Открой окно кулинарии один раз: аддон прочитает известные рецепты", todo = "Открой окно кулинарии." }
+  end
+  local best = CK.Best(plan)
+  plan.cookBest = best
+  if not best then return nil end
+  local r = best.recipe
+  if #best.missing == 0 then
+    if not windowOpen() then
+      return { click = "window", earn = true, cook = true, label = "Открой окно кулинарии: приготовить " .. r.name, todo = "Открой окно кулинарии." }
+    end
+    return { click = "cook", earn = true, cookBest = best, label = "ЛКМ: приготовить " .. r.name .. " (прибыль ~" .. VP.Money(best.profit) .. ")", todo = "Приготовь " .. r.name .. "." }
+  end
+  local m = best.missing[1]
+  local mname = m.name or VP.Safe(GetItemInfo, m.id) or ("item:" .. m.id)
+  local A = VP.Auction
+  -- Vendor-only reagent: no auction price.
+  if not VP.Prices.ByID(plan.prof, m.id) and vendorSell(m.id) > 0 then
+    return { click = "window", earn = true, cook = true, label = "Купи у торговца " .. mname .. " x" .. m.count .. " для " .. r.name, todo = "Купи у торговца " .. mname .. "." }
+  end
+  if A.IsOpen() then
+    local kind = A.NextClickKind(m.id)
+    if kind == "unavailable" then return nil end
+    local text = "ЛКМ: найти на аукционе " .. mname .. " x" .. m.count .. " для " .. r.name
+    if kind == "buy" and A.results and A.results[1] then
+      local lot = A.results[1]
+      text = "ЛКМ: купить " .. mname .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout) .. " для " .. r.name
+    end
+    return { click = kind == "buy" and "buy" or "search", buy = { id = m.id, count = m.count }, earn = true, label = text, todo = text }
+  end
+  return { click = "window", earn = true, cook = true, label = "Иди к аукционеру: купить " .. mname .. " x" .. m.count .. " для " .. r.name, todo = "Купи " .. mname .. "." }
+end

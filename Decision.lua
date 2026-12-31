@@ -283,7 +283,12 @@ function UI.Decide(plan)
   local C = VP.Craft
   local d = { click = "window" }
 
-  if plan.state == "learn" then
+  if plan.state == "learn" and not plan.learned then
+    d.done = true
+    d.label = "У персонажа нет ювелирного дела"
+    d.todo = d.label
+    return d
+  elseif plan.state == "learn" then
     if C.TrainerOpen() then
       local i, label = C.NextTrainerService(plan)
       if i then
@@ -1404,6 +1409,18 @@ function VP.Refresh()
     end
   end
 
+  if VP.Enchant and VP.Enchant.On() and VP.professions.ench and not VP.Planner.GetSkill(VP.professions.ench) then
+    local ep = VP.Enchant.Build()
+    VP.plan = ep
+    local text = "У персонажа нет наложения чар"
+    local ed = { click = "window", ench = true, done = true, label = text, todo = text }
+    VP.decision = ed
+    UI.UpdateLauncher(ed, ep)
+    UI.UpdateSecure(ed, ep)
+    if UI.window and UI.window:IsShown() then UI.UpdateWindow(ed, ep) end
+    if UI.RefreshLauncherTooltip then UI.RefreshLauncherTooltip() end
+    return
+  end
   if VP.Enchant and VP.Enchant.On() then
     local ep = VP.Enchant.Build()
     VP.plan = ep
@@ -1499,6 +1516,14 @@ function VP.Refresh()
     end
     if ed then d = ed end
     -- 0.10.0: prospecting when cuts are done, repost undercut lots, emblems last.
+    if ed and ed.done and VP.ScrollEarn and VP.ScrollEarn.Decide then
+      local sd = VP.ScrollEarn.Decide(plan)
+      if sd and not sd.done then ed = sd; d = sd end
+    end
+    if ed and ed.done and VP.Cook and VP.Cook.Decide then
+      local cd = VP.Cook.Decide(plan)
+      if cd and not cd.done then ed = cd; d = cd end
+    end
     if ed and ed.done and VP.Prospect then
       local pd = VP.Prospect.Decide(plan)
       if pd then d = pd end

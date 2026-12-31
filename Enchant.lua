@@ -1070,3 +1070,171 @@ VP.On("UI_ERROR_MESSAGE", function(_, msg)
     VP.RequestUpdate()
   end
 end)
+-- VibeProf 0.12.0: earning by enchanting scrolls on vellum (characters with enchanting).
+-- Profit = scroll price on the AH (after the 5% cut and the 24h deposit)
+--          minus reagents and the vellum (vellum is AH-only in 3.3.5).
+-- Scroll list: Data_Enchant.lua E.scrolls (ru.wowhead wotlk).
+
+local VP = _G.VibeProf
+local SE = {}
+VP.ScrollEarn = SE
+
+local function db() return VP.InitDB() end
+local function ench() return VP.professions.ench end
+
+function SE.HasEnchanting()
+  local p = ench()
+  return p and VP.Planner.GetSkill(p) and true or false
+end
+
+function SE.Enabled()
+  if not SE.HasEnchanting() then return false end
+  return db().earnScrolls ~= false
+end
+
+function SE.SetEnabled(v) db().earnScrolls = v and true or false end
+
+local function bagCount(id)
+  local c = VP.Safe(GetItemCount, id, false)
+  if type(c) == "number" then return c end
+  local n = 0
+  VP.Inventory.EachSlot(function(_, _, iid, count) if iid == id then n = n + (count or 0) end end)
+  return n
+end
+SE.BagCount = bagCount
+
+-- Remember enchanting recipes seen in the enchanting window, including recipes
+-- outside the leveling route (the normal scan only records route recipes).
+function SE.ScanKnown()
+  local p = ench()
+  if not p or not TradeSkillFrame or not TradeSkillFrame:IsShown() then return end
+  local line = VP.Safe(GetTradeSkillLine)
+  if not line or not p.skillNames[line] then return end
+  if VP.Safe(IsTradeSkillLinked) then return end
+  local d = db()
+  d.scrollKnown = d.scrollKnown or {}
+  for i = 1, (VP.Safe(GetNumTradeSkills) or 0) do
+    local _, kind = VP.Safe(GetTradeSkillInfo, i)
+    if kind and kind ~= "header" and kind ~= "subheader" then
+      local link = VP.Safe(GetTradeSkillRecipeLink, i)
+      local spell = type(link) == "string" and (tonumber((link:match("enchant:(%d+)"))) or tonumber((link:match("spell:(%d+)"))))
+      if spell and p.scrolls and p.scrolls[spell] then d.scrollKnown[spell] = true end
+    end
+  end
+end
+VP.On("TRADE_SKILL_SHOW", function() pcall(SE.ScanKnown) end)
+VP.On("TRADE_SKILL_UPDATE", function() pcall(SE.ScanKnown) end)
+
+function SE.Knows(spell)
+  local p = ench()
+  if VP.Enchant and VP.Enchant.Knows and p.recipes[spell] and VP.Enchant.Knows(spell) then return true end
+  local d = db()
+  if d.scrollKnown and d.scrollKnown[spell] then return true end
+  if VP.Earn and VP.Earn.VibeExportKnows and VP.Earn.VibeExportKnows(p, spell) then return true end
+  return false
+end
+
+local function vellumFor(s)
+  local p = ench()
+  local req = s.req or 0
+  if req ~= 35 and req ~= 60 then req = 0 end
+  return p.vellum[s.kind or "armor"][req]
+end
+SE.VellumFor = vellumFor
+
+local function price(id, name)
+  name = name or VP.Safe(GetItemInfo, id) or (ench() and ench().items[id])
+  if type(name) ~= "string" then return nil end
+  return VP.Prices.ByName(name)
+end
+
+local function vendor(id)
+  local _, _, _, _, _, _, _, _, _, _, v = VP.Safe(GetItemInfo, id)
+  return tonumber(v) or 0
+end
+
+-- Available for crafting: bags minus what other characters reserved.
+local function free(id)
+  local have = bagCount(id)
+  local reserved = (VP.Account and VP.Account.OthersNeed) and VP.Account.OthersNeed(id) or 0
+  return math.max(0, have - (tonumber(reserved) or 0))
+end
+
+function SE.Evaluate(spell)
+  local p = ench()
+  local s = p.scrolls and p.scrolls[spell]
+  if not s then return nil end
+  local sell = VP.Earn.SellUnit(p, s.item)
+  if not sell then
+    local ref = price(s.item, s.name)
+    if not ref then return nil end
+    sell = math.floor(ref * (VP.Auction.SELL_UNDERCUT or 0.95))
+  end
+  local net = sell * VP.Sell.AH_CUT - VP.Sell.Deposit(s.item, 1, vendor(s.item))
+  local vellum = vellumFor(s)
+  local cost, missing, unknown = 0, {}, false
+  local vprice = price(vellum)
+  if not vprice then unknown = true else cost = cost + vprice end
+  if bagCount(vellum) < 1 then missing[#missing + 1] = { id = vellum, count = 1 } end
+  for _, rg in ipairs(s.reagents) do
+    local rp = VP.Earn.BuyPrice(p, rg[1])
+    if not rp then unknown = true else cost = cost + rp * rg[2] end
+    local have = free(rg[1])
+    if have < rg[2] then missing[#missing + 1] = { id = rg[1], count = rg[2] - have } end
+  end
+  if unknown then return nil end
+  return { spell = spell, scroll = s, sell = sell, net = net, cost = cost, profit = net - cost, missing = missing, vellum = vellum }
+end
+
+function SE.Best()
+  local p = ench()
+  local best
+  for spell in pairs(p.scrolls or {}) do
+    if SE.Knows(spell) then
+      local ev = SE.Evaluate(spell)
+      if ev and VP.Earn.Profitable(ev.profit, ev.cost) and (not best or ev.profit > best.profit) then best = ev end
+    end
+  end
+  return best
+end
+
+local function name(id)
+  return VP.Enchant.Name(id)
+end
+
+-- Decision or nil.
+function SE.Decide(plan)
+  if not VP.Earn.On() or not SE.Enabled() then return nil end
+  SE.ScanKnown()
+  local best = SE.Best()
+  plan.scrollEarn = best
+  if not best then return nil end
+  local A = VP.Auction
+  local sname = best.scroll.name
+  if #best.missing == 0 then
+    if VP.InCombat and VP.InCombat() then return nil end
+    return { click = "enchenchant", spell = best.spell, vellum = best.vellum, earn = true, scrollEarn = true,
+      label = "ЛКМ: сделать " .. sname .. " (прибыль ~" .. VP.Money(best.profit) .. ")",
+      todo = "Сделай " .. sname .. "." }
+  end
+  local m = best.missing[1]
+  local mname = name(m.id)
+  if A.IsOpen() then
+    if VP.Mail and VP.Mail.HasPending and VP.Mail.HasPending() then
+      return { click = "wait", earn = true, label = "Покупка подтверждается", todo = "Покупка подтверждается." }
+    end
+    local kind = A.NextClickKind(m.id)
+    if kind == "unavailable" then return nil end
+    local text
+    if kind == "buy" and A.results and A.results[1] then
+      local lot = A.results[1]
+      text = "ЛКМ: купить " .. mname .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout) .. " для " .. sname
+    else
+      text = "ЛКМ: найти на аукционе " .. mname .. " x" .. m.count .. " для " .. sname
+    end
+    return { click = kind == "buy" and "buy" or "search", buy = { id = m.id, count = m.count }, earn = true,
+      label = text, todo = text }
+  end
+  local text = "Иди к аукционеру: купить " .. mname .. " x" .. m.count .. " для " .. sname .. " (прибыль ~" .. VP.Money(best.profit) .. ")"
+  return { click = "window", earn = true, label = text, todo = text }
+end
