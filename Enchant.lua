@@ -498,7 +498,17 @@ function EN.AskReplace(t, spell)
 end
 
 -- Auto-accept the game's replace confirmation only for our own safe replacement.
+-- The secure click runs the macro BEFORE PostClick, so this flag must be set
+-- when the button is armed (UI.UpdateSecure), not in EN.Perform afterwards.
 EN.autoReplace = nil
+
+function EN.ArmReplace(d)
+  if d and d.click == "enchown" and d.replace then
+    EN.autoReplace = { at = GetTime and GetTime() or 0 }
+  else
+    EN.autoReplace = nil
+  end
+end
 if hooksecurefunc then
   hooksecurefunc("StaticPopup_Show", function(which)
     local ar = EN.autoReplace
@@ -793,6 +803,7 @@ function EN.Macro(d)
   elseif d.click == "enchown" and d.invSlot then
     spell = d.secureSpell
     if not spell then return nil end
+    -- Cast by the client spell name, then /use <inventory slot> applies it to the equipped item.
     return "/cast " .. spell .. "\n/use " .. tostring(d.invSlot)
   end
   if not bag or not spell then return nil end

@@ -109,6 +109,8 @@ function UI.CreateButton()
   -- PostClick keeps the secure template's own click handler intact.
   btn:SetScript("PostClick", function(self, mouseButton)
     if self.justDragged then self.justDragged = nil; return end
+    local clickType1 = self.GetAttribute and self:GetAttribute("type1")
+    local clickMacro = self.GetAttribute and self:GetAttribute("macrotext1")
     local ok, err = pcall(function()
       if mouseButton == "RightButton" then
         UI.ToggleWindow()
@@ -141,6 +143,9 @@ function UI.CreateButton()
         if VP.IsActive() then VP.Refresh() end
         local d = VP.decision
         if VP.Debug then
+          if clickType1 or clickMacro then
+            VP.Debug.Add("клик атрибуты: type1=" .. tostring(clickType1) .. " macrotext1=" .. tostring(clickMacro and tostring(clickMacro):gsub("\n", " | ")))
+          end
           VP.Debug.Add("клик " .. tostring(mouseButton) .. ": " .. tostring(d and d.click)
             .. (d and d.openJC and " openJC" or "")
             .. " " .. tostring(d and d.label or ""))
@@ -263,9 +268,16 @@ function UI.UpdateSecure(d, plan)
       btn.secureMacro = true
       btn.secureOpen = false
       btn.secureDesign = nil
+      -- Arm REPLACE_ENCHANT auto-confirm before the click: the macro runs before PostClick.
+      if VP.Enchant.ArmReplace then VP.Enchant.ArmReplace(d) end
+      if VP.Debug and btn.loggedMacro ~= macro then
+        btn.loggedMacro = macro
+        VP.Debug.Add("secure macro " .. tostring(d.click) .. ": " .. macro:gsub("\n", " | "))
+      end
       return
     end
   end
+  if VP.Enchant and VP.Enchant.ArmReplace then VP.Enchant.ArmReplace(nil) end
   if btn.secureMacro then
     btn:SetAttribute("macrotext1", nil)
     btn:SetAttribute("type1", nil)
