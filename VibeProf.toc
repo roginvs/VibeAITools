@@ -13,6 +13,7 @@ Trade.lua
 Debug.lua
 Data_JC.lua
 Data_Earn.lua
+Modes.lua
 Mail.lua
 Planner.lua
 Auction.lua

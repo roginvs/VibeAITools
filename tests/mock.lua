@@ -123,7 +123,7 @@ function MOCK.tick(dt)
   if f._shown and f._scripts.OnUpdate then f._scripts.OnUpdate(f, dt or 1) end
 end
 function MOCK.load()
-  for _, file in ipairs({ "Core.lua", "Prices.lua", "Inventory.lua", "Trade.lua", "Debug.lua", "Data_JC.lua", "Data_Earn.lua", "Mail.lua", "Planner.lua", "Auction.lua", "Craft.lua", "Earn.lua", "Recipes.lua", "Sell.lua", "Spend.lua", "Space.lua", "Decision.lua", "Text.lua", "Actions.lua", "UI.lua", "Options.lua", "Tooltip.lua" }) do
+  for _, file in ipairs({ "Core.lua", "Prices.lua", "Inventory.lua", "Trade.lua", "Debug.lua", "Data_JC.lua", "Data_Earn.lua", "Modes.lua", "Mail.lua", "Planner.lua", "Auction.lua", "Craft.lua", "Earn.lua", "Recipes.lua", "Sell.lua", "Spend.lua", "Space.lua", "Decision.lua", "Text.lua", "Actions.lua", "UI.lua", "Options.lua", "Tooltip.lua" }) do
     assert(loadfile(file))()
   end
   MOCK.fire("ADDON_LOADED", "VibeProf")

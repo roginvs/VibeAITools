@@ -308,13 +308,20 @@ function UI.CreateOptions(f)
   -- Режим работы: прокачка / зарабатывание (вверху окна опций)
   local workMode = UI._makeButton(box, "Режим: прокачка", 220, BH)
   workMode:SetPoint("TOPLEFT", box, "TOPLEFT", 0, 0)
-  workMode:SetScript("OnClick", function()
-    if not optionsAllowed() then return end
-    local db = VP.InitDB()
-    db.workMode = db.workMode == "earn" and "level" or "earn"
-    if db.workMode == "earn" then VP.Earn.Stats() end
-    VP.Refresh()
-  end)
+  workMode:Hide()
+  f.tabs = {}
+  for _, mode in ipairs(VP.Modes.list) do
+    local id = mode.id
+    local b = UI._makeButton(box, mode.title, 150, BH)
+    b:SetScript("OnClick", function()
+      if not optionsAllowed() then return end
+      VP.Modes.Set(id)
+      if id == "earn" then VP.Earn.Stats() end
+      VP.Refresh()
+    end)
+    f.tabs[id] = b
+    tip(b, mode.title, mode.tip or "")
+  end
   f.workMode = workMode
   tip(workMode, "Режим", "Прокачка: помощник ведёт по маршруту прокачки. Зарабатывание: купить камни на аукционе, огранить, выставить огранённые камни и материалы наложения чар.")
   local earnMinus = UI._makeButton(box, "-", 24, BH)
@@ -691,8 +698,20 @@ function UI.LayoutOptions(f)
   section(1)
   -- Режим работы
   if f.workMode then
-    local ww = math.max(UI.ButtonWidth(f.workMode), 220)
-    UI.Place(f.workMode, box, 0, y, ww, 22)
+    f.workMode:Hide()
+    local ww = 0
+    local tx = 0
+    for _, mode in ipairs(VP.Modes.list) do
+      local b = f.tabs[mode.id]
+      local bw = math.max(UI.ButtonWidth(b), 120)
+      UI.Place(b, box, tx, y, bw, 22)
+      if b.SetAlpha then b:SetAlpha(VP.Modes.Current() == mode.id and 1 or 0.6) end
+      if b.LockHighlight and b.UnlockHighlight then
+        if VP.Modes.Current() == mode.id then b:LockHighlight() else b:UnlockHighlight() end
+      end
+      tx = tx + bw + 6
+    end
+    ww = tx
     local earn = VP.Earn and VP.Earn.On()
     show(f.earnLimitLabel, earn)
     show(f.earnMinus, earn)
@@ -887,7 +906,7 @@ function UI.RefreshSections()
     end
   end
   if f.workMode then
-    f.workMode:SetText("Режим: " .. ((VP.Earn and VP.Earn.On()) and "зарабатывание" or "прокачка"))
+    f.workMode:SetText(VP.Modes.Get().title)
   end
   if f.earnLimitLabel and VP.Earn then
     f.earnLimitLabel:SetText("Лимит на одну огранку: " .. VP.Earn.Limit())

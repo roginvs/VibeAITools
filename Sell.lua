@@ -683,6 +683,7 @@ end
 function S.Protected(prof)
   local prot = {}
   for id in pairs(NEVER) do prot[id] = true end
+  if prof and prof.protectedItems then for id in pairs(prof.protectedItems) do prot[id] = true end end
   for _, r in pairs(prof.recipes) do
     if r.design then prot[r.design] = true end
   end

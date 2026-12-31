@@ -13,6 +13,10 @@ local JC = {
   target = 450,
   milestone = { skill = 375, text = "Цель 375 достигнута: можно брать ежедневные задания ювелира в Даларане (Тимоти Джонс) и копить на Око дракона" },
   tool = 20815, -- Набор ювелира
+  openSpell = 25229,          -- заклинание, открывающее окно профессии
+  windowText = "ювелирное дело",
+  trainerShort = "тренер ювелиров",
+  protectedItems = { [41596] = true, [20815] = true }, -- Даларанский знак ювелира, Набор ювелира
 
   -- Profession ranks. req = skill needed to learn the rank, max = skill cap after learning.
   ranks = {

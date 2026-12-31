@@ -249,7 +249,8 @@ function UI.UpdateSecure(d, plan)
 
   local want = d and d.openJC and VP.IsActive()
   if want then
-    local name = VP.Safe(GetSpellInfo, 25229)
+    local openProf = (plan and plan.prof) or VP.professions.jc
+    local name = VP.Safe(GetSpellInfo, (openProf and openProf.openSpell) or 25229)
     if type(name) ~= "string" or name == "" then
       name = (plan and plan.prof and plan.prof.name) or "Ювелирное дело"
     end

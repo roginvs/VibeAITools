@@ -33,6 +33,7 @@ E.Enchanting = {
 local function db() return VP.InitDB() end
 
 function E.On()
+  if VP.Modes then return VP.Modes.Current() == "earn" end
   return db().workMode == "earn"
 end
 

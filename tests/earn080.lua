@@ -118,14 +118,18 @@ check(not (VP.decision and VP.decision.earn), "leveling mode decision is not ear
 VP.UI.CreateWindow()
 local w = VP.UI.window
 VP.UI.CreateOptions(w)
-check(w.workMode ~= nil, "options has mode button")
-db.workMode = "level"
-w.workMode:GetScript("OnClick")(w.workMode)
-eq(db.workMode, "earn", "mode button switches to earn")
+check(w.tabs and w.tabs.jc and w.tabs.earn and w.tabs.ench, "options has three tabs")
+eq(w.tabs.jc:GetText(), "Ювелирка", "tab title jc")
+eq(w.tabs.earn:GetText(), "Зарабатывание", "tab title earn")
+eq(w.tabs.ench:GetText(), "Наложение чар", "tab title ench")
+db.workMode = "level"; db.tab = nil
+w.tabs.earn:GetScript("OnClick")(w.tabs.earn)
+eq(db.workMode, "earn", "earn tab switches to earn")
+eq(VP.Modes.Current(), "earn", "current mode earn")
 VP.UI.LayoutOptions(w)
 VP.UI.RefreshSections()
-eq(w.workMode:GetText(), "Режим: зарабатывание", "mode button text")
-w.workMode:GetScript("OnClick")(w.workMode)
-eq(db.workMode, "level", "mode button switches back to leveling")
+w.tabs.jc:GetScript("OnClick")(w.tabs.jc)
+eq(db.workMode, "level", "jc tab switches back to leveling")
+eq(VP.Modes.Current(), "jc", "current mode jc")
 
 print(checks .. " checks, " .. fails .. " failures")
