@@ -41,7 +41,7 @@ check(has(t, "Камень теней: нужно 36 | есть (сумки + б
 check(has(t, "Осталось сделать: ~18"), "general crafts left")
 left()
 check(not (UI.window and UI.window:IsShown()), "left click without action does not open window")
-check(UI.hint and UI.hint:IsShown() and has(UI.hint.text:GetText(), "Иди к аукционеру: купи Камень теней x32"), "left click shows hint")
+check(UI.hint and UI.hint:IsShown() and has(UI.hint.text:GetText(), "Главное (на выбор): купи Камень теней x32 (аукцион) или проверь, изучен ли рецепт Мрачное кольцо (ювелирное дело)"), "left click shows hint")
 UI.hint._scripts.OnUpdate(UI.hint, 2.6)
 check(not UI.hint:IsShown(), "hint disappears")
 right()

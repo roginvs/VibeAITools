@@ -615,3 +615,373 @@ function P.BulkPlan(plan)
   end
   return { target = target, buy = list, gross = bp.grossTotal or {}, plan = bp }
 end
+
+-- Structured candidate tasks: required tasks block progress, optional ones only help.
+P.Places = {
+  trainer = "тренер ювелиров, Даларан, Тимоти Джонс",
+  auction = "аукцион",
+  mail = "почта",
+  vendor = "торговец",
+  bank = "банк",
+  jc = "ювелирное дело",
+  bags = "сумки",
+}
+
+function P.TaskText(t)
+  return t.action .. " (" .. (t.placeName or P.Places[t.place] or "здесь") .. ")"
+end
+
+function P.OpenPlace(plan)
+  if VP.Mail and VP.Mail.IsOpen and VP.Mail.IsOpen() then return "mail" end
+  if VP.Auction and VP.Auction.IsOpen() then return "auction" end
+  if VP.Sell and VP.Sell.IsOpen() then return "vendor" end
+  if VP.Craft.TrainerOpen() then return "trainer" end
+  if P.BankIsOpen() then return "bank" end
+  if plan and plan.prof and VP.Craft.TradeSkillOpen(plan.prof) then return "jc" end
+  return nil
+end
+
+function P.Tasks(plan, d)
+  local tasks = { required = {}, optional = {}, later = {}, all = {} }
+  if not plan or not plan.prof then return tasks end
+  local prof, UI = plan.prof, VP.UI
+  local function n(t, id) return tonumber(t and t[id]) or 0 end
+  local function name(id) return tostring(P.ItemName(prof, id)) end
+  local function short(list, max)
+    max = max or 3
+    local out = {}
+    for i = 1, math.min(max, #list) do out[#out + 1] = list[i] end
+    if #list > max then
+      local extra = #list - max
+      out[#out + 1] = "ещё " .. extra .. " " .. VP.Plural(extra, "вид", "вида", "видов")
+    end
+    return table.concat(out, ", ")
+  end
+  local function items(t)
+    local ids, out = {}, {}
+    for id, c in pairs(t or {}) do if c > 0 then ids[#ids + 1] = id end end
+    table.sort(ids, function(a, b) return tonumber(a) < tonumber(b) end)
+    for _, id in ipairs(ids) do out[#out + 1] = name(id) .. " x" .. t[id] end
+    return out
+  end
+  local function add(list, kind, place, priority, action, extra)
+    local t = { kind = kind, place = place, priority = priority, action = action,
+      placeName = P.Places[place] or "здесь", available = list ~= tasks.later }
+    for k, v in pairs(extra or {}) do t[k] = v end
+    list[#list + 1] = t
+    tasks.all[#tasks.all + 1] = t
+    return t
+  end
+  local function req(kind, place, action, extra) return add(tasks.required, kind, place, "required", action, extra) end
+  local function later(kind, place, action, extra) return add(tasks.later, kind, place, "required", action, extra) end
+
+  local part = plan.part
+  local recipe = part and part.recipe
+  local free = VP.Sell and VP.Sell.FreeSlots and VP.Sell.FreeSlots() or nil
+  local spaceBlocked = d and (d.space or d.mailFull or d.splitBlocked) and true or false
+  local trainer = P.Places.trainer
+
+  local function buyItems()
+    local out = {}
+    if UI and UI.BulkShopping and UI.BulkShopping(plan) then
+      for id, c in pairs(plan.bulk.buy or {}) do if c > 0 then out[id] = c end end
+    else
+      for id, c in pairs(plan.buyNow or {}) do if c > 0 then out[id] = c end end
+    end
+    return out
+  end
+
+  if plan.state == "learn" then
+    req("train", "trainer", "выучи " .. tostring(prof.name))
+  elseif plan.rankNeeded then
+    req("train", "trainer", "выучи " .. tostring(plan.rankNeeded.name))
+  elseif plan.state == "done" then
+    -- The finish instructions remain specific to the final quest.
+  elseif plan.skill and plan.maxRank and plan.maxRank > 0 and plan.skill >= plan.maxRank and plan.skill < prof.target then
+    req("train", "trainer", "повысь предел навыка " .. plan.skill .. "/" .. plan.maxRank)
+  elseif plan.current then
+    local learnBlocked = false
+    local learnRecipe = d and d.designRecipe or nil
+    local learnSpell = nil
+    if learnRecipe then
+      for spell, r in pairs(prof.recipes) do if r == learnRecipe then learnSpell = spell end end
+    elseif d and d.useDesign then
+      learnBlocked = true
+      for _, r in pairs(prof.recipes) do if r.design == d.useDesign.id then learnRecipe = r end end
+    elseif recipe and part.crafts > 0 then
+      local known = P.KnowsRecipe(prof, part.spell)
+      if known == false and recipe.source ~= "auto" then
+        local visible = VP.Craft.TradeSkillOpen(prof) and VP.Craft.FindRecipe(part.spell)
+        if not visible or recipe.source ~= "trainer" then
+          learnRecipe, learnSpell = recipe, part.spell
+        end
+      end
+    end
+    if d and d.useDesign then
+      local nm = learnRecipe and learnRecipe.name or name(d.useDesign.id)
+      req("design", "bags", "выучи " .. tostring(nm) .. " по эскизу")
+      learnBlocked = true
+    elseif learnRecipe then
+      learnBlocked = true
+      local id = learnRecipe.design
+      if id then
+        if n(plan.bags, id) > 0 then
+          req("design", "bags", "выучи " .. learnRecipe.name .. " по эскизу")
+        elseif n(plan.bank, id) > 0 then
+          req("bank", "bank", "забери " .. name(id) .. " x1")
+        elseif n(plan.mail, id) > 0 then
+          req("mail", "mail", "забери " .. name(id) .. " x1")
+        elseif n(plan.transit, id) > 0 then
+          req("transit", "mail", "дождись доставки и забери " .. name(id) .. " x1")
+        elseif learnRecipe.designVendorBuy then
+          req("designbuy", "auction", "купи эскиз: " .. learnRecipe.name .. " x1", { placeName = "аукцион или торговец эскизами" })
+        else
+          req("designbuy", "auction", "купи эскиз: " .. learnRecipe.name .. " x1")
+        end
+      else
+        local need = learnRecipe.colours and learnRecipe.colours[1] or 0
+        if learnRecipe.source == "trainer" and (plan.skill or 0) < need then
+          req("train", "trainer", "дождись навыка " .. need .. " и выучи " .. learnRecipe.name)
+        else
+          req("train", "trainer", "выучи " .. learnRecipe.name)
+        end
+      end
+    end
+    if not learnBlocked and d and d.click == "learn" and VP.Craft.TrainerOpen() then
+      local _, label = VP.Craft.NextTrainerService(plan)
+      if label and not (plan.rankReminder and label == plan.rankReminder.name) then
+        req("train", "trainer", "выучи " .. tostring(label))
+        learnBlocked = true
+      end
+    end
+
+    local buys = buyItems()
+    local gross = plan.current.gross or {}
+    local mail, transit, bank = {}, {}, {}
+    for id, need in pairs(gross) do
+      if (tonumber(need) or 0) > 0 then
+        if n(plan.mail, id) > 0 then mail[id] = n(plan.mail, id) end
+        if n(plan.transit, id) > 0 then transit[id] = n(plan.transit, id) end
+      end
+    end
+
+    local craftSpell, craftCount = VP.Craft.TargetRecipe(plan)
+    local craftRecipe = craftSpell and prof.recipes[craftSpell]
+    local craftReady = craftRecipe ~= nil and (craftCount or 0) > 0
+    if craftRecipe then
+      for _, rg in ipairs(craftRecipe.reagents or {}) do
+        local have = math.max(0, n(plan.bags, rg[1]) - ((prof.reserve or {})[rg[1]] or 0))
+        if have < rg[2] then craftReady = false end
+      end
+    end
+    if recipe then
+      for _, rg in ipairs(recipe.reagents or {}) do
+        local id, per = rg[1], rg[2]
+        local have = math.max(0, n(plan.bags, id) - ((prof.reserve or {})[id] or 0))
+        if have < per and n(plan.bank, id) >= per - have then bank[id] = n(plan.bank, id) end
+        local subSpell = prof.crafted and prof.crafted[id]
+        if have < per and subSpell then
+          local sub = prof.recipes[subSpell]
+          for _, sr in ipairs(sub.reagents or {}) do
+            if n(plan.bank, sr[1]) > 0 and n(plan.bags, sr[1]) < sr[2] then bank[sr[1]] = n(plan.bank, sr[1]) end
+          end
+        end
+      end
+    end
+
+    local function transitText()
+      local remaining
+      for id in pairs(transit) do
+        local left = VP.Mail and VP.Mail.TransitRemaining and VP.Mail.TransitRemaining(id)
+        if left and (not remaining or left > remaining) then remaining = left end
+      end
+      return "дождись доставки и забери " .. short(items(transit))
+        .. (remaining and (", ожидание ещё ~" .. VP.Mail.FormatRemaining(remaining)) or "")
+    end
+
+    local function put(kind, place, action)
+      if learnBlocked or spaceBlocked then
+        -- Preserve independent purchasing and mail as available choices only
+        -- when the player is not required to train or free space first.
+        return later(kind, place, action)
+      end
+      return req(kind, place, action)
+    end
+
+    if learnBlocked and learnRecipe and learnRecipe.design then
+      -- The design itself is already the main learning task.
+      local id = learnRecipe.design
+      buys[id] = nil
+      mail[id] = nil
+      transit[id] = nil
+    end
+    local buyList = items(buys)
+    if #buyList > 0 then put("buy", "auction", "купи " .. short(buyList)) end
+    local mailList = items(mail)
+    if #mailList > 0 then put("mail", "mail", "забери " .. short(mailList)) end
+
+    local hasIndependent = #buyList > 0 or #mailList > 0
+    local bankList = items(bank)
+    if #bankList > 0 then
+      if hasIndependent and not learnBlocked and not spaceBlocked then
+        req("bank", "bank", "забери " .. short(bankList))
+      elseif not hasIndependent then
+        put("bank", "bank", "забери " .. short(bankList))
+      else
+        later("bank", "bank", "забери " .. short(bankList))
+      end
+    end
+
+    if craftRecipe and (craftCount or 0) > 0 then
+      local action = "сделай " .. craftRecipe.name .. " x" .. craftCount
+      local knownCraft = P.KnowsRecipe(prof, craftSpell)
+      if d and d.verifyRecipe then
+        action = "проверь, изучен ли рецепт " .. craftRecipe.name
+      elseif craftReady and VP.Craft.TradeSkillOpen(prof) and d and d.click == "window"
+          and d.instruction and d.instruction:find("фильтры", 1, true) then
+        action = "раскрой разделы и сбрось фильтры и поиск, чтобы увидеть " .. craftRecipe.name
+      elseif craftReady and not knownCraft and craftRecipe.source ~= "auto" and not (d and d.click == "craft")
+          and d and d.click == "window" and not d.instruction then
+        action = "проверь, изучен ли рецепт " .. craftRecipe.name
+      end
+      if spaceBlocked then
+        later("craft", "jc", action)
+      elseif learnBlocked or hasIndependent or #bankList > 0 then
+        if craftReady and not learnBlocked and not spaceBlocked then
+          -- Crafting can already start with the materials in the bags.
+          req("craft", "jc", action)
+        else
+          later("craft", "jc", action)
+        end
+      elseif craftReady then
+        req("craft", "jc", action)
+      elseif next(transit) then
+        req("transit", "mail", transitText())
+      else
+        local missing = UI and UI.MissingMaterial and UI.MissingMaterial(plan, craftRecipe)
+        if d and d.instruction then
+          action = tostring(d.instruction)
+        elseif missing then
+          action = missing
+        end
+        if action:find("^Дождись ") then action = "дождись" .. action:sub(#"Дождись" + 1) end
+        local place = "jc"
+        if action:find("банк", 1, true) then place = "bank"
+        elseif action:find("почт", 1, true) then place = "mail"
+        elseif action:find("аукцион", 1, true) then place = "auction"
+        elseif action:find("тренер", 1, true) then place = "trainer" end
+        req("craft", place, action)
+      end
+    end
+    if hasIndependent and next(transit) then
+      later("transit", "mail", transitText())
+    end
+  end
+
+  if plan.state == "level" and plan.rankNeeded and plan.current then
+    local buys = items(buyItems())
+    if #buys > 0 then later("buy", "auction", "купи " .. short(buys)) end
+    local mail = {}
+    for id, need in pairs(plan.current.gross or {}) do
+      if (tonumber(need) or 0) > 0 and n(plan.mail, id) > 0 then mail[id] = n(plan.mail, id) end
+    end
+    if next(mail) then later("mail", "mail", "забери " .. short(items(mail))) end
+    if part and recipe and part.crafts > 0 then
+      later("craft", "jc", "сделай " .. recipe.name .. " x" .. part.crafts)
+    end
+  end
+
+  -- Optional tasks.
+  local optional = {}
+  local function opt(kind, place, action, slots)
+    optional[#optional + 1] = { kind = kind, place = place, priority = "optional", action = action,
+      placeName = P.Places[place], available = true, slots = slots or 0, order = #optional + 1 }
+  end
+  if VP.Sell then
+    local ah = VP.Sell.Surplus(plan)
+    local vendor = VP.Sell.VendorList(plan)
+    local v, vslots = {}, 0
+    for _, e in ipairs(vendor or {}) do
+      if (e.count or 0) > 0 then
+        v[#v + 1] = tostring(e.name) .. " x" .. tostring(e.count)
+        for _, sl in ipairs(e.slots or {}) do if not sl.locked and not sl.partial then vslots = vslots + 1 end end
+      end
+    end
+    local groups, order, aslots = {}, {}, 0
+    for _, st in ipairs(ah or {}) do
+      if not groups[st.id] then groups[st.id] = 0; order[#order + 1] = st.id end
+      groups[st.id] = groups[st.id] + (st.sell or st.count or 0)
+      if not st.partial then aslots = aslots + 1 end
+    end
+    local a = {}
+    for _, id in ipairs(order) do a[#a + 1] = name(id) .. " x" .. groups[id] end
+    if #v > 0 then opt("vendor", "vendor", "продай торговцу " .. short(v), vslots) end
+    if #a > 0 then opt("post", "auction", "выставь на аукционе " .. short(a), aslots) end
+
+    local bankProducts = {}
+    local products = VP.Sell.Products(prof)
+    local protected = VP.Sell.Protected(prof)
+    for id, c in pairs(plan.bank or {}) do
+      if (tonumber(c) or 0) > 0 and products[id] and not protected[id] then bankProducts[id] = c end
+    end
+    local bp = items(bankProducts)
+    if #bp > 0 then opt("bank", "bank", "забери из банка изделия на продажу: " .. short(bp), 0) end
+  end
+
+  local moneyMail = plan.moneyMail
+  if VP.Mail and VP.Mail.MoneyMail then moneyMail = VP.Mail.MoneyMail() end
+  if (tonumber(moneyMail) or 0) > 0 and VP.Money then
+    opt("moneymail", "mail", "забери деньги из почты: " .. VP.Money(moneyMail), 0)
+  end
+  if d and d.organize then
+    opt("organize", "bags", "разложи ювелирку в сумку с набором (ЛКМ)", 0)
+  end
+  local reminder = plan.rankReminder
+  if reminder and plan.skill and plan.skill >= reminder.req and not plan.rankNeeded then
+    opt("train", "trainer", "выучи " .. tostring(reminder.name) .. " (тренер ювелиров, Даларан)", 0)
+  end
+
+  -- Freeing completely full bags unblocks the remaining work.
+  if spaceBlocked then
+    local promoted = {}
+    for i = #optional, 1, -1 do
+      local t = optional[i]
+      if t.kind == "vendor" or t.kind == "post" then
+        table.remove(optional, i)
+        t.priority = "required"
+        table.insert(promoted, 1, t)
+      end
+    end
+    for _, t in ipairs(promoted) do
+      tasks.required[#tasks.required + 1] = t
+      tasks.all[#tasks.all + 1] = t
+    end
+  end
+
+  local here = P.OpenPlace(plan)
+  local mainPlaces = {}
+  for _, t in ipairs(tasks.required) do mainPlaces[t.place] = true end
+  for _, t in ipairs(optional) do
+    local score = 0
+    if mainPlaces[t.place] then score = score + 100 end
+    if here and here == t.place then score = score + 80 end
+    if t.slots > 0 then
+      score = score + 20 + math.min(t.slots, 20)
+      if free and free <= 5 then score = score + 50 end
+    end
+    t.score = score
+  end
+  table.sort(optional, function(a, b)
+    if a.score ~= b.score then return a.score > b.score end
+    return a.order < b.order
+  end)
+  for _, t in ipairs(optional) do
+    tasks.optional[#tasks.optional + 1] = t
+    tasks.all[#tasks.all + 1] = t
+  end
+
+  -- If the player is already at a place where one required task can be done,
+  -- keep all independent alternatives: they can still be done in any order.
+  tasks.choice = #tasks.required > 1
+  return tasks
+end

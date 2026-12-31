@@ -578,6 +578,21 @@ function M.ScanInbox()
     if c > 0 then result[id] = c end
   end
   d.mail = result
+  local money = 0
+  local shown = tonumber((VP.Safe(GetInboxNumItems))) or 0
+  for i = 1, shown do
+    local _, _, _, _, m, cod, _, itemCount, _, _, _, _, isGM = VP.Safe(GetInboxHeaderInfo, i)
+    local hasItems = (tonumber(itemCount) or 0) > 0 or (isGM ~= nil and isGM ~= false and isGM ~= 0)
+    if not hasItems and (tonumber(m) or 0) > 0 then
+      for a = 1, (ATTACHMENTS_MAX_RECEIVE or 16) do
+        if VP.Safe(GetInboxItem, i, a) then hasItems = true; break end
+      end
+    end
+    if not hasItems and (tonumber(cod) or 0) == 0 and (tonumber(m) or 0) > 0 then
+      money = money + tonumber(m)
+    end
+  end
+  d.moneyMail = money
   d.mailScannedAt = wall()
   M.bagsAtScan = bags
   M.lastInbox = inbox
@@ -619,6 +634,10 @@ function M.OnBagUpdate()
 end
 
 local startOpenAll
+function M.MoneyMail()
+  return tonumber(db().moneyMail) or 0
+end
+
 function M.OnInboxUpdate()
   if not M.IsOpen() then return end
   M.inboxLoaded = true

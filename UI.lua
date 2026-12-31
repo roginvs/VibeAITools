@@ -1185,6 +1185,83 @@ function UI.NextActions(d, plan)
 end
 
 
+local previousNextActions = UI.NextActions
+function UI.NextActions(d, plan)
+  if not plan or not plan.prof then return {} end
+  local P = VP.Planner
+  local tasks = P.Tasks(plan, d)
+  local out, seen = {}, {}
+  local function add(text, limit)
+    limit = limit or 4
+    if text and text ~= "" and not seen[text] and #out < limit then
+      seen[text] = true
+      out[#out + 1] = text
+    end
+  end
+
+  if plan.state == "done" then
+    for _, text in ipairs(previousNextActions(d, plan)) do add(text) end
+  elseif plan.state == "learn" then
+    add("купи материалы для первого шага (аукцион)")
+  else
+    local design
+    local mainDesign
+    for _, t in ipairs(tasks.required) do
+      if t.kind == "designbuy" then
+        design = d and d.designRecipe or (plan.part and plan.part.recipe)
+      end
+      if (t.kind == "mail" or t.kind == "bank" or t.kind == "transit") and d and d.designRecipe then
+        design = d.designRecipe
+      end
+    end
+    if design and design.design then
+      add("выучи " .. design.name .. " по эскизу (сумки)")
+      mainDesign = design.design
+      -- The design is bought before it can be collected from the mailbox.
+      if #tasks.required > 0 and tasks.required[1].kind == "designbuy" then
+        out = { "забери " .. tostring(P.ItemName(plan.prof, mainDesign)) .. " x1 (почта)",
+                "выучи " .. design.name .. " по эскизу (сумки)" }
+        seen = { [out[1]] = true, [out[2]] = true }
+      end
+      -- Later purchases and crafting follow learning.
+      local following = {}
+      for _, t in ipairs(tasks.later) do following[#following + 1] = t end
+      table.sort(following, function(x, y)
+        return (x.kind ~= "craft") and (y.kind == "craft")
+      end)
+      for _, t in ipairs(following) do
+        add(P.TaskText(t))
+      end
+    else
+      for _, t in ipairs(tasks.later) do add(P.TaskText(t)) end
+    end
+
+    if plan.current and #out < 2 then
+      for _, part in ipairs(plan.current.parts or {}) do
+        if part.crafts > 0 and part ~= plan.part then
+          add("сделай " .. part.recipe.name .. " x" .. part.crafts .. " (ювелирное дело)", 3)
+        end
+      end
+    end
+    if plan.next and plan.next.parts and #plan.next.parts > 0 and #out < 3 then
+      local names = {}
+      for _, part in ipairs(plan.next.parts) do names[#names + 1] = part.recipe.name .. " x" .. part.crafts end
+      add("дальше по плану: " .. table.concat(names, " + "), 3)
+    end
+    if #out == 0 then
+      add("достигни навыка " .. tostring(plan.prof.target) .. " и иди к Тимоти Джонсу в Даларане")
+    end
+  end
+
+  local optCount = 0
+  for _, t in ipairs(tasks.optional) do
+    if optCount >= 2 or #out >= 5 then break end
+    add("можно заодно: " .. t.action, 5)
+    optCount = optCount + 1
+  end
+  return out
+end
+
 -- A locked design slot unlocks without an event we can rely on, so re-check it.
 function UI.WatchDesignLock(d)
   if not d or not d.designLocked then
@@ -1303,11 +1380,12 @@ function VP.Refresh()
   if splitting and (VP.Sell.IsOpen() or VP.Auction.IsOpen()) then
     d = { click = "wait", waitSell = true, label = splitting, todo = splitting }
   end
-  d.nextActions = UI.NextActions(d, plan)
   -- Only idle states: never replace buying, crafting, training, mail or selling.
   if VP.Bags and VP.Bags.CanOrganizeOnClick(d) then
     d.organize = true
   end
+  plan.tasks = VP.Planner.Tasks(plan, d)
+  d.nextActions = UI.NextActions(d, plan)
   VP.decision = d
   UI.WatchDesignLock(d)
   UI.UpdateLauncher(d, plan)
@@ -1556,38 +1634,97 @@ function UI.DoneHere(d, plan, text)
   return travelText(text)
 end
 
+function UI.TaskView(d, plan)
+  local P = VP.Planner
+  local tasks = P.Tasks(plan, d)
+  local view = { tasks = tasks }
+  local original = baseInstruction(d, plan)
+  local main = {}
+  for i, t in ipairs(tasks.required) do
+    if i <= 4 then main[#main + 1] = P.TaskText(t) end
+  end
+  local blocked = d and (d.space or d.mailFull or d.splitBlocked)
+  if blocked then
+    -- Keep the full-bag and splitting instructions unchanged.
+    view.main = tostring(d.instruction or d.label or VP.Sell.FullBagsText(plan))
+  elseif plan.state == "done" then
+    view.main = "Главное: " .. tostring(original)
+  elseif #main > 1 then
+    view.main = "Главное (на выбор): " .. table.concat(main, " или ")
+  elseif #main == 1 then
+    view.main = "Главное: " .. main[1]
+  else
+    view.main = "Главное: " .. tostring(original or "")
+  end
+
+  -- Preserve purchase prices, confirmations and other details of the current click.
+  if d and not blocked then
+    if d.click == "search" or d.click == "buy" then
+      if VP.Auction.IsOpen() then view.here = original end
+    elseif d.click == "post" or d.click == "sellscan" then
+      view.here = d.label
+    elseif d.click == "sell" or d.click == "mail" then
+      view.here = original
+    elseif d.click == "estimate" or d.click == "wait" or d.designLocked then
+      view.here = original
+    elseif d.click == "craft" or d.click == "learn" or d.click == "design" then
+      view.here = original
+    elseif d.click == "window" and original and original:find("^Закрой окно этого тренера") then
+      view.here = original
+    end
+    if view.here and (view.here == view.main or view.main == "Главное: " .. tostring(view.here)) then
+      view.here = nil
+    end
+  end
+
+  local optional = {}
+  for _, t in ipairs(tasks.optional) do
+    if #optional < 3 then optional[#optional + 1] = t.action end
+  end
+  if #optional > 0 then view.optional = "Можно заодно: " .. table.concat(optional, "; ") end
+
+  if UI.DoneHere(d, plan, original) then
+    view.done = "Хватит: здесь всё сделано"
+    -- Do not say everything here is done if an optional task can still be done here.
+    local here = P.OpenPlace(plan)
+    for _, t in ipairs(tasks.optional) do
+      if here and t.place == here then view.done = nil; break end
+    end
+  end
+  if VP.Auction.IsOpen() and d and not blocked
+      and d.click ~= "buy" and d.click ~= "search" and d.click ~= "post"
+      and d.click ~= "sellscan" and d.click ~= "wait" and d.click ~= "sell" then
+    for _, t in ipairs(tasks.optional) do
+      if t.kind == "vendor" then view.done = "На аукционе всё"; break end
+    end
+  end
+  return view
+end
+
 function UI.Instruction(d, plan)
   local err = recentGameError()
   if err then return err end
   local busy = UI.BusyStatus and UI.BusyStatus(d)
   if busy then return busy end
-  local text = baseInstruction(d, plan)
-  if d and (d.click == "sellscan" or d.click == "post") and d.label then
-    text = d.label
-  end
-  local vendorText = nil
-  if VP.Auction and VP.Auction.IsOpen() and d and d.click ~= "buy" and d.click ~= "search"
-      and d.click ~= "post" and d.click ~= "sellscan" and d.click ~= "wait" and d.click ~= "sell"
-      and not d.splitBlocked and VP.Sell and VP.Sell.VendorList and plan then
-    local list = VP.Sell.VendorList(plan)
-    local parts = {}
-    for _, e in ipairs(list or {}) do
-      if (e.count or 0) > 0 then
-        parts[#parts + 1] = tostring(e.name) .. " x" .. tostring(e.count)
-      end
+  if not plan or not d or UI.PausedInstruction() then return baseInstruction(d, plan) end
+  local view = UI.TaskView(d, plan)
+  local main = view.main
+  if view.done then
+    if view.done == "На аукционе всё" then
+      main = "На аукционе всё. Теперь: " .. main
+    else
+      main = view.done .. " - теперь " .. main
     end
-    if #parts > 0 then vendorText = table.concat(parts, ", ") end
   end
-  if vendorText and not text:find("продай", 1, true) then
-    local rest = text:gsub("^Иди ", "иди "):gsub("^Закрой ", "закрой "):gsub("^Открой ", "открой "):gsub("^Дождись ", "дождись ")
-    text = "На аукционе всё. Теперь: иди к торговцу и продай " .. vendorText .. ", потом " .. rest
-  elseif UI.DoneHere(d, plan, text) and not text:find("^Хватит:", 1) then
-    text = "Хватит: здесь всё сделано - теперь " .. text:gsub("^Иди ", "иди "):gsub("^Закрой ", "закрой ")
+  local lines = { main }
+  local original = baseInstruction(d, plan)
+  if view.here and ((d.click == "search" or d.click == "buy") or d.click == "estimate"
+      or d.click == "wait" or d.designLocked
+      or (d.click == "window" and original and original:find("^Закрой окно этого тренера"))) then
+    lines[#lines + 1] = view.here
   end
-  if d and d.organize and plan and not UI.PausedInstruction() and VP.Bags and VP.Bags.Enabled() then
-    return text .. " | ЛКМ: разложить ювелирку в сумку с набором"
-  end
-  return text
+  if view.optional then lines[#lines + 1] = view.optional end
+  return table.concat(lines, "\n")
 end
 
 -- Confirmation popups sit next to the launcher, never under it, so spam clicks
@@ -2663,7 +2800,22 @@ local function putHeader(f, fs, text, y, width)
   fs._w = width
   fs:SetText(text)
   fs:Show()
-  return y + heightOf(fs, text)
+  local h = heightOf(fs, text)
+  if fs == f.headNow then
+    local lines = 0
+    for line in (text .. "\n"):gmatch("(.-)\n") do
+      local plain = line:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+      local n, row = 0, 1
+      for word in plain:gmatch("%S+") do
+        local w = #utf8chars(word) * 7
+        if n > 0 and n + 7 + w > width then row = row + 1; n = w
+        else n = n + (n > 0 and 7 or 0) + w end
+      end
+      lines = lines + row
+    end
+    h = math.max(h, lines * 14)
+  end
+  return y + h
 end
 
 function UI.UpdateWindow(d, plan)

@@ -239,11 +239,11 @@ layout({ [0] = bag(3, { I(COPPER, 5) }), [1] = bag(3, { I(KIT) }) })
 VP.Refresh()
 check(VP.decision.click == "window" and VP.decision.organize, "idle launcher offers organizing: " .. tostring(VP.decision.click))
 local instruction = UI.Instruction(VP.decision, VP.plan)
-check(instruction:find("Иди к аукционеру", 1, true) ~= nil and instruction:find("ЛКМ: разложить ювелирку", 1, true) ~= nil,
+check(instruction:find("Главное: купи item 3860 x80 (аукцион)", 1, true) ~= nil and instruction:find("Можно заодно: разложи ювелирку в сумку с набором (ЛКМ)", 1, true) ~= nil,
   "instruction keeps travel message: " .. instruction)
 UI.Perform(VP.decision)
 check(MOCK.bags[1][2] and MOCK.bags[1][2].id == COPPER, "idle launcher click organizes")
-check(UI.hint and tostring(UI.hint.text and (UI.hint.text._text or UI.hint.text)):find("Иди к аукционеру", 1, true) ~= nil,
+check(UI.hint and tostring(UI.hint.text and (UI.hint.text._text or UI.hint.text)):find("Главное: купи item 3860 x80 (аукцион)", 1, true) ~= nil,
   "click still shows where-to-go message")
 run()
 

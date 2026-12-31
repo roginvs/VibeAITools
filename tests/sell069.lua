@@ -55,7 +55,7 @@ local ah, vendor = VP.Sell.Surplus(VP.plan)
 check(#ah == 0 and #vendor >= 10, "fresh low scan sends pendants to vendor: ah=" .. #ah .. " vendor=" .. #vendor)
 hint = VP.UI.Instruction(VP.decision, VP.plan)
 print("vendor hint: " .. tostring(hint))
-check(hint:find("На аукционе всё. Теперь: иди к торговцу и продай Рубиновая подвеска огня x10", 1, true) ~= nil,
+check(hint:find("На аукционе всё. Теперь: Главное: ", 1, true) ~= nil and hint:find("Можно заодно: продай торговцу Рубиновая подвеска огня x10", 1, true) ~= nil,
   "vendor pendants are named before leaving the auction: " .. tostring(hint))
 check(hint:find("Хватит: здесь всё сделано", 1, true) == nil, "does not claim everything is done while vendor items remain: " .. tostring(hint))
 check(hint:find("почт", 1, true) ~= nil or hint:find("доставк", 1, true) ~= nil, "mail remains the next place: " .. tostring(hint))

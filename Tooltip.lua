@@ -191,7 +191,13 @@ function T.Build(d, plan)
     return lines
   end
   local summary = UI.Instruction(d, plan)
-  add(col(UI.HasAction(d) and VP.IsActive() and GREEN or YELLOW, summary))
+  local first = true
+  for line in tostring(summary):gmatch("[^\n]+") do
+    local color = YELLOW
+    if first and UI.HasAction(d) and VP.IsActive() then color = GREEN end
+    add(col(color, line))
+    first = false
+  end
   for _, l in ipairs(T.MoneyLines(plan)) do add(l) end
   local reminder = UI.RankReminder(plan)
   if reminder then add(col(YELLOW, reminder)) end
@@ -713,7 +719,52 @@ function T.BuildStable(d, plan, width, measure)
   -- 1. Action / instruction
   begin("action")
   local instruction = UI.Instruction(d, plan)
-  put(col(plan and UI.HasAction(d) and VP.IsActive() and GREEN or YELLOW, instruction), 3)
+  local color = plan and UI.HasAction(d) and VP.IsActive() and GREEN or YELLOW
+  -- Keep the main task and the optional tasks on separate lines.
+  local parts = {}
+  for line in tostring(instruction):gmatch("[^\n]+") do parts[#parts + 1] = line end
+  local first = parts[1] or ""
+  local structured = first:find("^Главное") or first:find("^Хватит:") or first:find("^На аукционе всё")
+  local blocked = d and plan and (d.space or d.mailFull or d.splitBlocked)
+  if structured or blocked then
+    local chunks = T.Wrap(col(color, first), 3, width, measure)
+    for _, line in ipairs(chunks) do lines[#lines + 1] = line end
+    local used = #chunks
+    local function append(text, limit)
+      if not text or text == "" then return end
+      for _, line in ipairs(T.Wrap(col(YELLOW, text), limit, width, measure)) do
+        lines[#lines + 1] = line
+        used = used + 1
+      end
+    end
+    local here = nil
+    if d and plan and UI.TaskView and not UI.PausedInstruction() and not UI.BusyStatus(d) then
+      local view = UI.TaskView(d, plan)
+      here = view.here
+    end
+    local shownHere = false
+    for i = 2, #parts do
+      if not parts[i]:find("^Можно заодно: ") then
+        append(parts[i], 2)
+        if parts[i] == here then shownHere = true end
+      end
+    end
+    -- Errors remain the primary message; don't add unrelated click details to them.
+    local expected = nil
+    if d and plan and UI.TaskView and here and not shownHere then
+      local view = UI.TaskView(d, plan)
+      expected = view.main
+      local matches = first == expected
+        or (view.done and first:find(expected, 1, true) ~= nil)
+      if matches then append(here, 2) end
+    end
+    for i = 2, #parts do
+      if parts[i]:find("^Можно заодно: ") then append(parts[i], 2) end
+    end
+    for _ = used + 1, 3 do lines[#lines + 1] = BLANK end
+  else
+    put(col(color, instruction), 3)
+  end
 
   -- 2. Wait countdown: always present
   begin("wait")
