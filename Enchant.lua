@@ -1,0 +1,456 @@
+-- VibeProf - Enchanting leveling mode ("Наложение чар" tab)
+-- Builds a plan, decides the next action and performs enchanting-specific clicks.
+
+local VP = _G.VibeProf
+local EN = {}
+VP.Enchant = EN
+
+local function db() return VP.InitDB() end
+local function n(t, id) return tonumber(t and t[id]) or 0 end
+
+function EN.On()
+  return VP.Modes and VP.Modes.Current() == "ench"
+end
+
+function EN.Prof() return VP.professions.ench end
+
+function EN.Name(id)
+  local live = VP.Safe(GetItemInfo, id)
+  if type(live) == "string" and live ~= "" then return live end
+  return EN.Prof().items[id] or ("item:" .. tostring(id))
+end
+
+function EN.InForm()
+  local f = VP.Safe(GetShapeshiftForm)
+  return (tonumber(f) or 0) > 0
+end
+
+local function countOwned(plan, id)
+  return n(plan.bags, id) + n(plan.bank, id) + n(plan.mail, id) + n(plan.transit, id)
+end
+EN.CountOwned = countOwned
+
+function EN.Knows(spell)
+  local prof = EN.Prof()
+  local r = prof.recipes[spell]
+  if r and r.source == "auto" then return true end
+  if VP.Safe(IsSpellKnown, spell) then return true end
+  local d = db()
+  if d.recipes and d.recipes.ench and d.recipes.ench[spell] then return true end
+  if VP.Earn and VP.Earn.VibeExportKnows and VP.Earn.VibeExportKnows(prof, spell) then return true end
+  return false
+end
+
+-- Expected skill gain per craft from colour thresholds.
+local function gain(recipe, skill)
+  local c = recipe.colors
+  if skill < c[2] then return 1 end
+  if skill < c[3] then return 0.5 end
+  if skill < c[4] then return 0.25 end
+  return 0
+end
+
+function EN.Build()
+  local prof = EN.Prof()
+  local base = VP.Planner.Build("jc")
+  local plan = { prof = prof, bags = base.bags or {}, bank = base.bank or {}, owned = {}, mail = base.mail or {},
+    transit = base.transit or {}, buyNow = {}, enchMode = true, state = "level" }
+  for id, c in pairs(plan.bags) do plan.owned[id] = (plan.owned[id] or 0) + c end
+  for id, c in pairs(plan.bank) do plan.owned[id] = (plan.owned[id] or 0) + c end
+  local learned, skill, maxRank = VP.Planner.GetSkill(prof)
+  plan.learned, plan.skill, plan.maxRank = learned, skill, maxRank
+  if not learned then plan.state = "learn"; return plan end
+  if skill >= prof.target then plan.state = "done"; return plan end
+  local step
+  for _, s in ipairs(prof.steps) do
+    if skill >= s.from and skill < s.to then step = s; break end
+  end
+  step = step or prof.steps[#prof.steps]
+  plan.step = step
+  local spell = step.spell
+  if step.alt and not EN.Knows(spell) and EN.Knows(step.alt) then spell = step.alt end
+  plan.spell = spell
+  plan.recipe = prof.recipes[spell]
+  local g = gain(plan.recipe, skill)
+  plan.gain = g
+  local crafts = 1
+  if g > 0 then crafts = math.ceil((step.to - skill) / g - 1e-6) end
+  if step.kind == "craft" and step.item and prof.rods then
+    for _, r in ipairs(prof.rods) do if r.item == step.item then crafts = 1 end end
+  end
+  plan.crafts = math.max(1, crafts)
+  -- Materials for the remaining crafts of this step, minus what is owned.
+  local need = {}
+  for _, rg in ipairs(plan.recipe.reagents) do
+    local miss = rg[2] * plan.crafts - countOwned(plan, rg[1])
+    if miss > 0 then need[rg[1]] = miss end
+  end
+  plan.need = need
+  return plan
+end
+
+local function rodTierOwned(plan)
+  local prof = EN.Prof()
+  local best = 0
+  for i, r in ipairs(prof.rods) do
+    if n(plan.bags, r.item) > 0 or n(plan.bank, r.item) > 0 then best = i end
+  end
+  return best
+end
+
+local function vellumFor(step)
+  local prof = EN.Prof()
+  return prof.vellum[step.slot or "armor"][step.req or 0]
+end
+EN.VellumFor = vellumFor
+
+-- Scrolls produced by enchanting vellums: recognised by name prefix.
+local SCROLL_PREFIX = "Свиток чар"
+function EN.ScrollStacks()
+  local out = {}
+  VP.Inventory.EachSlot(function(bag, slot, id, count, locked)
+    local name = VP.Safe(GetItemInfo, id)
+    if type(name) == "string" and name:sub(1, #SCROLL_PREFIX) == SCROLL_PREFIX then
+      out[#out + 1] = { id = id, bag = bag, slot = slot, count = count, name = name, locked = locked and locked ~= 0 }
+    end
+  end)
+  return out
+end
+
+-- Items safe to disenchant: green/blue weapon or armor, not equipped, no enchant or gems,
+-- bought by the addon for this mode or marked as junk, not in an Outfitter set.
+local function equippedIDs()
+  local set = {}
+  for slot = 1, 19 do
+    local link = VP.Safe(GetInventoryItemLink, "player", slot)
+    local id = VP.Inventory.ItemID(link)
+    if id then set[id] = true end
+  end
+  return set
+end
+
+local function inOutfitter(link)
+  local O = _G.Outfitter
+  if type(O) ~= "table" or type(link) ~= "string" then return false end
+  local ok, res = pcall(function()
+    if O.ItemIsInOutfit then return O:ItemIsInOutfit(link) end
+    return false
+  end)
+  return ok and res and true or false
+end
+
+function EN.YieldFor(ilvl)
+  for _, y in ipairs(EN.Prof().yields) do
+    if ilvl >= y.min and ilvl <= y.max then return y end
+  end
+  return nil
+end
+
+function EN.DisenchantCandidates(plan, wantID)
+  local d = db()
+  local bought = d.enchBought or {}
+  local junk = d.enchJunk or {}
+  local equipped = equippedIDs()
+  local out = {}
+  VP.Inventory.EachSlot(function(bag, slot, id, count, locked, link)
+    if locked and locked ~= 0 then return end
+    local _, _, quality, ilvl, _, itype = VP.Safe(GetItemInfo, link or id)
+    quality = tonumber(quality) or 0
+    if quality ~= 2 and quality ~= 3 then return end
+    if itype ~= "Доспехи" and itype ~= "Оружие" and itype ~= "Armor" and itype ~= "Weapon" then return end
+    if equipped[id] then return end
+    local _, ench, g1, g2, g3, g4 = VP.Inventory.LinkParts(link)
+    if (ench or 0) ~= 0 or (g1 or 0) ~= 0 or (g2 or 0) ~= 0 or (g3 or 0) ~= 0 or (g4 or 0) ~= 0 then return end
+    if not (bought[id] or junk[id]) then return end
+    if inOutfitter(link) then return end
+    local y = EN.YieldFor(tonumber(ilvl) or 0)
+    if not y then return end
+    if wantID and y.dust ~= wantID and y.extra ~= wantID then return end
+    for _ = 1, count do out[#out + 1] = { id = id, bag = bag, slot = slot, link = link, yield = y } end
+  end)
+  return out
+end
+
+-- Mark every safe green/blue in bags as junk for disenchanting (button in the options window).
+function EN.MarkJunk()
+  local d = db()
+  d.enchJunk = d.enchJunk or {}
+  local equipped = equippedIDs()
+  local marked = 0
+  VP.Inventory.EachSlot(function(_, _, id, _, _, link)
+    local _, _, quality, _, _, itype = VP.Safe(GetItemInfo, link or id)
+    quality = tonumber(quality) or 0
+    if (quality == 2 or quality == 3) and (itype == "Доспехи" or itype == "Оружие") and not equipped[id] and not d.enchJunk[id] then
+      d.enchJunk[id] = true
+      marked = marked + 1
+    end
+  end)
+  return marked
+end
+
+local function firstMissing(plan)
+  local best
+  for id, miss in pairs(plan.need or {}) do
+    if not best or id < best then best = id end
+  end
+  return best, best and plan.need[best]
+end
+
+local function ahBuy(plan, id, count, why)
+  local name = EN.Name(id)
+  plan.buyNow[id] = count
+  if VP.Mail and VP.Mail.IsOpen and VP.Mail.IsOpen() then
+    return { click = "mail", ench = true, label = "ЛКМ: забрать почту", todo = "Забери почту." }
+  end
+  if n(plan.mail, id) > 0 then
+    local text = "Иди на почту: забери " .. name .. " x" .. n(plan.mail, id)
+    return { click = "window", ench = true, label = text, todo = text }
+  end
+  if n(plan.transit, id) > 0 then
+    local text = "Дождись доставки и забери " .. name .. " x" .. n(plan.transit, id) .. " (почта)"
+    return { click = "window", ench = true, label = text, todo = text }
+  end
+  if n(plan.bank, id) > 0 then
+    local text = "Забери " .. name .. " x" .. n(plan.bank, id) .. " из банка"
+    return { click = "window", ench = true, label = text, todo = text }
+  end
+  if VP.Auction.IsOpen() then
+    if VP.Mail and VP.Mail.HasPending and VP.Mail.HasPending() then
+      return { click = "wait", ench = true, label = "Покупка подтверждается", todo = "Покупка подтверждается." }
+    end
+    local kind = VP.Auction.NextClickKind(id)
+    local text
+    if kind == "buy" and VP.Auction.results and VP.Auction.results[1] then
+      local lot = VP.Auction.results[1]
+      text = "ЛКМ: купить " .. name .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
+    else
+      text = "ЛКМ: найти на аукционе " .. name .. " x" .. count
+    end
+    return { click = kind == "buy" and "buy" or "search", buy = { id = id, count = count }, ench = true, label = text, todo = text }
+  end
+  local text = "Иди к аукционеру: купи " .. name .. " x" .. count .. (why and (" " .. why) or "")
+  return { click = "window", ench = true, label = text, todo = text }
+end
+EN.AhBuy = ahBuy
+
+local function tradeOpen()
+  return VP.Craft.TradeSkillOpen(EN.Prof())
+end
+
+local function trainerService(prof, wantName)
+  if not VP.Craft.TrainerOpen() then return nil end
+  local num = VP.Safe(GetNumTrainerServices) or 0
+  for i = 1, num do
+    local name, _, category = VP.Safe(GetTrainerServiceInfo, i)
+    if category == "available" and name then
+      if wantName == nil then
+        for _, r in ipairs(prof.ranks) do if r.name == name then return i, name end end
+        if prof.recipes then
+          for _, r in pairs(prof.recipes) do if r.name == name then return i, name end end
+        end
+      elseif name == wantName then
+        return i, name
+      end
+    end
+  end
+  return nil
+end
+
+local function main(text) return "Главное: " .. text end
+
+function EN.Decide(plan)
+  local prof = plan.prof
+  local d
+  local function done(dec)
+    dec.ench = true
+    dec.todo = dec.todo or dec.label
+    return dec
+  end
+
+  if EN.InForm() then
+    return done({ click = "window", label = main("выйди из облика: в облике наложение чар и распыление не работают") })
+  end
+
+  if plan.state == "learn" then
+    local i = trainerService(prof)
+    if i then return done({ click = "enchlearn", trainerIndex = i, label = main("выучи Наложение чар (ЛКМ)") }) end
+    return done({ click = "window", label = main("иди к тренеру наложения чар (Лукан Корделл, Штормград или Таладан, Дарнас): выучи Наложение чар") })
+  end
+  if plan.state == "done" then
+    return done({ click = "window", done = true, label = "Хватит: наложение чар 450" })
+  end
+
+  -- Rank cap.
+  if plan.skill >= (plan.maxRank or 0) then
+    local rank
+    for _, r in ipairs(prof.ranks) do
+      if r.max > (plan.maxRank or 0) and plan.skill >= r.req then rank = r; break end
+    end
+    local rname = rank and rank.name or "следующий ранг"
+    local where = (rank and rank.trainer) or "Лукан Корделл, Штормград или Таладан, Дарнас"
+    if VP.Craft.TrainerOpen() then
+      local i = trainerService(prof, rname)
+      if i then return done({ click = "enchlearn", trainerIndex = i, label = main("выучи " .. rname .. " (ЛКМ)") }) end
+    end
+    return done({ click = "window", label = main("иди к тренеру наложения чар (" .. where .. "): выучи " .. rname) })
+  end
+
+  local step, recipe, spell = plan.step, plan.recipe, plan.spell
+
+  -- Recipe unknown.
+  if not EN.Knows(spell) then
+    if step.formula or (recipe.source == "formula") then
+      local f = step.formula
+      if f and (n(plan.bags, f) > 0) then
+        return done({ click = "enchformula", formula = f, spell = spell, label = main("выучи " .. recipe.name .. " по формуле (сумки): " .. EN.Name(f)) })
+      end
+      if f then
+        local buy = ahBuy(plan, f, 1, "(или " .. tostring(step.where) .. ")")
+        buy.label = main("купи " .. EN.Name(f) .. " x1: " .. tostring(step.where) .. ", либо на аукционе")
+        if buy.click == "window" and not VP.Auction.IsOpen() then buy.label = main("иди " .. tostring(step.where) .. ": купи " .. EN.Name(f) .. " x1 (или на аукционе)") end
+        buy.ench = true
+        return buy
+      end
+    end
+    if VP.Craft.TrainerOpen() then
+      local i = trainerService(prof, recipe.name)
+      if i then return done({ click = "enchlearn", trainerIndex = i, label = main("выучи " .. recipe.name .. " (ЛКМ)") }) end
+    end
+    return done({ click = "window", label = main("иди к тренеру наложения чар: выучи " .. recipe.name) })
+  end
+
+  -- Needed runed rod.
+  if step.rod and step.rod > 0 and rodTierOwned(plan) < step.rod then
+    local rod = prof.rods[step.rod]
+    local rr = prof.recipes[rod.spell]
+    -- If the rod recipe is a route step already passed but rod missing, craft it if known.
+    if EN.Knows(rod.spell) or rr.source == "auto" then
+      local missing
+      for _, rg in ipairs(rr.reagents) do
+        if countOwned(plan, rg[1]) < rg[2] then missing = rg[1]; break end
+      end
+      if missing then return ahBuy(plan, missing, 1, "для " .. rr.name) end
+      if tradeOpen() then return done({ click = "enchcraft", spell = rod.spell, count = 1, label = main("сделай " .. rr.name .. " x1 (ЛКМ)") }) end
+      return done({ click = "window", openJC = true, label = main("открой окно наложения чар: сделай " .. rr.name .. " x1") })
+    end
+    return done({ click = "window", label = main("нет жезла " .. EN.Name(rod.item) .. ": выучи и сделай " .. rr.name) })
+  end
+
+  -- Vellum for enchants.
+  local vellum
+  if step.kind == "enchant" then
+    vellum = vellumFor(step)
+    if n(plan.bags, vellum) < 1 then
+      if VP.Sell.IsOpen() then
+        return done({ click = "enchvellum", vellum = vellum, label = main("купи у торговца " .. EN.Name(vellum) .. " x" .. math.min(20, plan.crafts) .. " (ЛКМ)") })
+      end
+      if n(plan.bank, vellum) > 0 then
+        return done({ click = "window", label = main("забери " .. EN.Name(vellum) .. " из банка") })
+      end
+      return done({ click = "window", label = main("иди к торговцу реагентами или хозяйственными товарами: купи " .. EN.Name(vellum) .. " x" .. math.min(20, plan.crafts)) })
+    end
+  end
+
+  -- Materials.
+  local missID, missN = firstMissing(plan)
+  if missID then
+    -- Prefer disenchanting safe greens already in bags if the missing material is a dust.
+    local cands = EN.DisenchantCandidates(plan, missID)
+    if #cands > 0 then
+      local c = cands[1]
+      local d0 = db()
+      if not d0.enchDEConfirmed then
+        return done({ click = "enchdeconfirm", cand = c, label = main("распыли " .. tostring(VP.Safe(GetItemInfo, c.link) or EN.Name(c.id)) .. " x1 (ЛКМ: подтвердить распыление)") })
+      end
+      return done({ click = "enchde", cand = c, secureTarget = c, label = main("распыли " .. tostring(VP.Safe(GetItemInfo, c.link) or EN.Name(c.id)) .. " x1 (ЛКМ)") })
+    end
+    local b = ahBuy(plan, missID, missN, "для " .. recipe.name)
+    b.ench = true
+    if b.click == "window" and b.label:find("^Иди") then b.label = main(b.label:gsub("^Иди", "иди")) end
+    return b
+  end
+
+  -- Do the step.
+  if step.kind == "enchant" then
+    local count = math.min(plan.crafts, n(plan.bags, vellum))
+    return done({ click = "enchenchant", spell = spell, vellum = vellum, secureSpell = recipe.name,
+      label = main("сделай " .. recipe.name .. " x" .. count .. " на " .. EN.Name(vellum) .. " (ЛКМ)") })
+  end
+  if tradeOpen() then
+    return done({ click = "enchcraft", spell = spell, count = step.kind == "craft" and 1 or plan.crafts,
+      label = main("сделай " .. recipe.name .. " x" .. (step.kind == "craft" and 1 or plan.crafts) .. " (ЛКМ)") })
+  end
+  return done({ click = "window", openJC = true, label = main("открой окно наложения чар: сделай " .. recipe.name) })
+end
+
+-- Clicks ---------------------------------------------------------------------
+
+function EN.Perform(d)
+  local prof = EN.Prof()
+  if d.click == "enchlearn" then
+    if d.trainerIndex then BuyTrainerService(d.trainerIndex) end
+    return "Изучаю у тренера наложения чар."
+  elseif d.click == "enchformula" then
+    local bag, slot = VP.UI.FindDesign(d.formula)
+    if not bag then return "Положи " .. EN.Name(d.formula) .. " в сумки" end
+    UseContainerItem(bag, slot)
+    local db_ = db()
+    db_.recipes = db_.recipes or {}
+    db_.recipes.ench = db_.recipes.ench or {}
+    db_.recipes.ench[d.spell] = true
+    return "Изучаю формулу: " .. EN.Name(d.formula)
+  elseif d.click == "enchvellum" then
+    local num = VP.Safe(GetMerchantNumItems) or 0
+    for i = 1, num do
+      local link = VP.Safe(GetMerchantItemLink, i)
+      if VP.Inventory.ItemID(link) == d.vellum then
+        BuyMerchantItem(i, math.min(20, 20))
+        return "Куплено: " .. EN.Name(d.vellum)
+      end
+    end
+    return "У этого торговца нет " .. EN.Name(d.vellum) .. ": иди к торговцу реагентами"
+  elseif d.click == "enchdeconfirm" then
+    db().enchDEConfirmed = true
+    return "Распыление разрешено для купленных и помеченных зелёных и синих вещей. Нажми ЛКМ ещё раз, чтобы распылить."
+  elseif d.click == "enchcraft" then
+    if not tradeOpen() then return "Открой окно наложения чар" end
+    local i, avail = VP.Trade.FindSpell(d.spell)
+    if not i then i, avail = VP.Trade.FindName(prof.recipes[d.spell].name) end
+    if not i then return "Сбрось фильтры в окне наложения чар: рецепт скрыт" end
+    local cnt = math.max(1, math.min(d.count or 1, avail or 1))
+    DoTradeSkill(i, cnt)
+    return "Делаю " .. prof.recipes[d.spell].name .. " x" .. cnt
+  elseif d.click == "enchde" or d.click == "enchenchant" then
+    return "Применяю. Если ничего не произошло, нажми ЛКМ ещё раз."
+  end
+  return nil
+end
+
+function EN.TooltipLines(plan)
+  local lines = {}
+  if plan.step and plan.recipe then
+    lines[#lines + 1] = "Навык " .. tostring(plan.skill) .. "/" .. tostring(plan.maxRank) .. ". Шаг " .. plan.step.from .. "-" .. plan.step.to
+      .. ": " .. plan.recipe.name .. " x" .. tostring(plan.crafts)
+    local mats = {}
+    for _, rg in ipairs(plan.recipe.reagents) do
+      mats[#mats + 1] = EN.Name(rg[1]) .. " " .. countOwned(plan, rg[1]) .. "/" .. (rg[2] * plan.crafts)
+    end
+    lines[#lines + 1] = "Материалы (есть/нужно): " .. table.concat(mats, ", ")
+  end
+  lines[#lines + 1] = "Распыление: только зелёные и синие вещи, купленные аддоном или помеченные кнопкой в окне ПКМ."
+  return lines
+end
+
+-- Secure macro for a targeted spell on a bag item.
+function EN.Macro(d)
+  local bag, slot, spell
+  if d.click == "enchde" and d.cand then
+    bag, slot = d.cand.bag, d.cand.slot
+    spell = VP.Safe(GetSpellInfo, 13262) or "Распыление"
+  elseif d.click == "enchenchant" then
+    bag, slot = VP.UI.FindDesign(d.vellum)
+    spell = d.secureSpell
+  end
+  if not bag or not spell then return nil end
+  return "/cast " .. spell .. "\n/use " .. tostring(bag) .. " " .. tostring(slot)
+end

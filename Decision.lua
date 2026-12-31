@@ -41,6 +41,11 @@ end
 
 -- Next item to buy for the current step: first missing item (by list order).
 function UI.NextBuy(plan)
+  if plan and plan.enchMode then
+    local d = VP.decision
+    if d and d.buy then return d.buy end
+    return nil
+  end
   if not plan or not plan.current then return nil end
   if UI.BulkShopping(plan) then return UI.BulkNext(plan) end
   local part = plan.part
@@ -1353,6 +1358,19 @@ function VP.Refresh()
     VP.Auction.CollectResults(prof, buy.count)
   end
 
+  if VP.Enchant and VP.Enchant.On() then
+    local ep = VP.Enchant.Build()
+    VP.plan = ep
+    local ed = VP.Enchant.Decide(ep)
+    ep.tasks = { required = {}, later = {}, optional = {} }
+    ed.nextActions = {}
+    VP.decision = ed
+    UI.UpdateLauncher(ed, ep)
+    UI.UpdateSecure(ed, ep)
+    if UI.window and UI.window:IsShown() then UI.UpdateWindow(ed, ep) end
+    if UI.RefreshLauncherTooltip then UI.RefreshLauncherTooltip() end
+    return
+  end
   local d = UI.Decide(plan)
   -- At a vendor: left click sells finished leveling products.
   plan.sellList, plan.sellItems, plan.sellValue, plan.sellStacks = VP.Sell.VendorList(plan)

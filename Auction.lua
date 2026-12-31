@@ -746,6 +746,14 @@ A.visit = 1
 -- cached bank, mail, in-transit purchases and bids not yet confirmed.
 function A.RemainingNeed(prof, itemID)
   if not prof or not itemID then return 0 end
+  if VP.Enchant and VP.Enchant.On() and VP.plan and VP.plan.enchMode then
+    local p = VP.plan
+    local function c(t) return tonumber(t and t[itemID]) or 0 end
+    local want = c(p.need)
+    -- Rods and formulas bought as single items are listed in buyNow.
+    if want <= 0 then want = c(p.buyNow) end
+    return math.max(0, want)
+  end
   if VP.Earn and VP.Earn.On() then return VP.Earn.Need(prof, itemID) end
   local plan = VP.Planner.Build(prof.key)
   if not plan or not plan.current then return 0 end

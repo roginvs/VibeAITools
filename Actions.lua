@@ -5,6 +5,7 @@ local UI = VP.UI
 -- A stale launcher decision must not search for or buy an item that is already covered.
 local function staleSearch(d)
   if d.click ~= "search" and d.click ~= "buy" then return false end
+  if VP.Enchant and VP.Enchant.On() then return false end
   local old = VP.plan
   local profKey = VP.InitDB().prof or "jc"
   local fresh = VP.Planner.Build(profKey)
@@ -117,6 +118,12 @@ performAction = function(d)
   if not d or not plan then UI.ShowHint(UI.Instruction(d, plan)); return end
   local prof = plan.prof
   local msg
+  if d.ench and d.click and d.click:sub(1, 5) == "ench" and VP.Enchant then
+    msg = VP.Enchant.Perform(d)
+    if msg then UI.ShowHint(msg) end
+    VP.RequestUpdate()
+    return
+  end
   if staleSearch(d) then return end
   UI.ShowHint(UI.Instruction(d, plan))
   if (d.click == "search" or d.click == "buy") and VP.Auction.IsOpen() and UI.BulkShopping(plan) then

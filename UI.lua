@@ -228,6 +228,25 @@ function UI.UpdateSecure(d, plan)
   if InCombatLockdown and InCombatLockdown() then return end
   if VP.InCombat() then return end
 
+  -- Enchanting: targeted spells via a secure macro, applied to a bag slot.
+  if d and (d.click == "enchde" or d.click == "enchenchant") and VP.IsActive() and VP.Enchant then
+    local macro = VP.Enchant.Macro(d)
+    if macro then
+      btn:SetAttribute("item1", nil)
+      btn:SetAttribute("spell1", nil)
+      btn:SetAttribute("type1", "macro")
+      btn:SetAttribute("macrotext1", macro)
+      btn.secureMacro = true
+      btn.secureOpen = false
+      btn.secureDesign = nil
+      return
+    end
+  end
+  if btn.secureMacro then
+    btn:SetAttribute("macrotext1", nil)
+    btn:SetAttribute("type1", nil)
+    btn.secureMacro = nil
+  end
   local use = d and d.click == "design" and d.useDesign and VP.IsActive() and d.useDesign
   if use then
     local bag, slot = UI.FindDesign(use.id)

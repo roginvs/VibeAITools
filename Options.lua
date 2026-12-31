@@ -323,6 +323,14 @@ function UI.CreateOptions(f)
     tip(b, mode.title, mode.tip or "")
   end
   f.workMode = workMode
+  local junkBtn = UI._makeButton(box, "Пометить зеленки в сумках как хлам для распыления", 330, BH)
+  junkBtn:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    local k = VP.Enchant and VP.Enchant.MarkJunk() or 0
+    UI.ShowHint("Помечено для распыления видов вещей: " .. tostring(k))
+    VP.Refresh()
+  end)
+  f.junkBtn = junkBtn
   tip(workMode, "Режим", "Прокачка: помощник ведёт по маршруту прокачки. Зарабатывание: купить камни на аукционе, огранить, выставить огранённые камни и материалы наложения чар.")
   local earnMinus = UI._makeButton(box, "-", 24, BH)
   local earnPlus = UI._makeButton(box, "+", 24, BH)
@@ -712,6 +720,14 @@ function UI.LayoutOptions(f)
       tx = tx + bw + 6
     end
     ww = tx
+    if f.junkBtn then
+      if VP.Modes.Current() == "ench" then
+        UI.Place(f.junkBtn, box, tx + 6, y, math.max(UI.ButtonWidth(f.junkBtn), 300), 22)
+        f.junkBtn:Show()
+      else
+        f.junkBtn:Hide()
+      end
+    end
     local earn = VP.Earn and VP.Earn.On()
     show(f.earnLimitLabel, earn)
     show(f.earnMinus, earn)

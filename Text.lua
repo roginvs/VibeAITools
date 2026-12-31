@@ -315,6 +315,11 @@ function UI.Instruction(d, plan)
   local busy = UI.BusyStatus and UI.BusyStatus(d)
   if busy then return busy end
   if not plan or not d or UI.PausedInstruction() then return UI._baseInstruction(d, plan) end
+  if d.ench then
+    local t = tostring(d.label or d.todo or "")
+    if not (t:find("^Главное") or t:find("^Хватит")) then t = "Главное: " .. t end
+    return t
+  end
   if d.earn then
     local lines = { "Главное: " .. tostring(d.label or d.todo or "") }
     return table.concat(lines, "\n")
