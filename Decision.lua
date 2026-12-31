@@ -1361,7 +1361,12 @@ function VP.Refresh()
   if VP.Enchant and VP.Enchant.On() then
     local ep = VP.Enchant.Build()
     VP.plan = ep
+    if VP.Account then VP.Account.RecordEnchNeeds(ep) end
     local ed = VP.Enchant.Decide(ep)
+    if VP.Account and ed and ed.click ~= "mail" then
+      local sd = VP.Account.SendDecision()
+      if sd and ed.click == "window" then sd.ench = true; ed = sd end
+    end
     ep.tasks = { required = {}, later = {}, optional = {} }
     ed.nextActions = {}
     VP.decision = ed
@@ -1420,6 +1425,12 @@ function VP.Refresh()
     local ed = VP.Earn.Decide(plan)
     if ed then d = ed end
     plan.earnMode = true
+  end
+  if VP.Account and d and d.click ~= "mail" and d.click ~= "sendowl" then
+    local sd = VP.Account.SendDecision()
+    if sd then
+      if d.click == "window" then d = sd else d.optionalSend = sd end
+    end
   end
   plan.tasks = VP.Planner.Tasks(plan, d)
   d.nextActions = UI.NextActions(d, plan)

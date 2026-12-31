@@ -280,6 +280,9 @@ function EN.Decide(plan)
     return done({ click = "window", done = true, label = "Хватит: наложение чар 450" })
   end
 
+  local sd = EN.ScrollDecision()
+  if sd then return done(sd) end
+
   -- Rank cap.
   if plan.skill >= (plan.maxRank or 0) then
     local rank
@@ -364,6 +367,21 @@ function EN.Decide(plan)
       end
       return done({ click = "enchde", cand = c, secureTarget = c, label = main("распыли " .. tostring(VP.Safe(GetItemInfo, c.link) or EN.Name(c.id)) .. " x1 (ЛКМ)") })
     end
+    if VP.Auction.IsOpen() then
+      local lot = EN.CheaperGreen(prof, missID)
+      if lot then
+        local text = "Главное: купи для распыления " .. tostring(lot.name) .. " x1 за " .. VP.Money(lot.buyout)
+          .. " (дешевле за " .. EN.Name(missID) .. ", чем покупать сам материал)"
+        return done({ click = "enchgreenbuy", lot = lot, label = text })
+      end
+      local g = EN.green
+      if not g or g.mat ~= missID or (not g.scanned and not g.waiting) then
+        return done({ click = "enchgreenscan", mat = missID, label = "Главное: проверить на аукционе зеленые и синие вещи для распыления на " .. EN.Name(missID) .. " (ЛКМ)" })
+      end
+      if g.waiting then
+        return done({ click = "wait", label = "Ищу зеленые и синие вещи для распыления" })
+      end
+    end
     local b = ahBuy(plan, missID, missN, "для " .. recipe.name)
     b.ench = true
     if b.click == "window" and b.label:find("^Иди") then b.label = main(b.label:gsub("^Иди", "иди")) end
@@ -381,6 +399,27 @@ function EN.Decide(plan)
       label = main("сделай " .. recipe.name .. " x" .. (step.kind == "craft" and 1 or plan.crafts) .. " (ЛКМ)") })
   end
   return done({ click = "window", openJC = true, label = main("открой окно наложения чар: сделай " .. recipe.name) })
+end
+
+-- Scrolls made on vellums: post at the AH with the fast-sell price.
+function EN.ScrollDecision()
+  local scrolls = EN.ScrollStacks()
+  if #scrolls == 0 then return nil end
+  local s = scrolls[1]
+  local A = VP.Auction
+  if not A.IsOpen() then
+    return { click = "window", optional = true, label = "Можно заодно: иди к аукционеру: выстави " .. s.name .. " x" .. s.count }
+  end
+  if s.locked then return nil end
+  local scan = A.sell
+  if scan and scan.id == s.id and scan.scanned then
+    local unit, reason = A.ChooseSellUnit(EN.Prof(), s)
+    return { click = "post", sell = s, label = "Главное: выставить " .. s.name .. " x" .. s.count .. " за " .. VP.Money(unit * s.count) .. " (" .. tostring(reason) .. ")" }
+  end
+  if scan and scan.id == s.id and (scan.waiting or scan.queued) then
+    return { click = "wait", label = "Ищу цену продажи: " .. s.name }
+  end
+  return { click = "sellscan", sell = s, label = "Главное: узнать цену для продажи " .. s.name .. " x" .. s.count .. " (ЛКМ)" }
 end
 
 -- Clicks ---------------------------------------------------------------------
@@ -420,6 +459,11 @@ function EN.Perform(d)
     local cnt = math.max(1, math.min(d.count or 1, avail or 1))
     DoTradeSkill(i, cnt)
     return "Делаю " .. prof.recipes[d.spell].name .. " x" .. cnt
+  elseif d.click == "enchgreenscan" then
+    EN.ScanGreens(d.mat)
+    return "Ищу зеленые и синие вещи для распыления: " .. EN.Name(d.mat)
+  elseif d.click == "enchgreenbuy" then
+    return EN.BuyGreen(d.lot)
   elseif d.click == "enchde" or d.click == "enchenchant" then
     return "Применяю. Если ничего не произошло, нажми ЛКМ ещё раз."
   end
@@ -453,4 +497,106 @@ function EN.Macro(d)
   end
   if not bag or not spell then return nil end
   return "/cast " .. spell .. "\n/use " .. tostring(bag) .. " " .. tostring(slot)
+end
+
+-- Buying greens/blues to disenchant -----------------------------------------
+-- EN.green = { mat, lots = {...}, scanned, waiting, classIndex }
+EN.green = nil
+
+local function classIndexByName(want)
+  if not GetAuctionItemClasses then return nil end
+  local names = { GetAuctionItemClasses() }
+  for i, nm in ipairs(names) do
+    if nm == want then return i end
+  end
+  return nil
+end
+
+-- Scan armor and weapon pages of green/blue quality; keep lots whose ilvl yields the needed mat.
+function EN.ScanGreens(matID)
+  if not VP.Auction.IsOpen() then return end
+  local can = CanSendAuctionQuery and CanSendAuctionQuery()
+  if not can then EN.green = EN.green or { mat = matID }; EN.green.queued = true; return end
+  local g = EN.green
+  if not g or g.mat ~= matID then g = { mat = matID, lots = {}, classes = {}, ci = 1 }; EN.green = g end
+  if #g.classes == 0 then
+    for _, nm in ipairs({ "Доспехи", "Оружие", "Armor", "Weapon" }) do
+      local idx = classIndexByName(nm)
+      if idx then g.classes[#g.classes + 1] = idx end
+    end
+  end
+  local cls = g.classes[g.ci or 1]
+  if not cls then g.scanned = true; return end
+  QueryAuctionItems("", nil, nil, nil, cls, nil, g.page or 0, nil, nil)
+  g.waiting = true
+  g.sentAt = GetTime and GetTime() or 0
+end
+
+function EN.OnAuctionList()
+  local g = EN.green
+  if not g or not g.waiting then return end
+  g.waiting = nil
+  local n = tonumber((VP.Safe(GetNumAuctionItems, "list"))) or 0
+  for i = 1, n do
+    local name, _, count, quality, _, _, _, _, buyout = VP.Safe(GetAuctionItemInfo, "list", i)
+    local link = VP.Safe(GetAuctionItemLink, "list", i)
+    local id = VP.Inventory.ItemID(link)
+    quality = tonumber(quality) or 0
+    if id and (quality == 2 or quality == 3) and (tonumber(buyout) or 0) > 0 and (tonumber(count) or 1) == 1 then
+      local _, _, _, ilvl = VP.Safe(GetItemInfo, link)
+      local y = EN.YieldFor(tonumber(ilvl) or 0)
+      if y and (y.dust == g.mat or y.extra == g.mat) then
+        local _, ench, g1, g2, g3, g4 = VP.Inventory.LinkParts(link)
+        if (ench or 0) == 0 and (g1 or 0) == 0 and (g2 or 0) == 0 and (g3 or 0) == 0 and (g4 or 0) == 0 then
+          g.lots[#g.lots + 1] = { index = i, id = id, name = name, buyout = buyout, count = 1, unit = buyout, page = g.page or 0,
+            yield = (y.dust == g.mat) and y.n or (y.en or 0.25) }
+        end
+      end
+    end
+  end
+  g.ci = (g.ci or 1) + 1
+  g.page = 0
+  if g.classes[g.ci] then
+    EN.ScanGreens(g.mat)
+  else
+    g.scanned = true
+    table.sort(g.lots, function(a, b) return (a.buyout / a.yield) < (b.buyout / b.yield) end)
+  end
+  VP.RequestUpdate()
+end
+VP.On("AUCTION_ITEM_LIST_UPDATE", function() EN.OnAuctionList() end)
+
+-- Best green lot if it is cheaper per needed mat than buying the mat, and within the cap.
+function EN.CheaperGreen(prof, matID)
+  local g = EN.green
+  if not g or g.mat ~= matID or not g.scanned or #g.lots == 0 then return nil end
+  local lot = g.lots[1]
+  local matPrice = VP.Prices.ByID(prof, matID)
+  if not matPrice then return nil end
+  if lot.buyout / math.max(lot.yield, 0.1) >= matPrice then return nil end
+  return lot
+end
+
+function EN.BuyGreen(lot)
+  if not VP.Auction.IsOpen() or not lot then return "Открой аукцион" end
+  local d = db()
+  d.enchGreenOK = d.enchGreenOK or {}
+  if not d.enchGreenOK[lot.id] or lot.buyout > d.enchGreenOK[lot.id] then
+    d.enchGreenOK[lot.id] = lot.buyout
+    return "Подтверди покупку для распыления: " .. tostring(lot.name) .. " x1 за " .. VP.Money(lot.buyout) .. ". Нажми ЛКМ ещё раз."
+  end
+  -- Re-find the lot on the current page by name and price.
+  local n = tonumber((VP.Safe(GetNumAuctionItems, "list"))) or 0
+  for i = 1, n do
+    local name, _, _, _, _, _, _, _, buyout = VP.Safe(GetAuctionItemInfo, "list", i)
+    if name == lot.name and buyout == lot.buyout then
+      PlaceAuctionBid("list", i, buyout)
+      d.enchBought = d.enchBought or {}
+      d.enchBought[lot.id] = true
+      table.remove(EN.green.lots, 1)
+      return "Куплено для распыления: " .. tostring(lot.name) .. ". Забери на почте."
+    end
+  end
+  EN.green = nil
+  return "Лот изменился: нажми ЛКМ, чтобы поискать снова."
 end

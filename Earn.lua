@@ -246,7 +246,7 @@ function E.EnchantingStacks()
     for slot = 1, slots do
       local link = VP.Safe(GetContainerItemLink, bag, slot)
       local id = type(link) == "string" and tonumber((link:match("item:(%d+)"))) or nil
-      if id and E.Enchanting[id] then
+      if id and E.Enchanting[id] and not (VP.Account and VP.Account.ReservedForOwl(id)) then
         local _, count, locked = VP.Safe(GetContainerItemInfo, bag, slot)
         out[#out + 1] = { id = id, bag = bag, slot = slot, count = tonumber(count) or 1, sell = tonumber(count) or 1,
           partial = false, locked = (locked and locked ~= 0) and true or false, enchanting = true,

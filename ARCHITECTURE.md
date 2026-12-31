@@ -1,87 +1,63 @@
-# ARCHITECTURE.md — VibeProf
+# ARCHITECTURE.md — VibeProf 0.9.1
 
-Описание текущего кода на момент аудита версии 0.8.0. Целевая архитектура — в конце; она ещё не реализована.
+## Файлы (порядок загрузки = .toc)
 
-## Загрузка и файлы
+| Файл | Назначение | Публичное API |
+|---|---|---|
+| Core.lua | пространство имён, SV, проверка, события, блокировка в бою | `VP.InitDB`, `VP.On`, `VP.IsActive`, `VP.RequestUpdate`, `VP.RegisterProfession` |
+| Store.lua | владелец spent/bulk по профессиям | `VP.Store.Spent/Bulk/Bind/ResetSpent/OWNERS` |
+| Prices.lua | чтение цен Аукционатора | `VP.Prices.ByName/ByID/MeanSamples/Median` |
+| Inventory.lua | обход сумок, разбор ссылок | `VP.Inventory.EachSlot/BagCounts/ItemID/LinkParts` |
+| Trade.lua | окно профессии | `VP.Trade.EachRecipe/FindSpell/FindName` |
+| Debug.lua | кольцевой журнал | `VP.Debug.Add` |
+| Data_JC.lua | данные ювелирки | `VP.professions.jc` |
+| Data_Earn.lua | огранки для заработка | `VP.EarnCuts` |
+| Data_Enchant.lua | маршрут наложения чар 1–450 | `VP.professions.ench` |
+| Modes.lua | вкладки и режимы | `VP.Modes.Current/Set/Get/Profession/list` |
+| Enchant.lua | режим «Наложение чар» | `VP.Enchant.On/Build/Decide/Perform/Macro` |
+| Account.lua | общие для аккаунта нужды совы, отправка почтой | `VP.Account.*` |
+| Mail.lua | почта, покупки в пути | `VP.Mail.*` |
+| Planner.lua | план прокачки ювелирки, инвентарь, задачи | `VP.Planner.Build/Tasks/GetInventory/GetSkill/ItemName` |
+| Auction.lua | поиск, покупка, выставление, цены продажи | `VP.Auction.*` |
+| Craft.lua | крафт и тренер | `VP.Craft.DoCraft/Learn/TradeSkillOpen` |
+| Earn.lua | режим зарабатывания, стратегии | `VP.Earn.On/Plan/Decide/RegisterStrategy/AllCuts` |
+| Recipes.lua | изученные рецепты | `VP.Recipes.*`, `P.KnowsRecipe` |
+| Sell.lua | что и куда продавать | `VP.Sell.*` |
+| Spend.lua | учёт расходов | `VP.Spend.*` |
+| Space.lua | место в сумках, раскладка | `VP.Space`, `VP.Bags` |
+| Decision.lua | выбор действия ювелирки, `VP.Refresh` | `UI.Decide`, `UI.NextBuy` |
+| Text.lua | тексты инструкций | `UI.Instruction`, `UI.TaskView` |
+| Actions.lua | выполнение клика, занятость | `UI.Perform`, `UI.BusyStatus` |
+| UI.lua | кнопка, защищённые атрибуты, главное окно | `UI.UpdateSecure`, `UI.CreateButton` |
+| Options.lua | окно ПКМ и настройки | `UI.CreateOptions`, `UI.LayoutOptions` |
+| Tooltip.lua | стабильная подсказка | `VP.Tooltip.Build` |
 
-Все файлы лежат в корне и загружаются в порядке `VibeProf.toc`. Первый — `Core.lua`, он создаёт `_G.VibeProf`; остальные берут `local VP = _G.VibeProf`. Модули обращаются друг к другу в основном во время вызова, поэтому могут использовать и файлы, загруженные позже. Размеры — строки / КБ (1 КБ = 1000 байт).
+## Поток
 
-| Файл | Строк | КБ | Назначение |
-|---|---:|---:|---|
-| `Core.lua` | 611 | 20.9 | Пространство имён, сохранённые данные и их проверка, события, блокировка в бою/инстансах, отложенное обновление, старые слеш-команды |
-| `Debug.lua` | 65 | 2.0 | Кольцевой журнал последних 100 действий и отчёт об ошибках |
-| `Data_JC.lua` | 320 | 27.2 | Ювелирное дело 1–450: ранги, предметы, рецепты, шаги, резерв, финал; регистрируется через `VP.RegisterProfession` |
-| `Data_Earn.lua` | 272 | 40.6 | Огранки для заработка: исходный камень, навык, эскиз, источник |
-| `Mail.lua` | 1119 | 34.8 | Подтверждение покупок, учёт покупок в пути и в ящике, сбор всей почты |
-| `Planner.lua` | 987 | 37.8 | Инвентарь, банк, навык, цены Аукционатора, план прокачки, массовая закупка, список задач |
-| `Auction.lua` | 1538 | 58.7 | Поиск лотов, лимиты и подтверждения покупок, поиск цены продажи, выставление лотов |
-| `Craft.lua` | 205 | 8.1 | Изготовление и обучение у тренера |
-| `Earn.lua` | 561 | 24.1 | Расчёт прибыли, выбор огранок и эскизов, решения режима заработка, продажа реагентов для чар |
-| `Recipes.lua` | 431 | 15.4 | Определение изученных рецептов; переопределяет `Planner.KnowsRecipe` и `Planner.CacheTradeSkill` |
-| `Sell.lua` | 922 | 34.3 | Что продавать и куда, защищённые предметы, деление стопок, продажа торговцу |
-| `Spend.lua` | 250 | 7.5 | Учёт расходов на прокачку |
-| `Space.lua` | 734 | 24.3 | Место в сумках (`VP.Space`) и раскладывание предметов (`VP.Bags`) |
-| `UI.lua` | 3977 | 160.7 | Выбор действия (`UI.Decide`, `VP.Refresh`), выполнение клика (`UI.Perform`), тексты, кнопка, окно и настройки |
-| `Tooltip.lua` | 1394 | 55.4 | Содержимое и отрисовка стабильной подсказки; добавляет функции в `UI` |
-| `tests/` | 6186 | — | `mock.lua` — заглушка клиента; остальные файлы — отдельные тесты |
+Событие → `VP.RequestUpdate` → `VP.Refresh` (Decision.lua): если вкладка «Наложение чар» → `Enchant.Build/Decide`; иначе план ювелирки → `UI.Decide` → почта/продажа/место → в режиме зарабатывания `Earn.Decide` → `VP.decision` → кнопка, окно, подсказка. ЛКМ → `UI.Perform`.
 
-## Поток данных и события
+## Сохранённые данные и владельцы
 
-```text
-Событие игры -> VP.On-обработчики (порядок загрузки, каждый в pcall)
-   -> модуль обновляет своё состояние и VibeProfDB
-   -> VP.RequestUpdate() -> через >= 0.4 с VP.Refresh() (определён в UI.lua)
-       -> Planner.Build (навык, сумки, банк, почта) -> VP.plan
-       -> UI.Decide: обучение / рецепт / покупка / крафт
-       -> торговец -> MailDecision -> SellDecision -> MarkOpenJC -> SpaceDecision
-       -> в режиме зарабатывания: Earn.Decide может заменить решение
-       -> Planner.Tasks -> VP.decision -> кнопка, защищённые атрибуты, окно, подсказка
-ЛКМ -> PreClick/PostClick (UI.CreateButton) -> VP.Refresh()
-    -> UI.Perform -> проверка занятости и VP.IsActive -> функция модуля -> ожидание события
-```
+`VibeProfDB` — на персонажа; `VibeProfAccountDB` — на аккаунт.
 
-- `ADDON_LOADED` инициализирует данные; `PLAYER_LOGIN` создаёт интерфейс. `Core.lua` сам обновляет экран при изменении сумок, навыка, аукциона, почты, тренера и денег.
-- Свои события: Mail — `CHAT_MSG_SYSTEM`, `PLAYER_MONEY`, `MAIL_*`, `BAG_UPDATE`, `UI_ERROR_MESSAGE`; Auction — `AUCTION_*`; Recipes — `TRADE_SKILL_*`, `TRAINER_CLOSED`, `CHAT_MSG_SYSTEM`; Craft — `UNIT_SPELLCAST_*`; Spend — деньги, сумки, торговец, тренер; Sell — торговец; Space — сумки и блокировка предметов; Planner — банк.
-- `VP.State()`: `instance` (подземелье или рейд; большинство событий отключается), `combat`, `active`. Общий диспетчер событий **не** отфильтровывает все события в бою, поэтому проверки остаются в самих обработчиках.
-- Обработчики `OnUpdate` есть в Core, Mail, Auction, Sell, Space, UI и Tooltip.
-- Внешние данные только для чтения: `AUCTIONATOR_PRICE_DATABASE`, `AUCTIONATOR_MEAN_PRICE_DATABASE` (цены по названию предмета), `VibeExportDB.bank` (кэш банка).
-
-## Состояние
-
-`VibeProfDB` — `SavedVariablesPerCharacter`, один набор на персонажа; `VP.InitDB()` возвращает его как `VP.db`. `schema = 2`. Поля `defaults` и проверку см. в `Core.lua`; при ошибке проверки сбрасывается только проблемный раздел.
-
-| Группа | Поля |
+| Поле | Владелец |
 |---|---|
-| Настройки | `prof` (сейчас `jc`), `workMode` (`level`/`earn`), `capPercent`, `earnLimit`, `sellAH`, `sellPriceMode`, `autoBags`, `button`, `window`, `hidden` |
-| Прокачка | `choices[prof][step]`, `recipes[prof][spell]`, `recipesUnknown`, `recipesScanned`, `milestones`, `bank` {updatedAt, items}, `bulk` {on, target, auth, authTarget, budget, spent, base} |
-| Почта | `mailPending[]` (купленные лоты до подтверждения), `mailBuys[]` {id, count, at, state = transit/inbox, key}, `mail` {itemID = количество в ящике}, `mailMeta`, `mailBuysMigrated`, `moneyMail`, `mailScannedAt` |
-| Деньги и журнал | `spent` {purchases, training, sales, steps}, `earnStats` {spent, earned}, `ahPosted[]` (до 50), `debug`[], `lastError*` |
-| Служебные флаги | `schema`, `capMigrated200`, `launcherShown041`, `capHintShown` |
+| `tab`, `workMode` | Modes |
+| `capPercent`, `prof`, `button`, `window`, `hidden`, `sellAH`, `sellPriceMode`, `autoBags`, `schema` | Core |
+| `choices`, `bank`, `milestones` | Planner |
+| `recipes`, `recipesUnknown`, `recipesScanned` | Recipes |
+| `mail*`, `moneyMail` | Mail |
+| `spentByProf[prof]`, `bulkByProf[prof]` (legacy `spent`/`bulk` указывают на текущую профессию) | Store |
+| `earnLimit`, `earnStats` | Earn |
+| `enchBought`, `enchJunk`, `enchDEConfirmed` | Enchant |
+| `debug` | Debug |
+| `VibeProfAccountDB.enchNeeds` | Account |
 
-План (`VP.plan`) создаётся заново при каждом обновлении: `prof, state, skill, current, part, steps, bags, bank, owned, mail, transit, buyNow, buyTotal, tasks`. Решение (`VP.decision`) — таблица `d` с `click`, `label`, `todo` и дополнительными флагами (`openJC`, `sell`, `buy`, `earn`...).
+Миграция: при первом запуске старые `spent`/`bulk` переносятся в `spentByProf.jc`/`bulkByProf.jc` (`perProfMigrated`). Настройки не теряются.
 
-Временное состояние сессии: `VP.Auction` (поиск, лоты, подтверждения, `sell`, `posting`), `VP.Mail` (сбор почты), `VP.Sell` (деление стопок), `VP.Earn.posted`, `VP.UI.craftBusyUntil`.
+## Как добавить
 
-## Связанность и проблемы
-
-- Оценка по статическим ссылкам `VP.*` и локальным псевдонимам: около 1470 вхождений `VP.`. UI.lua обращается к 12 другим файлам; к самому UI.lua обращаются 10 файлов, включая Core, Mail, Craft и Sell. Значит, зависимости идут в обе стороны. Пар с взаимными ссылками больше 20.
-- Выбор действия и выполнение спрятаны в UI.lua (примерно первые 2050 строк). Одно изменение приоритета может затронуть `VP.Refresh`, несколько обёрток решения, `Planner.Tasks` и `Tooltip`.
-- Ювелирное дело зашито вне `Data_JC.lua`: запасное значение и место `"jc"`, заклинание 25229, защищённые предметы в `Sell.lua`, правила сумок в `Space.lua`, тексты. `workMode` — переключатель двух режимов; `Earn` встроен условиями в Auction, Spend, UI и Tooltip.
-- Модули меняют чужое состояние: UI пишет в `Auction` и `Mail` (включая сохраняемую почту при сбросе), Mail — в `Auction`, Craft и Earn — в `UI.craftBusyUntil`. Расходы `spent` и `bulk` не разделены по профессиям.
-- Дубли: чтение Аукционатора (Planner, Auction, Earn), обход сумок (Planner, Earn, Sell, Space, UI), поиск рецепта в окне профессии (Planner, Craft, Earn, Recipes, Tooltip), изготовление (Craft, Earn), мелкие помощники (`truthy`, `median`, `cursorBusy`, `currentProf`).
-- `UI.NextActions`, `P.KnowsRecipe` и `P.CacheTradeSkill` объявлены по два раза: действует последнее определение.
-- Самые затратные места для небольшой правки: приоритет клика в текущем месте, учёт почты, продажа излишков, добавление профессии или режима, новая настройка (Core + `CreateOptions` + `RefreshOptions` + `LayoutOptions`).
-
-## Целевая архитектура
-
-Порядок — по убыванию пользы к трудозатратам. Переносить код отдельными коммитами без изменения поведения, сохраняя старые имена функций как псевдонимы до конца переноса.
-
-1. **Надёжные тесты (мало работы).** Один `tests/all.sh`, загрузка файлов в `MOCK.load` прямо из `.toc`, ненулевой код выхода во всех тестах.
-2. **Вынести решения из UI.lua (средне).** `Decision.lua` (выбор действия), `Actions.lua` (таблица `click -> execute, busy`, общие проверки `VP.IsActive`), `Text.lua` (инструкции). `UI.lua` оставить для кнопки и окна, `Options.lua` — для настроек с описанием опций одним списком. Ориентир — до 600–800 строк на файл.
-3. **Общие адаптеры игры (средне).** `Inventory.lua` — обход сумок, разбор ссылок, курсор; `Prices.lua` — чтение Аукционатора и медиана; `Trade.lua` — чтение и выполнение рецептов в окне профессии. Разные политики цен (покупка, быстрая продажа, заработок) оставить отдельными функциями поверх общего чтения.
-4. **Реестр режимов и профессий (средне).** `VP.Modes[id]` с функциями `plan`, `decide`, `tooltip`, `sales`. Верх окна ПКМ показывает: прокачка ювелирного дела, прокачка наложения чар, зарабатывание. В данные профессии добавить `openSpell`, названия мест, защищённые предметы и правила сумок. Дополнить действия: `disenchant`, применение чар (в том числе к пергаменту). Для нового персонажа выбирать профессию автоматически по имеющимся навыкам.
-5. **Владение состоянием (средне).** У каждого сохраняемого поля один модуль-владелец с функциями изменения; раздел данных модуля сам задаёт значения по умолчанию, проверку и сброс. Хранить данные прокачки и бюджета по профессии с миграцией по `VP.SCHEMA`. Заменить вызовы UI из логики на `VP.RequestUpdate` и простое уведомление.
-6. **Зарабатывание как набор стратегий (средне).** Общий формат кандидата: рецепт, несколько реагентов, продукты (включая случайные, для просеивания), стоимость, чистая выручка, источник рецепта. Новая стратегия добавляет кандидатов, а покупка, почта, крафт и продажа остаются общими.
-7. **Объединение аддонов (много работы, в конце).** Общее ядро `VibeCore`: события, таймеры, безопасные вызовы, инвентарь, цены, виджеты и одна кнопка с вкладками. VibeProf, VibeExport и аддон лута — независимые модули со своими правилами блокировки: лутовый модуль может работать в рейде, VibeProf — нет. Сохранить перенос `VibeProfDB` и `VibeExportDB`. Начать миграцию можно после шагов 2–5.
-
-Направление зависимостей в новой схеме: **интерфейс → режимы и решения → действия и сервисы → адаптеры игры → ядро**. Нижний слой не вызывает верхний.
+- **Профессию:** `Data_<Prof>.lua` с `key, name, skillNames, trainerText, target, ranks, items, recipes, steps, openSpell, protectedItems`, `VP.RegisterProfession`.
+- **Режим/вкладку:** `VP.Modes.Register({ id, title, prof })`; если у режима своя логика — ветка в `VP.Refresh` (как `Enchant.On()`) и в `UI.Instruction` по флагу решения.
+- **Стратегию заработка:** `VP.Earn.RegisterStrategy({ id, title, Cuts = function() return {...} end })`. Покупка, почта, крафт и продажа общие.
+- **Действие клика:** новый `d.click` обработать в `Actions.lua` и в текстах.
