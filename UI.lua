@@ -111,6 +111,8 @@ function UI.CreateButton()
     if self.justDragged then self.justDragged = nil; return end
     local clickType1 = self.GetAttribute and self:GetAttribute("type1")
     local clickMacro = self.GetAttribute and self:GetAttribute("macrotext1")
+    local clickTBag = self.GetAttribute and self:GetAttribute("target-bag1")
+    local clickTSlot = self.GetAttribute and self:GetAttribute("target-slot1")
     local ok, err = pcall(function()
       if mouseButton == "RightButton" then
         UI.ToggleWindow()
@@ -144,7 +146,8 @@ function UI.CreateButton()
         local d = VP.decision
         if VP.Debug then
           if clickType1 or clickMacro then
-            VP.Debug.Add("клик атрибуты: type1=" .. tostring(clickType1) .. " macrotext1=" .. tostring(clickMacro and tostring(clickMacro):gsub("\n", " | ")))
+            local extra = (clickTSlot ~= nil) and (" target=" .. tostring(clickTBag or "inv") .. ":" .. tostring(clickTSlot)) or ""
+            VP.Debug.Add("клик атрибуты: type1=" .. tostring(clickType1) .. " macrotext1=" .. tostring(clickMacro and tostring(clickMacro):gsub("\n", " | ")) .. extra)
           end
           VP.Debug.Add("клик " .. tostring(mouseButton) .. ": " .. tostring(d and d.click)
             .. (d and d.openJC and " openJC" or "")
@@ -251,28 +254,34 @@ function UI.UpdateSecure(d, plan)
       btn:SetAttribute("spell1", nil)
       btn:SetAttribute("type1", "macro")
       btn:SetAttribute("macrotext1", macro)
+      btn:SetAttribute("target-bag1", nil)
+      btn:SetAttribute("target-slot1", nil)
       btn.secureMacro = true
       btn.secureOpen = false
       btn.secureDesign = nil
       return
     end
   end
-  -- Enchanting: targeted spells via a secure macro, applied to a bag slot.
+  -- Enchanting: targeted spells via a secure macro, applied to a bag or inventory slot.
   if d and (d.click == "enchde" or d.click == "enchenchant" or d.click == "enchown") and VP.IsActive() and VP.Enchant then
-    local macro = VP.Enchant.Macro(d)
+    local macro, tBag, tSlot = VP.Enchant.Macro(d)
     if macro then
       btn:SetAttribute("item1", nil)
       btn:SetAttribute("spell1", nil)
       btn:SetAttribute("type1", "macro")
       btn:SetAttribute("macrotext1", macro)
+      btn:SetAttribute("target-bag1", tBag)
+      btn:SetAttribute("target-slot1", tSlot)
       btn.secureMacro = true
       btn.secureOpen = false
       btn.secureDesign = nil
       -- Arm REPLACE_ENCHANT auto-confirm before the click: the macro runs before PostClick.
       if VP.Enchant.ArmReplace then VP.Enchant.ArmReplace(d) end
-      if VP.Debug and btn.loggedMacro ~= macro then
-        btn.loggedMacro = macro
-        VP.Debug.Add("secure macro " .. tostring(d.click) .. ": " .. macro:gsub("\n", " | "))
+      local sig = macro .. "|" .. tostring(tBag) .. "|" .. tostring(tSlot)
+      if VP.Debug and btn.loggedMacro ~= sig then
+        btn.loggedMacro = sig
+        local extra = (tSlot ~= nil) and (" target=" .. tostring(tBag or "inv") .. ":" .. tostring(tSlot)) or ""
+        VP.Debug.Add("secure macro " .. tostring(d.click) .. ": " .. macro:gsub("\n", " | ") .. extra)
       end
       return
     end
@@ -280,6 +289,8 @@ function UI.UpdateSecure(d, plan)
   if VP.Enchant and VP.Enchant.ArmReplace then VP.Enchant.ArmReplace(nil) end
   if btn.secureMacro then
     btn:SetAttribute("macrotext1", nil)
+    btn:SetAttribute("target-bag1", nil)
+    btn:SetAttribute("target-slot1", nil)
     btn:SetAttribute("type1", nil)
     btn.secureMacro = nil
   end

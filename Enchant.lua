@@ -769,6 +769,11 @@ function EN.Perform(d)
       local dd = db()
       if dd.enchOwnApproved then dd.enchOwnApproved[fresh.key] = nil end
     end
+    if EN.lastCastResult == "opened" then
+      return "Открыл окно наложения чар. Нажми ЛКМ ещё раз, чтобы зачарить " .. t.slotName .. "."
+    elseif EN.lastCastResult == "notfound" then
+      return "Рецепт не найден в окне наложения чар: сбрось фильтры и нажми ЛКМ ещё раз."
+    end
     return "Чарю: " .. t.slotName .. " (" .. t.item .. "). Если ничего не произошло, нажми ЛКМ ещё раз."
   elseif d.click == "enchde" or d.click == "enchenchant" then
     return "Применяю. Если ничего не произошло, нажми ЛКМ ещё раз."
@@ -792,23 +797,100 @@ function EN.TooltipLines(plan)
 end
 
 -- Secure macro for a targeted spell on a bag item.
-function EN.Macro(d)
-  local bag, slot, spell
-  if d.click == "enchde" and d.cand then
-    bag, slot = d.cand.bag, d.cand.slot
-    spell = VP.Safe(GetSpellInfo, 13262) or "Распыление"
-  elseif d.click == "enchenchant" then
-    bag, slot = VP.UI.FindDesign(d.vellum)
-    spell = d.secureSpell
-  elseif d.click == "enchown" and d.invSlot then
-    spell = d.secureSpell
-    if not spell then return nil end
-    -- Cast by the client spell name, then /use <inventory slot> applies it to the equipped item.
-    return "/cast " .. spell .. "\n/use " .. tostring(d.invSlot)
+-- Cast an enchanting recipe via TradeSkill API (3.3.5a enchanting recipes are
+-- TradeSkill entries, not spellbook spells, so /cast <recipe> silently does nothing).
+function EN.DoCast(spell)
+  EN.lastCastResult = nil
+  local prof = EN.Prof()
+  local recipe = prof and prof.recipes and prof.recipes[spell]
+  local n = tonumber(VP.Safe(GetNumTradeSkills)) or 0
+  local line = VP.Safe(GetTradeSkillLine)
+  local isEnch = line and prof and prof.skillNames and prof.skillNames[line] and true or false
+  if n == 0 or not isEnch then
+    EN.lastCastResult = "opened"
+    if VP.Debug then
+      VP.Debug.Add("ench DoCast: wait trade open spell=" .. tostring(spell) .. " line=" .. tostring(line) .. " num=" .. tostring(n))
+    end
+    return false
   end
-  if not bag or not spell then return nil end
-  return "/cast " .. spell .. "\n/use " .. tostring(bag) .. " " .. tostring(slot)
+  local function find()
+    local i, _, avail = VP.Trade.FindSpell(spell)
+    if i then return i, avail end
+    local sname = VP.Safe(GetSpellInfo, spell)
+    if sname then
+      i, avail = VP.Trade.FindName(sname)
+      if i then return i, avail end
+    end
+    if recipe and recipe.name then
+      i, avail = VP.Trade.FindName(recipe.name)
+      if i then return i, avail end
+    end
+    return nil, 0
+  end
+  local i, avail = find()
+  if not i and ExpandTradeSkillSubClass then
+    VP.Safe(ExpandTradeSkillSubClass, 0)
+    i, avail = find()
+  end
+  if not i then
+    EN.lastCastResult = "notfound"
+    if VP.Debug then
+      VP.Debug.Add("ench DoCast: recipe not found spell=" .. tostring(spell) .. " num=" .. tostring(n))
+    end
+    return false
+  end
+  local bags = {}
+  if recipe and recipe.reagents then
+    for _, rg in ipairs(recipe.reagents) do
+      local have = tonumber(VP.Safe(GetItemCount, rg[1], false)) or 0
+      bags[#bags + 1] = tostring(rg[1]) .. "=" .. tostring(have) .. "/" .. tostring(rg[2])
+    end
+  end
+  VP.Safe(DoTradeSkill, i, 1)
+  local targeting = VP.Safe(SpellCanTargetItem) and true or false
+  EN.lastCastResult = targeting and "ok" or "notarget"
+  if VP.Debug then
+    VP.Debug.Add("ench DoCast: spell=" .. tostring(spell) .. " idx=" .. tostring(i)
+      .. " avail=" .. tostring(avail) .. " target=" .. tostring(targeting)
+      .. (#bags > 0 and (" mats=" .. table.concat(bags, ",")) or ""))
+  end
+  return targeting
 end
+
+-- Returns macroText, targetBag, targetSlot.
+-- For enchanting recipes, SecureActionButton_OnClick runs the macro (which calls
+-- DoTradeSkill -> SpellCanTargetItem() == true) and then applies it via target-bag1 / target-slot1.
+function EN.Macro(d)
+  if not d then return nil end
+  if d.click == "enchde" and d.cand then
+    local bag, slot = d.cand.bag, d.cand.slot
+    local spell = VP.Safe(GetSpellInfo, 13262) or "Распыление"
+    if not bag or not spell then return nil end
+    return "/cast " .. spell .. "\n/use " .. tostring(bag) .. " " .. tostring(slot)
+  end
+  local prof = EN.Prof()
+  local openName = VP.Safe(GetSpellInfo, prof and prof.openSpell or 7411) or "Наложение чар"
+  local prefix = tradeOpen() and "" or ("/cast " .. openName .. "\n")
+  if d.click == "enchenchant" and d.spell then
+    local bag, slot = VP.UI.FindDesign(d.vellum)
+    if not bag then return nil end
+    return prefix .. "/run VibeProf.Enchant.DoCast(" .. tostring(d.spell) .. ")", bag, slot
+  elseif d.click == "enchown" and d.invSlot and d.spell then
+    return prefix .. "/run VibeProf.Enchant.DoCast(" .. tostring(d.spell) .. ")", nil, d.invSlot
+  end
+  return nil
+end
+
+VP.On("UNIT_SPELLCAST_FAILED", function(_, unit, spellName)
+  if unit == "player" and VP.Debug then
+    VP.Debug.Add("spell failed: " .. tostring(spellName))
+  end
+end)
+VP.On("UNIT_SPELLCAST_FAILED_QUIET", function(_, unit, spellName)
+  if unit == "player" and VP.Debug then
+    VP.Debug.Add("spell failed quiet: " .. tostring(spellName))
+  end
+end)
 
 -- Buying greens/blues to disenchant -----------------------------------------
 -- EN.green = { mat, lots = {...}, scanned, waiting, classIndex }

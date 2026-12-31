@@ -65,8 +65,8 @@ check(plan.spell == 7418, "route step at skill 20 is 7418: " .. tostring(plan.sp
 check(d and d.click == "enchown", "empty wrists -> own gear click: " .. tostring(d and d.click) .. " / " .. tostring(d and d.label))
 check(d and has(d.label, "Чарю: Наручи") and not has(d.label, "свитка"), "hint names the slot and does not mention vellum: " .. tostring(d and d.label))
 check(d and d.replace == false, "empty slot needs no replace")
-local macro = d and EN.Macro(d)
-check(macro and has(macro, "/use 9"), "secure macro targets inventory slot 9: " .. tostring(macro))
+local macro, tBag, tSlot; if d then macro, tBag, tSlot = EN.Macro(d) end
+check(macro and has(macro, "DoCast(7418)") and tBag == nil and tSlot == 9, "secure macro casts 7418 via TradeSkill and targets inventory slot 9: " .. tostring(macro) .. " / " .. tostring(tSlot))
 
 -- 3. Wrists with an enchant this character can craft (41 = здоровье I, spell 7418 auto-known): overwrite.
 eq[9].ench = 41

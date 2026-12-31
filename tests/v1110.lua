@@ -61,8 +61,8 @@ eq = { [9] = { id = 37113, ench = 41, name = "Демонические ткан�
 local d = decide()
 check(d and d.click == "enchown", "known existing enchant -> enchown: " .. tostring(d and d.click) .. " / " .. tostring(d and d.label))
 check(d and d.replace == true, "existing enchant needs replace confirmation")
-local macro = d and EN.Macro(d)
-check(macro == "/cast Чары для наручей - здоровье I\n/use 9", "macro casts client spell name then /use 9: " .. tostring(macro))
+local macro, tBag, tSlot; if d then macro, tBag, tSlot = EN.Macro(d) end
+check(macro and has(macro, "DoCast(7418)") and tBag == nil and tSlot == 9, "macro casts 7418 via TradeSkill and targets slot 9: " .. tostring(macro))
 check(macro and #macro <= 255, "macro fits 255 chars")
 
 -- Arming the secure button happens before the click, so the flag must be set there.
