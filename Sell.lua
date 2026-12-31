@@ -644,6 +644,58 @@ function S.AHEnabled()
   return db.sellAH ~= false
 end
 
+function S.SellFirst()
+  local db = VP.InitDB()
+  return db.sellFirst ~= false
+end
+
+-- All AH-destined surplus across modes: JC leftovers, cut gems, unreserved enchanting mats, scrolls.
+function S.AllAHStacks(plan)
+  if not S.AHEnabled() then return {} end
+  local out, seen = {}, {}
+  local function add(st)
+    if not st or st.locked then return end
+    local key = tostring(st.bag) .. ":" .. tostring(st.slot)
+    if seen[key] then return end
+    seen[key] = true
+    st.sell = st.sell or st.count
+    st.vendor = st.vendor or sellPrice(st.id)
+    out[#out + 1] = st
+  end
+
+  local jcProf = VP.professions.jc
+  local jcPlan = (plan and plan.prof == jcProf) and plan or nil
+  if not jcPlan and jcProf and VP.Planner and VP.Planner.GetSkill and VP.Planner.GetSkill(jcProf) then
+    jcPlan = VP.Planner.Build("jc")
+  end
+  if jcPlan then
+    local ah = S.Surplus(jcPlan)
+    for _, st in ipairs(ah) do add(st) end
+  end
+
+  if VP.Earn and jcProf then
+    for _, st in ipairs(VP.Earn.CutStacks(jcProf)) do add(st) end
+    local enchNeed = (plan and plan.enchMode and (plan.need or {})) or nil
+    for _, st in ipairs(VP.Earn.EnchantingStacks()) do
+      if not (enchNeed and (tonumber(enchNeed[st.id]) or 0) > 0) then
+        local v = sellPrice(st.id)
+        local floor = VP.Auction and VP.Auction.SellFloor and VP.Auction.SellFloor(st.id, v, st.count) or 0
+        local ref = VP.Earn.Reference(jcProf, st.id)
+        if not (v > 0 and ref and floor > ref) then
+          st.vendor = v
+          add(st)
+        end
+      end
+    end
+  end
+
+  if VP.Enchant and VP.Enchant.ScrollStacks then
+    for _, st in ipairs(VP.Enchant.ScrollStacks()) do add(st) end
+  end
+
+  return out
+end
+
 local function sellPrice(id)
   local _, _, _, _, _, _, _, _, _, _, price = VP.Safe(GetItemInfo, id)
   return tonumber(price) or 0

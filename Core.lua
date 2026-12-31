@@ -77,6 +77,7 @@ local defaults = {
   spent = nil,      -- { purchases, training, sales, steps }
   bulk = nil,       -- { on, target, auth, budget, spent, base }
   sellAH = true,    -- sell surplus on the auction house when it pays clearly more
+  sellFirst = true, -- post all AH-destined surplus before buying or crafting
   workMode = "level",  -- "level" or "earn"
   earnLimit = 3,      -- crafts per cut in earning mode
   sellPriceMode = "fast", -- "fast" sells quickly, "high" posts at lowest - 1c

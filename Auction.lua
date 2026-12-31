@@ -280,6 +280,7 @@ end
 function A.QueuePage(page)
   A.queued = true
   A.queuedPage = tonumber(page) or 0
+  A.queuedAt = GetTime and GetTime() or 0
   A.waiting = false
   A.status = "Жди: аукцион ещё не готов к поиску"
   log("queued page " .. tostring(A.queuedPage) .. " (throttled)")
@@ -385,8 +386,42 @@ function A.WaitState()
 end
 
 function A.CheckTimeout()
-  if not A.waiting then return false end
   local t = GetTime and GetTime() or 0
+  local healed = false
+  if A.queued and A.queuedAt then
+    local qage = t - A.queuedAt
+    if qage >= 15 or qage < 0 then
+      A.queued = nil
+      A.queuedPage = nil
+      A.queuedAt = nil
+      A.mode = nil
+      A.status = "Аукцион долго не отвечает на очередь поиска. Нажми ЛКМ, чтобы искать заново."
+      log("queued query timeout, state reset")
+      healed = true
+    end
+  end
+  if A.resultsReady and not A.waiting and A.queryAt then
+    local rage = t - A.queryAt
+    if rage >= (A.QUERY_TIMEOUT or 5) * 3 or rage < 0 then
+      A.resultsReady = nil
+      A.mode = nil
+      log("stale resultsReady reset")
+      healed = true
+    end
+  end
+  if A.sell and (A.sell.waiting or A.sell.queued) and A.sell.at then
+    local sage = t - A.sell.at
+    local limit = A.sell.queued and 15 or (A.QUERY_TIMEOUT or 5)
+    if sage >= limit or sage < 0 then
+      A.sell.waiting = false
+      A.sell.queued = false
+      A.sell.scanned = true
+      A.status = "Аукцион не ответил на поиск цены продажи. Цена по Аукционатору."
+      log("sell scan timeout, state reset")
+      healed = true
+    end
+  end
+  if not A.waiting then return healed end
   local age = t - (A.queryAt or t)
   if age >= A.QUERY_TIMEOUT or age < 0 then
     A.waiting = false
@@ -403,13 +438,14 @@ function A.CheckTimeout()
       return true
     end
     A.retries = 0
+    A.mode = nil
     A.results = nil
     A.scanInfo = nil
     A.confirm = nil
     A.status = "Аукцион не ответил. Нажми ЛКМ, чтобы искать заново."
     return true
   end
-  return false
+  return healed
 end
 
 -- Cancel automatic auction work when this item is no longer needed.
@@ -753,6 +789,10 @@ function A.RemainingNeed(prof, itemID)
     -- Rods and formulas bought as single items are listed in buyNow.
     if want <= 0 then want = c(p.buyNow) end
     return math.max(0, want)
+  end
+  if VP.Daily and VP.Daily.Need then
+    local dneed = VP.Daily.Need(itemID)
+    if dneed > 0 then return dneed end
   end
   if VP.Earn and VP.Earn.On() then return VP.Earn.Need(prof, itemID) end
   local plan = VP.Planner.Build(prof.key)

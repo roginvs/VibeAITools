@@ -808,7 +808,7 @@ local function postDecision(d, plan)
   if A.CheckPosting() then
     return { click = "wait", waitPost = true, label = "Выставляю " .. tostring(A.posting.stacks or 1) .. " лот(ов)", todo = "Выставляю лот." }
   end
-  local ah = VP.Sell.Surplus(plan)
+  local ah = VP.Sell.SellFirst() and VP.Sell.AllAHStacks(plan) or VP.Sell.Surplus(plan)
   if #ah == 0 then
     local locked = VP.Sell.LockedAH and VP.Sell.LockedAH(plan)
     if locked then
@@ -916,6 +916,9 @@ end
 -- At the auction house: post all AH-destined surplus, then buy, then craft or do anything else.
 function UI.SellDecision(d, plan)
   if not VP.Auction.IsOpen() or not plan then return d end
+  if not VP.Sell.SellFirst() and d and d.click ~= "window" and not d.done then
+    return afterPosting(d, plan)
+  end
   return postDecision(d, plan) or afterPosting(d, plan)
 end
 
@@ -1337,7 +1340,9 @@ function VP.Refresh()
     local est = UI.EstimateBuy and UI.EstimateBuy(plan)
     if est and VP.Mail.buyOverride == est.id then buy = est end
   end
-  if not buy and VP.Auction.IsOpen() and (plan.current or plan.state == "done") then
+  local otherMode = (VP.Enchant and VP.Enchant.On()) or (VP.Earn and VP.Earn.On())
+  local dailyNeed = VP.Daily and VP.Daily.Need and VP.Auction.itemID and VP.Daily.Need(VP.Auction.itemID) or 0
+  if not otherMode and dailyNeed <= 0 and not buy and VP.Auction.IsOpen() and (plan.current or plan.state == "done") then
     local A = VP.Auction
     local fallbackDesign = false
     local part = plan.part
@@ -1353,18 +1358,30 @@ function VP.Refresh()
       A.StopScan()
     end
   end
-  if buy and VP.Auction.IsOpen() then
-    if VP.Auction.itemID ~= buy.id then
-      VP.Auction.results = nil
+  if not otherMode and VP.Auction.IsOpen() then
+    if buy then
+      if VP.Auction.itemID ~= buy.id then
+        VP.Auction.results = nil
+      end
+      VP.Auction.CollectResults(prof, buy.count)
+    elseif dailyNeed > 0 and VP.Auction.itemID then
+      VP.Auction.CollectResults(prof, dailyNeed)
     end
-    VP.Auction.CollectResults(prof, buy.count)
   end
 
   if VP.Enchant and VP.Enchant.On() then
     local ep = VP.Enchant.Build()
     VP.plan = ep
     if VP.Account then VP.Account.RecordEnchNeeds(ep) end
+    if VP.Auction.IsOpen() and VP.Auction.itemID then
+      local need = VP.Auction.RemainingNeed(ep.prof, VP.Auction.itemID)
+      if need > 0 then VP.Auction.CollectResults(ep.prof, need) end
+    end
     local ed = VP.Enchant.Decide(ep)
+    if VP.Auction.IsOpen() and VP.Sell.SellFirst() and VP.Sell.AHEnabled() then
+      local pd = postDecision(ed, ep)
+      if pd then pd.ench = true; ed = pd end
+    end
     if VP.Account and ed and ed.click ~= "mail" then
       local sd = VP.Account.SendDecision()
       if sd and ed.click == "window" then sd.ench = true; ed = sd end
@@ -1423,10 +1440,20 @@ function VP.Refresh()
     d.organize = true
   end
   if VP.Earn and VP.Earn.On() then
-    if VP.Auction.IsOpen() then VP.Earn.RequestOwnAuctions() end
-    local ed = VP.Earn.Decide(plan)
-    if ed then d = ed end
     plan.earnMode = true
+    if VP.Auction.IsOpen() then
+      VP.Earn.RequestOwnAuctions()
+      if VP.Auction.itemID then
+        local eneed = VP.Auction.RemainingNeed(prof, VP.Auction.itemID)
+        if eneed > 0 then VP.Auction.CollectResults(prof, eneed) end
+      end
+    end
+    local ed = VP.Earn.Decide(plan)
+    if VP.Auction.IsOpen() and VP.Sell.SellFirst() and VP.Sell.AHEnabled() then
+      local pd = postDecision(ed, plan)
+      if pd then pd.earn = true; ed = pd end
+    end
+    if ed then d = ed end
     -- 0.10.0: prospecting when cuts are done, repost undercut lots, emblems last.
     if ed and ed.done and VP.Prospect then
       local pd = VP.Prospect.Decide(plan)
@@ -1444,8 +1471,14 @@ function VP.Refresh()
   -- Jewelcrafting dailies (JC and earn tabs).
   if VP.Daily and d and (d.done or d.click == "window") and VP.Modes and VP.Modes.Current() ~= "ench" then
     local dd = VP.Daily.Decide(plan)
-    if dd and (dd.daily and (not dd.dailyReminder or d.done or VP.Modes.Current() == "jc")) then
-      if dd.dailyReminder and not d.done then d.optionalDaily = dd else d = dd end
+    if dd and dd.daily then
+      if dd.dailySkipped then
+        if d.done then d = dd else d.optionalDaily = dd end
+      elseif dd.dailyReminder and not d.done then
+        d.optionalDaily = dd
+      elseif not dd.dailyReminder or d.done or VP.Modes.Current() == "jc" then
+        d = dd
+      end
     end
   end
   if VP.Emblem and d and VP.Sell.IsOpen() and d.click ~= "sell" and d.click ~= "earnvendor" and not d.emblem then

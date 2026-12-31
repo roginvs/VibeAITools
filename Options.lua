@@ -746,6 +746,35 @@ function UI.CreateOptions(f)
     d.enchDEConfirmed = not d.enchDEConfirmed or nil
   end, "Переключить: подтверждать распыление перед использованием или разрешить его сразу.")
 
+  button("sellFirstToggle", "Сначала выставить излишки: вкл", function(d)
+    d.sellFirst = not VP.Sell.SellFirst()
+  end, "При открытом аукционе сначала выставлять все излишки для аукциона (остатки прокачки, материалы чар, огранённые камни и свитки), и только потом покупать или делать новое.")
+
+  button("dailyToggle", "Ежедневки ювелира: вкл", function()
+    if VP.Daily then VP.Daily.SetEnabled(not VP.Daily.Enabled()) end
+  end, "Включить или выключить подсказки по ежедневным заданиям ювелира в Даларане (от 375).")
+
+  f.dailyChecks = {}
+  f.dailyLabels = {}
+  for _, qid in ipairs(VP.Daily and VP.Daily.QuestOrder or {}) do
+    local q = VP.JCDaily and VP.JCDaily.quests and VP.JCDaily.quests[qid]
+    local cb = CreateFrame("CheckButton", nil, box, "UICheckButtonTemplate")
+    cb:SetSize(22, 22)
+    cb:SetScript("OnClick", function()
+      if not optionsAllowed() then return end
+      VP.Daily.SetQuestEnabled(qid, not VP.Daily.QuestEnabled(qid))
+      UI.RefreshOptions()
+      VP.Refresh()
+    end)
+    local short = VP.Daily.ShortName(qid)
+    local lbl = label(box, short, 0, 0, (UI.CONTENT_W or UI.INNER) - 30)
+    if q then tip(cb, q.name, q.farm or "") end
+    cb:Hide()
+    lbl:Hide()
+    f.dailyChecks[qid] = cb
+    f.dailyLabels[qid] = lbl
+  end
+
   f.materialsToggle = UI._makeButton(box, "Материалы до 450: показать", 240, BH)
   f.materialsToggle:SetScript("OnClick", function()
     local tb = f.toggles and f.toggles.total
@@ -860,6 +889,7 @@ function UI.LayoutOptions(f)
     "bagToggle", "bagNow", "emblemToggle", "emblemMinus", "emblemPlus", "emblemReserveLabel",
     "mailStop", "cutToggle", "prospectToggle", "enchMatsToggle",
     "deToggle", "deBuyToggle", "deClear", "deConfirm", "materialsToggle",
+    "sellFirstToggle", "dailyToggle",
   }
   for _, key in ipairs(controls) do
     local w = f[key]
@@ -871,6 +901,8 @@ function UI.LayoutOptions(f)
   for _, w in ipairs(f.sellCells or {}) do w:Hide() end
   for _, w in ipairs(f.summaryLines or {}) do w:Hide() end
   for _, w in ipairs(f.extraTexts or {}) do w:Hide() end
+  for _, w in pairs(f.dailyChecks or {}) do w:Hide() end
+  for _, w in pairs(f.dailyLabels or {}) do w:Hide() end
   for _, sec in pairs(f.sectionHeads or f.sections) do
     sec.title:Hide()
     sec.title.line:Hide()
@@ -997,6 +1029,29 @@ function UI.LayoutOptions(f)
     if f.open and f.open[key] ~= nil then expanded = f.open[key] end
     f.materialsToggle:SetText((expanded and "Скрыть" or "Показать") .. " материалы до " .. tostring(target))
     buttons({ f.materialsToggle })
+    local jcLearned, jcSkill = VP.Planner.GetSkill(VP.professions.jc)
+    if jcLearned and (jcSkill or 0) >= (VP.JCDaily and VP.JCDaily.skill or 375) and VP.Daily then
+      section("Ежедневки ювелира")
+      f.dailyToggle:SetText("Ежедневки ювелира: " .. onoff(VP.Daily.Enabled()))
+      buttons({ f.dailyToggle })
+      for _, qid in ipairs(VP.Daily.QuestOrder or {}) do
+        local cb = f.dailyChecks and f.dailyChecks[qid]
+        local lbl = f.dailyLabels and f.dailyLabels[qid]
+        if cb and lbl then
+          local on = VP.Daily.QuestEnabled(qid)
+          if cb.SetChecked then cb:SetChecked(on) end
+          gap()
+          UI.Place(cb, box, 0, y, 22, 22)
+          cb:Show()
+          local short = VP.Daily.ShortName(qid)
+          local txt = on and short or ("|cff888888" .. short .. " (пропущено по настройке)|r")
+          UI.Place(lbl, box, 28, y + 4, W - 28, 15)
+          lbl:SetText(VP.Clean(txt))
+          lbl:Show()
+          y = y + 22
+        end
+      end
+    end
   elseif view == "earn" then
     section("Огранка")
     stepper(f.earnLimitLabel, f.earnMinus, nil, f.earnPlus)
@@ -1026,7 +1081,8 @@ function UI.LayoutOptions(f)
     text(f.capInfo, "Потолок цены - единственный предел: лоты дороже потолка не покупаются.")
 
     section("Продажа и сумки")
-    buttons({ f.sellPriceMode, f.sellToggle })
+    buttons({ f.sellFirstToggle, f.sellPriceMode })
+    buttons({ f.sellToggle })
     buttons({ f.bagToggle, f.bagNow })
     local rows = f.sellRows or {}
     local used = 0
@@ -1170,6 +1226,9 @@ function UI.RefreshSections()
   end
   if f.sellToggle then
     f.sellToggle:SetText("Продавать излишки на аукционе: " .. (VP.Sell.AHEnabled() and "вкл" or "выкл"))
+  end
+  if f.sellFirstToggle then
+    f.sellFirstToggle:SetText("Сначала выставить излишки: " .. (VP.Sell.SellFirst() and "вкл" or "выкл"))
   end
   if f.sellPriceMode then
     f.sellPriceMode:SetText("Цена продажи: " .. (VP.Auction.SellPriceMode() == "high" and "дороже" or "быстро продать"))

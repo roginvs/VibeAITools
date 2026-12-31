@@ -329,6 +329,14 @@ function E.Need(prof, itemID)
       need = math.max(need, row.qty - have)
     end
   end
+  if need <= 0 and E.StrategyOn("prospect") and VP.Prospect and VP.Prospect.Best then
+    local best = VP.Prospect.Best(plan)
+    if best and best.row and best.row.ore == itemID then
+      local limit = math.max(5, E.Limit() * 5)
+      local rem = limit - count(plan.bags, itemID) - count(plan.mail, itemID)
+      if rem >= 5 then need = math.floor(rem / 5) * 5 end
+    end
+  end
   return math.max(0, need)
 end
 

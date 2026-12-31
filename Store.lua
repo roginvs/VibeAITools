@@ -8,7 +8,7 @@ local ST = {}
 VP.Store = ST
 
 ST.OWNERS = {
-  Core = { "schema", "capPercent", "prof", "button", "window", "hidden", "capMigrated200", "launcherShown041", "capHintShown", "sellAH", "sellPriceMode", "autoBags" },
+  Core = { "schema", "capPercent", "prof", "button", "window", "hidden", "capMigrated200", "launcherShown041", "capHintShown", "sellAH", "sellFirst", "sellPriceMode", "autoBags" },
   Modes = { "tab", "workMode", "optionsGeneral" },
   Planner = { "choices", "bank", "milestones" },
   Recipes = { "recipes", "recipesUnknown", "recipesScanned" },
@@ -17,6 +17,7 @@ ST.OWNERS = {
   Earn = { "earnLimit", "earnStats", "earnStrategies" },
   Auction = { "ahPosted" },
   Enchant = { "enchBought", "enchJunk", "enchDEConfirmed", "enchDEOff", "enchBuyGreensOff" },
+  Daily = { "jcDailyDone", "jcDailyReminded", "jcDailyOn", "jcDailyQuests" },
   Debug = { "debug", "lastError" },
   Account = { "VibeProfAccountDB.enchNeeds" },
 }

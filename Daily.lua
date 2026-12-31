@@ -5,11 +5,41 @@ local VP = _G.VibeProf
 local DL = {}
 VP.Daily = DL
 
+DL.QuestOrder = { 12958, 12959, 12960, 12961, 12962, 12963 }
+DL.PREREQ_ITEM = 36923 -- Кальцедоний
+DL.PREREQ_WHERE = "Тимоти Джонс, Даларан, Торговая биржа магов, ювелирная лавка (40.6, 35.3)"
+
 local function db() return VP.InitDB() end
 local function today() return date and date("%Y-%m-%d") or "" end
 
 local function count(plan, id)
-  return (tonumber(plan.bags and plan.bags[id]) or 0)
+  return (tonumber(plan and plan.bags and plan.bags[id]) or 0)
+end
+
+function DL.Enabled()
+  return db().jcDailyOn ~= false
+end
+
+function DL.SetEnabled(v)
+  db().jcDailyOn = v and true or false
+end
+
+function DL.QuestEnabled(qid)
+  local t = db().jcDailyQuests
+  return not (type(t) == "table" and t[qid] == false)
+end
+
+function DL.SetQuestEnabled(qid, v)
+  local d = db()
+  if type(d.jcDailyQuests) ~= "table" then d.jcDailyQuests = {} end
+  d.jcDailyQuests[qid] = v and true or false
+end
+
+function DL.ShortName(qid)
+  local q = VP.JCDaily and VP.JCDaily.quests and VP.JCDaily.quests[qid]
+  if not q then return tostring(qid) end
+  local s = q.name:gsub("^Заказ от торговой компании:%s*", "")
+  return s
 end
 
 function DL.Tokens()
@@ -40,6 +70,34 @@ function DL.Eligible(plan)
   return true
 end
 
+-- How many of itemID the active daily or prereq quest still needs from AH.
+function DL.Need(itemID)
+  if not itemID or not DL.Enabled() then return 0 end
+  local plan = VP.plan
+  if not plan then return 0 end
+  local qid, complete = DL.ActiveQuest()
+  if qid then
+    if not DL.QuestEnabled(qid) or complete then return 0 end
+    local q = VP.JCDaily.quests[qid]
+    if q and count(plan, q.product) == 0 then
+      for _, g in ipairs(q.gems) do
+        if g == itemID and count(plan, g) < 1 and (tonumber(plan.bank and plan.bank[g]) or 0) < 1 then
+          return 1
+        end
+      end
+    end
+    return 0
+  end
+  local ok, why = DL.Eligible(plan)
+  if not ok and why == "prereq" and itemID == DL.PREREQ_ITEM then
+    if count(plan, itemID) < 1 and (tonumber(plan.bank and plan.bank[itemID]) or 0) < 1
+        and (tonumber(plan.mail and plan.mail[itemID]) or 0) < 1 then
+      return 1
+    end
+  end
+  return 0
+end
+
 local function findSlot(id)
   local found
   VP.Inventory.EachSlot(function(bag, slot, iid, _, locked)
@@ -55,7 +113,8 @@ DL.QuestOpen = questOpen
 
 -- Returns a decision or nil.
 function DL.Decide(plan)
-  if not plan or plan.prof ~= VP.professions.jc and not plan.earnMode then return nil end
+  if not plan or (plan.prof ~= VP.professions.jc and not plan.earnMode) then return nil end
+  if not DL.Enabled() then return nil end
   local D = VP.JCDaily
   local d = db()
   local qid, complete = DL.ActiveQuest()
@@ -64,6 +123,10 @@ function DL.Decide(plan)
 
   if qid then
     local q = D.quests[qid]
+    if not DL.QuestEnabled(qid) then
+      local text = "Ежедневка «" .. q.name .. "»: пропущено по настройке"
+      return { click = "window", daily = true, dailySkipped = true, label = text, todo = text .. "." }
+    end
     if complete or count(plan, q.product) > 0 then
       if questOpen() then
         return { click = "dailyturnin", daily = true, label = "ЛКМ: сдать «" .. q.name .. "» (" .. tok .. ")", todo = "Сдай ежедневку." }
@@ -109,8 +172,35 @@ function DL.Decide(plan)
   if d.jcDailyDone == today() then return nil end
   local ok, why = DL.Eligible(plan)
   if not ok then
-    if why == "prereq" and d.jcDailyReminded ~= today() and VP.Modes and VP.Modes.Current() == "jc" then
-      -- mention once in tooltip only
+    if why == "prereq" then
+      local g = DL.PREREQ_ITEM
+      local gname = VP.Planner.ItemName(VP.professions.jc, g)
+      if count(plan, g) >= 1 then
+        local text = "«" .. D.prereqName .. "»: возьми и сдай у " .. DL.PREREQ_WHERE .. " (" .. gname .. " x1 в сумках)"
+        return { click = "window", daily = true, dailyReminder = true, prereq = true, label = text, todo = text }
+      end
+      if (tonumber(plan.mail and plan.mail[g]) or 0) >= 1 then
+        local text = "«" .. D.prereqName .. "»: забери " .. gname .. " x1 с почты и сдай у " .. DL.PREREQ_WHERE
+        return { click = "window", daily = true, dailyReminder = true, prereq = true, label = text, todo = text }
+      end
+      if (tonumber(plan.bank and plan.bank[g]) or 0) >= 1 then
+        local text = "«" .. D.prereqName .. "»: возьми у " .. DL.PREREQ_WHERE .. ", забери " .. gname .. " x1 из банка"
+        return { click = "window", daily = true, dailyReminder = true, prereq = true, label = text, todo = text }
+      end
+      if VP.Auction.IsOpen() then
+        local kind = VP.Auction.NextClickKind(g)
+        local text
+        if kind == "buy" and VP.Auction.results and VP.Auction.results[1] then
+          local lot = VP.Auction.results[1]
+          text = "ЛКМ: купить " .. gname .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
+            .. " для «" .. D.prereqName .. "» (" .. DL.PREREQ_WHERE .. ")"
+        else
+          text = "ЛКМ: найти на аукционе " .. gname .. " x1 для «" .. D.prereqName .. "» (" .. DL.PREREQ_WHERE .. ")"
+        end
+        return { click = kind == "buy" and "buy" or "search", buy = { id = g, count = 1 }, daily = true, prereq = true, label = text, todo = text }
+      end
+      local text = "«" .. D.prereqName .. "»: возьми у " .. DL.PREREQ_WHERE .. ", купи " .. gname .. " x1 на аукционе"
+      return { click = "window", daily = true, dailyReminder = true, prereq = true, label = text, todo = text }
     end
     return nil
   end

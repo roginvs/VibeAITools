@@ -6,6 +6,18 @@ local UI = VP.UI
 local function staleSearch(d)
   if d.click ~= "search" and d.click ~= "buy" then return false end
   if VP.Enchant and VP.Enchant.On() then return false end
+  if d.earn or d.daily or (VP.Earn and VP.Earn.On()) then
+    local want = d.buy
+    if want and want.id and VP.Auction and VP.Auction.RemainingNeed then
+      local prof = (VP.plan and VP.plan.prof) or VP.professions.jc
+      if VP.Auction.RemainingNeed(prof, want.id) > 0 then return false end
+      VP.Auction.StopScan()
+      VP.Refresh()
+      UI.ShowHint(UI.Instruction(VP.decision, VP.plan))
+      return true
+    end
+    return false
+  end
   local old = VP.plan
   local profKey = VP.InitDB().prof or "jc"
   local fresh = VP.Planner.Build(profKey)
@@ -126,7 +138,7 @@ performAction = function(d)
   end
   if staleSearch(d) then return end
   UI.ShowHint(UI.Instruction(d, plan))
-  if (d.click == "search" or d.click == "buy") and VP.Auction.IsOpen() and UI.BulkShopping(plan) then
+  if (d.click == "search" or d.click == "buy") and not d.earn and not d.daily and VP.Auction.IsOpen() and UI.BulkShopping(plan) then
     if VP.Auction.BulkNeedsConfirm(plan) then
       UI.ShowHint("Подтверди закупку всех реагентов в окне")
       return
@@ -166,10 +178,12 @@ performAction = function(d)
   elseif d.click == "search" then
     local buy = d.buy or UI.NextBuy(plan)
     if buy then
+      VP.Auction.CheckTimeout()
       local ok = VP.Auction.Search(prof, buy.id)
       local name = VP.Planner.ItemName(prof, buy.id)
       if ok == false then
-        UI.ShowHint("Ищу " .. name .. " на аукционе: жду, пока аукцион будет готов")
+        local ws = VP.Auction.WaitState and VP.Auction.WaitState()
+        UI.ShowHint("Ищу " .. name .. " на аукционе: " .. (ws and ws.why or "жду, пока аукцион будет готов"))
       else
         UI.ShowHint("Ищу " .. name .. " на аукционе, стр. " .. tostring((VP.Auction.page or 0) + 1))
       end
