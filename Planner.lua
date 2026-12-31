@@ -139,7 +139,14 @@ end
 function P.ItemName(prof, id)
   local name = VP.Safe(GetItemInfo, id)
   if type(name) == "string" and name ~= "" then return name end
-  return (prof.items and prof.items[id]) or ("item:" .. tostring(id))
+  if prof and prof.items and prof.items[id] then return prof.items[id] end
+  if VP.professions then
+    for _, pr in pairs(VP.professions) do
+      if pr.items and pr.items[id] then return pr.items[id] end
+    end
+  end
+  if VP.Earn and VP.Earn.Enchanting and VP.Earn.Enchanting[id] then return VP.Earn.Enchanting[id] end
+  return "item:" .. tostring(id)
 end
 
 -- Prices (Auctionator 3.3.5 price database: name -> copper per unit) -----------
@@ -228,6 +235,12 @@ end
 
 -- Returns option, index, reason
 local function chooseByCost(prof, step, skill, owned)
+  if not step or type(step.options) ~= "table" or #step.options == 0 then
+    if VP.Debug then
+      VP.Debug.Add("planner: step without options skipped prof=" .. tostring(prof and prof.key) .. " step=" .. tostring(step and (step.id or step.spell)))
+    end
+    return nil, nil, "no_options"
+  end
   local db = VP.InitDB()
   local choices = db.choices[prof.key] or {}
   local forced = choices[step.id]
@@ -296,7 +309,9 @@ end
 -- If the normal choice needs a design the player does not own, use a known recipe instead.
 function P.ChooseOption(prof, step, skill, owned)
   local chosen, idx, reason = chooseByCost(prof, step, skill, owned)
-  if reason == "manual" or #step.options < 2 then return chosen, idx, reason end
+  if not chosen or type(step.options) ~= "table" or reason == "manual" or #step.options < 2 then
+    return chosen, idx, reason
+  end
   local part = optionPart(chosen, skill)
   local r = prof.recipes[part[1]]
   local blocked = r.design and not P.KnowsRecipe(prof, part[1]) and ((owned and owned[r.design]) or 0) == 0
@@ -335,7 +350,7 @@ function P.CycleOption(prof, stepId)
   db.choices[prof.key] = db.choices[prof.key] or {}
   local step
   for _, s in ipairs(prof.steps) do if s.id == stepId then step = s end end
-  if not step or #step.options < 2 then return end
+  if not step or type(step.options) ~= "table" or #step.options < 2 then return end
   local cur = db.choices[prof.key][stepId]
   local idx = 0
   for i, o in ipairs(step.options) do if o.id == cur then idx = i end end
@@ -363,7 +378,11 @@ end
 -- Simulate the remaining route. Returns a plan table.
 -- horizon: optional skill to stop the simulation at (bulk buying).
 function P.Build(profKey, horizon)
-  local prof = VP.professions[profKey or VP.InitDB().prof or "jc"]
+  local key = profKey or VP.InitDB().prof or "jc"
+  if key == "ench" and VP.Enchant and VP.Enchant.Build then
+    return VP.Enchant.Build()
+  end
+  local prof = VP.professions[key]
   local plan = { prof = prof, steps = {}, buyNow = {}, buyTotal = {}, notes = {} }
   local learned, skill, maxRank = P.GetSkill(prof)
   plan.learned, plan.skill, plan.maxRank = learned, skill, maxRank
@@ -436,6 +455,7 @@ function P.Build(profKey, horizon)
   for si, step in ipairs(prof.steps) do
     if step.to > skill and s0(step, horizon) then
       local option, oi, reason = P.ChooseOption(prof, step, math.max(skill, step.from), owned)
+      if option and type(option.parts) == "table" then
       local sp = { step = step, index = si, option = option, optionIndex = oi, reason = reason, parts = {}, crafts = 0 }
       local s = math.max(simSkill, step.from)
       for _, part in ipairs(option.parts) do
@@ -456,6 +476,7 @@ function P.Build(profKey, horizon)
       end
       simSkill = s
       table.insert(stepPlans, sp)
+      end
     end
   end
 

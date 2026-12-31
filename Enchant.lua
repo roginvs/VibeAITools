@@ -1064,7 +1064,7 @@ end
 VP.On("UI_ERROR_MESSAGE", function(_, msg)
   if type(msg) ~= "string" then return end
   local low = msg:lower()
-  if low:find("не хватает реагент", 1, true) or low:find("недостаточно реагент", 1, true)
+  if low:find("не хватает компонент", 1, true) or low:find("не хватает реагент", 1, true) or low:find("недостаточно реагент", 1, true)
       or low:find("требуется реагент", 1, true) or low:find("reagents", 1, true) then
     if VP.Debug then VP.Debug.Add("ench: игра сообщила о нехватке реагентов, план пересчитан") end
     VP.RequestUpdate()

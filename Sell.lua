@@ -159,6 +159,9 @@ end
 S.TotalInBags = totalInBags
 
 function S.FreshPlan(plan)
+  if plan and (plan.enchMode or (plan.prof and plan.prof.key == "ench")) and VP.Enchant and VP.Enchant.Build then
+    return VP.Enchant.Build()
+  end
   if plan and plan.prof and plan.prof.key and VP.Planner and VP.Planner.Build then
     return VP.Planner.Build(plan.prof.key)
   end

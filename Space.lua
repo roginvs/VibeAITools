@@ -200,6 +200,62 @@ function B.Items(prof)
   return set
 end
 
+-- 0.12.1: Enchanting bag sorting (any enchanting rod marks the enchanting bag).
+local ENCH_RODS = {
+  [6217] = true, [6218] = true, [6338] = true, [6339] = true,
+  [11128] = true, [11130] = true, [11144] = true, [11145] = true,
+  [16206] = true, [16207] = true, [25843] = true, [22461] = true,
+  [25844] = true, [22462] = true, [25845] = true, [22463] = true,
+  [41745] = true, [44452] = true,
+}
+
+local function isEnchRod(id)
+  if not id then return false end
+  if ENCH_RODS[id] then return true end
+  local ench = VP.professions and VP.professions.ench
+  if ench and ench.rods then
+    for _, r in ipairs(ench.rods) do if r.item == id then return true end end
+  end
+  return false
+end
+B.IsEnchRod = isEnchRod
+
+local function isScrollName(name)
+  if type(name) ~= "string" then return false end
+  return name:sub(1, #"Свиток чар") == "Свиток чар" or name:sub(1, #"Scroll of Enchant") == "Scroll of Enchant"
+end
+
+function B.EnchItems()
+  local set = {}
+  for id in pairs(ENCH_RODS) do set[id] = true end
+  local ench = VP.professions and VP.professions.ench
+  if ench then
+    for id in pairs(ench.items or {}) do set[id] = true end
+    for _, r in ipairs(ench.rods or {}) do if r.item then set[r.item] = true end end
+    for _, t in pairs(ench.vellum or {}) do for _, id in pairs(t) do set[id] = true end end
+    for _, r in pairs(ench.recipes or {}) do
+      if r.item then set[r.item] = true end
+      for _, rg in ipairs(r.reagents or {}) do set[rg[1]] = true end
+    end
+    for _, sc in pairs(ench.scrolls or {}) do
+      if sc.item then set[sc.item] = true end
+      for _, rg in ipairs(sc.reagents or {}) do set[rg[1]] = true end
+    end
+  end
+  if VP.Earn and VP.Earn.Enchanting then
+    for id in pairs(VP.Earn.Enchanting) do set[id] = true end
+  end
+  return set
+end
+
+local function isSlotEnch(s, enchSet)
+  if not s or not s.id then return false end
+  if enchSet[s.id] then return true end
+  local name = VP.Safe(GetItemInfo, s.id)
+  if not name and s.link then name = s.link:match("%[(.-)%]") end
+  return isScrollName(name)
+end
+
 local function cursorBusy()
   if CursorHasItem and yes(VP.Safe(CursorHasItem)) then return true end
   if GetCursorInfo then
@@ -280,24 +336,13 @@ local function compatible(a, b)
   return a.id and b.id and a.id == b.id and variant(a) == variant(b)
 end
 
-local function nextMove(state, prof, items)
-  local tool = prof and prof.tool
-  if not tool then return nil, { reason = "no kit" } end
-  local target
-  for _, bag in ipairs(state.order) do
-    for _, s in ipairs(state.bags[bag]) do
-      if s.id == tool then target = bag; break end
-    end
-    if target then break end
-  end
-  if not target then return nil, { reason = "no kit" } end
-
+local function nextMoveFor(state, prof, target, belongsFn, keepFn, profKey, avoidBag)
   local sources = {}
   for _, bag in ipairs(state.order) do
     -- Never pull items out of a profession bag (gem/mining/herb/etc., bagType ~= 0).
     if bag ~= target and not isProfBag(bag) then
       for _, s in ipairs(state.bags[bag]) do
-        if s.id and items[s.id] and accepts(prof, target, s.id) then
+        if s.id and belongsFn(s) and accepts(prof, target, s.id) then
           sources[#sources + 1] = s
         end
       end
@@ -307,7 +352,7 @@ local function nextMove(state, prof, items)
   local function move(a, b, kind, amount)
     return { fromBag = a.bag, fromSlot = a.slot, toBag = b.bag, toSlot = b.slot,
       id = a.id, count = a.count, amount = amount or a.count, kind = kind,
-      targetBag = target, targetId = b.id, targetCount = b.count }
+      targetBag = target, targetId = b.id, targetCount = b.count, profKey = profKey }
   end
 
   -- 1. Merge into existing partial stacks first.
@@ -349,7 +394,7 @@ local function nextMove(state, prof, items)
   end
 
   -- 3. Make room by moving a non-profession item into a free slot elsewhere.
-  -- Enabled by default, can be turned off in options; never out of a profession bag.
+  -- Never touch profession bags (bagType ~= 0).
   if not B.EvictEnabled() or isProfBag(target) then
     local anyFree = false
     for _, bag in ipairs(state.order) do
@@ -366,21 +411,25 @@ local function nextMove(state, prof, items)
   -- Prefer non-equipment items and preserve equipment as long as possible.
   local candidates = {}
   for _, s in ipairs(dest) do
-    if s.id and not items[s.id] and s.id ~= tool and not s.locked then
+    if s.id and not keepFn(s) and not s.locked then
       local _, _, _, _, _, itemType, _, _, equipLoc = VP.Safe(GetItemInfo, s.id)
       local gear = itemType == "Доспехи" or itemType == "Armor" or itemType == "Оружие"
         or itemType == "Weapon" or (type(equipLoc) == "string" and equipLoc ~= "")
       candidates[#candidates + 1] = { s = s, priority = gear and 2 or 1 }
     end
   end
-  for priority = 1, 2 do
-    for _, c in ipairs(candidates) do
-      if c.priority == priority then
-        for _, bag in ipairs(state.order) do
-          if bag ~= target then
-            for _, b in ipairs(state.bags[bag]) do
-              if empty(b) and accepts(prof, bag, c.s.id) then
-                return move(c.s, b, "evict"), { target = target }
+  -- Prefer non-profession bags that are not the other profession's kit bag.
+  local bagPasses = avoidBag and { false, true } or { true }
+  for _, allowAvoid in ipairs(bagPasses) do
+    for priority = 1, 2 do
+      for _, c in ipairs(candidates) do
+        if c.priority == priority then
+          for _, bag in ipairs(state.order) do
+            if bag ~= target and not isProfBag(bag) and (allowAvoid or bag ~= avoidBag) then
+              for _, b in ipairs(state.bags[bag]) do
+                if empty(b) and accepts(prof, bag, c.s.id) then
+                  return move(c.s, b, "evict"), { target = target }
+                end
               end
             end
           end
@@ -389,6 +438,64 @@ local function nextMove(state, prof, items)
     end
   end
   return nil, { target = target, full = true }
+end
+
+local function nextMove(state, prof, items)
+  local jc = VP.professions and VP.professions.jc or prof
+  local ench = VP.professions and VP.professions.ench
+  local jcTool = jc and jc.tool
+  local jcBag, enchBag
+  for _, bag in ipairs(state.order) do
+    for _, s in ipairs(state.bags[bag]) do
+      if not jcBag and jcTool and s.id == jcTool then jcBag = bag end
+      if not enchBag and isEnchRod(s.id) then enchBag = bag end
+    end
+  end
+  if not jcBag and not enchBag then return nil, { reason = "no kit" } end
+
+  local jcSet = jcBag and (prof == jc and items or B.Items(jc)) or nil
+  local enchSet = enchBag and B.EnchItems() or nil
+
+  -- Both tools in the same bag: union of both item sets, zero ping-pong.
+  if jcBag and enchBag and jcBag == enchBag then
+    local function both(s) return (jcSet[s.id] == true) or isSlotEnch(s, enchSet) end
+    return nextMoveFor(state, jc, jcBag, both, both, "jc", nil)
+  end
+
+  local bestInfo = {}
+  if jcBag then
+    local function jcBelongs(s)
+      if not jcSet[s.id] then return false end
+      if enchSet and isSlotEnch(s, enchSet) then return false end -- shared item stays put
+      return true
+    end
+    local function jcKeep(s)
+      if s.id == jcTool then return true end
+      if jcSet[s.id] then return true end
+      return false
+    end
+    local m, info = nextMoveFor(state, jc, jcBag, jcBelongs, jcKeep, "jc", enchBag)
+    if m then return m, info end
+    bestInfo = info or bestInfo
+  end
+
+  if enchBag then
+    local function enchBelongs(s)
+      if not isSlotEnch(s, enchSet) then return false end
+      if jcSet and jcSet[s.id] then return false end -- shared item stays put
+      return true
+    end
+    local function enchKeep(s)
+      if isEnchRod(s.id) then return true end
+      if isSlotEnch(s, enchSet) then return true end
+      return false
+    end
+    local m, info = nextMoveFor(state, ench or prof, enchBag, enchBelongs, enchKeep, "ench", jcBag)
+    if m then return m, info end
+    if not bestInfo.target then bestInfo = info or bestInfo end
+  end
+
+  return nil, bestInfo
 end
 
 local function apply(state, m)
@@ -574,10 +681,12 @@ local function execute(m)
       .. " (сумка " .. tostring(m.fromBag) .. " -> " .. tostring(m.toBag) .. ")")
   end
   if VP.UI and VP.UI.ShowHint then
+    local where = m.profKey == "ench" and "в сумке с жезлом" or "в сумке с набором"
+    local whereTo = m.profKey == "ench" and "в сумку с жезлом" or "в сумку с набором"
     if m.kind == "evict" then
-      VP.UI.ShowHint("Освобождаю место в сумке с набором: переношу " .. tostring(itemName) .. " x" .. tostring(m.amount))
+      VP.UI.ShowHint("Освобождаю место " .. where .. ": переношу " .. tostring(itemName) .. " x" .. tostring(m.amount))
     else
-      VP.UI.ShowHint("Перекладываю в сумку с набором: " .. tostring(itemName) .. " x" .. tostring(m.amount))
+      VP.UI.ShowHint("Перекладываю " .. whereTo .. ": " .. tostring(itemName) .. " x" .. tostring(m.amount))
     end
   end
   return true
