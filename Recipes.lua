@@ -196,7 +196,7 @@ function R.TradeSpell(prof, i)
   local name, kind = VP.Safe(GetTradeSkillInfo, i)
   if not name or kind == "header" or kind == "subheader" then return nil end
   local link = VP.Safe(GetTradeSkillRecipeLink, i)
-  local spell = type(link) == "string" and (tonumber(link:match("enchant:(%d+)")) or tonumber(link:match("spell:(%d+)")))
+  local spell = type(link) == "string" and (tonumber((link:match("enchant:(%d+)"))) or tonumber((link:match("spell:(%d+)"))))
   if spell and prof.recipes[spell] then return spell end
   local found = matchName(prof, name)
   return found[1]

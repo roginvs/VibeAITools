@@ -98,8 +98,9 @@ function QueryAuctionItems(name, minLevel, maxLevel, invType, classIndex, subcla
   end
 end
 function GetNumAuctionItems()
-  local n = MOCK.auctions and #MOCK.auctions or 0
-  return n, MOCK.auctionTotal or n
+  local batch = MOCK.auctions and #MOCK.auctions or 0
+  local total = MOCK.auctionTotal or batch
+  return batch, total
 end
 function GetAuctionItemInfo(_, i) local a = MOCK.auctions[i]; if a then return a.name, "tex", a.count, 1, 1, 1, 1, 1, a.buyout end end
 function GetAuctionItemLink(_, i) local a = MOCK.auctions[i]; if a and a.id then return "|Hitem:" .. a.id .. ":0|h[x]|h" end end

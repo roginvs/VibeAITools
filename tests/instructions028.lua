@@ -313,10 +313,11 @@ for _, c in ipairs(contexts) do
   local shown=UI.launcherTooltip.fullText or ""
   local rendered={}
   for line in (shown.."\n"):gmatch("(.-)\n") do rendered[#rendered+1]=plain(line) end
-  check(rendered[2]=="Золото: 7798з 95с 0м", c[1]..": gold directly below action: "..tostring(rendered[2]))
-  check(has(rendered[3],"Потрачено на прокачку: 1з 23с 45м"),c[1]..": spent: "..tostring(rendered[3]))
-  check(has(rendered[4],"Ещё нужно (оценка):"),c[1]..": estimate: "..tostring(rendered[4]))
-  check(has(rendered[5],"Хватит:"),c[1]..": enough: "..tostring(rendered[5]))
+  local m=UI.launcherTooltip.sections.money
+  check(rendered[m]=="Золото: 7798з 95с 0м", c[1]..": gold in money section: "..tostring(rendered[m]))
+  check(has(rendered[m+1],"Потрачено на прокачку: 1з 23с 45м"),c[1]..": spent: "..tostring(rendered[m+1]))
+  check(has(rendered[m+2],"Ещё нужно (оценка):"),c[1]..": estimate: "..tostring(rendered[m+2]))
+  check(has(rendered[m+3],"Хватит:"),c[1]..": enough: "..tostring(rendered[m+3]))
   MOCK.money=100
   VP.Refresh()
   _,whole,lines=tip()

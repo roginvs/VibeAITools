@@ -23,7 +23,7 @@ local function lotFromIndex(i)
   local name, _, count, _, _, _, _, _, buyout = VP.Safe(GetAuctionItemInfo, "list", i)
   if not name then return nil end
   local link = VP.Safe(GetAuctionItemLink, "list", i)
-  local id = type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+  local id = type(link) == "string" and tonumber((link:match("item:(%d+)"))) or nil
   return { index = i, name = name, itemID = id, count = tonumber(count) or 0, buyout = tonumber(buyout) or 0 }
 end
 
@@ -903,7 +903,7 @@ VP.On("AUCTION_ITEM_LIST_UPDATE", function()
   if not A.RelevantBatch() then return end
   local name = VP.Planner.ItemName(A.prof or VP.professions.jc, S.id)
   local lowest
-  local n = tonumber(VP.Safe(GetNumAuctionItems, "list")) or 0
+  local n = tonumber((VP.Safe(GetNumAuctionItems, "list"))) or 0
   for i = 1, n do
     local lot = lotFromIndex(i)
     if lot and lot.count > 0 and lot.buyout > 0 and (lot.itemID == S.id or (lot.itemID == nil and lot.name == name)) then
@@ -942,7 +942,7 @@ function A.PostOne(prof, st)
     return false, "Аукцион не поддерживает выставление предметов"
   end
   local link = VP.Safe(GetContainerItemLink, st.bag, st.slot)
-  local id = type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+  local id = type(link) == "string" and tonumber((link:match("item:(%d+)"))) or nil
   local _, count, locked = VP.Safe(GetContainerItemInfo, st.bag, st.slot)
   if id ~= st.id or (tonumber(count) or 0) ~= st.count or (locked and locked ~= 0) then
     return false, "Предмет в сумке изменился. Нажми ЛКМ ещё раз"
@@ -967,7 +967,7 @@ function A.PostOne(prof, st)
   local bid = math.max(1, math.floor(buyout * 0.95))
   if bid > buyout then bid = buyout end
   local deposit = 0
-  if CalculateAuctionDeposit then deposit = tonumber(VP.Safe(CalculateAuctionDeposit, 2)) or 0 end
+  if CalculateAuctionDeposit then deposit = tonumber((VP.Safe(CalculateAuctionDeposit, 2))) or 0 end
   if GetMoney and GetMoney() < deposit then
     ClickAuctionSellItemButton()
     if ClearCursor then ClearCursor() end

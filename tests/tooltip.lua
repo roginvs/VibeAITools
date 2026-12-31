@@ -22,21 +22,23 @@ VP.Refresh()
 btn._scripts.OnEnter(btn)
 local f = UI.launcherTooltip
 check(f and f:IsShown(), "hover shows tooltip")
-check(f:GetWidth() == 500, "tooltip width is 500")
-check(f.side == "LEFT" and f.position.x + 500 <= bx - 16, "right half: tooltip is left of button")
+check(f:GetWidth() == 600, "tooltip width is 600")
+check(f.side == "LEFT" and f.position.x + 600 <= bx - 16, "right half: tooltip is left of button")
 
 local rightX = f.position.x
-local original = VP.Tooltip.Build
-VP.Tooltip.Build = function() return { string.rep("Очень длинная строка ", 10) } end
+local original = VP.Tooltip.BuildStable
+VP.Tooltip.BuildStable = function() return { string.rep("Очень длинная строка ", 10) } end
 VP.Refresh()
-check(f:GetWidth() == 500, "long line keeps fixed width")
-check(f.fontStrings[1]:GetWidth() == 480, "text wraps within fixed width")
-check(#f.lines == 1 and not f.fontStrings[2]:IsShown(), "unused lines hidden")
+check(f:GetWidth() == 600, "long line keeps fixed width")
+check(f.fontStrings[1]:GetWidth() == 580, "text stays within fixed width")
+check(#f.lines >= 1 and f.fontStrings[1]:IsShown(), "first line shown")
+local stableHeight = f:GetHeight()
 check(f.position.x == rightX, "horizontal position stable after refresh")
-VP.Tooltip.Build = function() return { "Коротко", "Ещё" } end
+VP.Tooltip.BuildStable = function() return { "Коротко", "Ещё" } end
 VP.Refresh()
-check(f:GetWidth() == 500 and f.position.x == rightX, "short content keeps fixed width and position")
-check(f.fontStrings[2]:IsShown(), "new line shown")
+check(f:GetWidth() == 600 and f.position.x == rightX, "short content keeps fixed width and position")
+check(f.fontStrings[2]:IsShown(), "second line shown")
+check(f:GetHeight() == stableHeight, "short content keeps height")
 check(f.position.y == 24, "bottom button aligns tooltip bottom")
 
 bx, by = 100, 1070
@@ -64,12 +66,19 @@ check(f.side == "RIGHT" and f.position.x == 722, "scaled coordinates")
 
 local many = {}
 for i = 1, 200 do many[i] = "Строка " .. i end
-VP.Tooltip.Build = function() return many end
+VP.Tooltip.BuildStable = function() return many end
+f.stableKey = "previous step"
 VP.Refresh()
 local scale = f.position.scale
 check(scale < 1 and f.position.y >= 4 and f.position.y + f:GetHeight() * scale <= sh - 3, "very tall tooltip fits on screen")
 
-VP.Tooltip.Build = original
+-- Start a fresh layout to verify that scaling returns to normal.
+f.stableCount = nil
+f.stableKey = nil
+VP.Tooltip.BuildStable = function() return { "Коротко" } end
+VP.Refresh()
+check(#f.lines == 1 and not f.fontStrings[2]:IsShown(), "unused lines hidden")
+VP.Tooltip.BuildStable = original
 btn._scripts.OnLeave(btn)
 check(not f:IsShown() and not VibeProfTooltipUpdater:IsShown(), "leaving hides tooltip and stops updates")
 

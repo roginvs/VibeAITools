@@ -21,7 +21,7 @@ local function scanBags(includeBank)
     for slot = 1, slots do
       local link = VP.Safe(GetContainerItemLink, bag, slot)
       if link then
-        local id = tonumber(link:match("item:(%d+)"))
+        local id = tonumber((link:match("item:(%d+)")))
         local _, count = VP.Safe(GetContainerItemInfo, bag, slot)
         if id then counts[id] = (counts[id] or 0) + (tonumber(count) or 1) end
       end
@@ -59,7 +59,7 @@ function P.SnapshotBank()
     for slot = 1, slots do
       local link = VP.Safe(GetContainerItemLink, bag, slot)
       if link then
-        local id = tonumber(link:match("item:(%d+)"))
+        local id = tonumber((link:match("item:(%d+)")))
         local _, count = VP.Safe(GetContainerItemInfo, bag, slot)
         if id then counts[id] = (counts[id] or 0) + (tonumber(count) or 1) end
       end
@@ -178,7 +178,7 @@ function P.CacheTradeSkill(prof)
     local _, skillType = VP.Safe(GetTradeSkillInfo, i)
     if skillType ~= "header" and skillType ~= "subheader" then
       local link = VP.Safe(GetTradeSkillRecipeLink, i)
-      local spell = type(link) == "string" and (tonumber(link:match("enchant:(%d+)")) or tonumber(link:match("spell:(%d+)")))
+      local spell = type(link) == "string" and (tonumber((link:match("enchant:(%d+)"))) or tonumber((link:match("spell:(%d+)"))))
       if spell then cache[spell] = true end
     end
   end
@@ -214,7 +214,7 @@ function P.LiveColour(prof, spell)
     local _, skillType = VP.Safe(GetTradeSkillInfo, i)
     if skillType ~= "header" and skillType ~= "subheader" then
       local link = VP.Safe(GetTradeSkillRecipeLink, i)
-      local s = type(link) == "string" and (tonumber(link:match("enchant:(%d+)")) or tonumber(link:match("spell:(%d+)")))
+      local s = type(link) == "string" and (tonumber((link:match("enchant:(%d+)"))) or tonumber((link:match("spell:(%d+)"))))
       if s == spell then return COLOUR_BY_TRADE[skillType], i end
     end
   end

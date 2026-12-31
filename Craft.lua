@@ -28,7 +28,7 @@ local function findVisible(spell)
     local name, skillType, numAvailable = VP.Safe(GetTradeSkillInfo, i)
     if skillType ~= "header" and skillType ~= "subheader" then
       local link = VP.Safe(GetTradeSkillRecipeLink, i)
-      local s = type(link) == "string" and (tonumber(link:match("enchant:(%d+)")) or tonumber(link:match("spell:(%d+)")))
+      local s = type(link) == "string" and (tonumber((link:match("enchant:(%d+)"))) or tonumber((link:match("spell:(%d+)"))))
       if not s and VP.Recipes and prof and name then
         s = VP.Recipes.TradeSpell(prof, i)
       end

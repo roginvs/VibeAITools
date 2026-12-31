@@ -86,7 +86,7 @@ function S.BuildList(plan)
     local slots = VP.Safe(GetContainerNumSlots, bag) or 0
     for slot = 1, slots do
       local link = VP.Safe(GetContainerItemLink, bag, slot)
-      local id = type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+      local id = type(link) == "string" and tonumber((link:match("item:(%d+)"))) or nil
       if id and products[id] and not needed[id] then
         local _, count, locked = VP.Safe(GetContainerItemInfo, bag, slot)
         local price = vendorPrice(id)
@@ -184,7 +184,7 @@ function S.Sell(plan)
         if not S.IsOpen() then break end
         -- Re-check the slot still holds the same item.
         local link = VP.Safe(GetContainerItemLink, s.bag, s.slot)
-        local id = type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+        local id = type(link) == "string" and tonumber((link:match("item:(%d+)"))) or nil
         local _, _, locked = VP.Safe(GetContainerItemInfo, s.bag, s.slot)
         if id == e.id and not (locked and locked ~= 0) then
           UseContainerItem(s.bag, s.slot)
@@ -278,7 +278,7 @@ function S.Surplus(plan)
     local slots = VP.Safe(GetContainerNumSlots, bag) or 0
     for slot = 1, slots do
       local link = VP.Safe(GetContainerItemLink, bag, slot)
-      local id = type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+      local id = type(link) == "string" and tonumber((link:match("item:(%d+)"))) or nil
       if id and not prot[id] and (products[id] or material[id]) then
         local _, count, locked = VP.Safe(GetContainerItemInfo, bag, slot)
         count = tonumber(count) or 1

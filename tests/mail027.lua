@@ -175,8 +175,28 @@ MOCK.taken = {}
 VP.Refresh()
 left()
 check(M.OpenAllRunning(), "open all running before cancel")
+M.openAll.done = 8
+M.openAll.total = 25
+local collection = M.openAll
 left()
-check(not M.OpenAllRunning(), "second click cancels open all")
+left()
+check(M.OpenAllRunning() and M.openAll == collection, "repeated clicks do not cancel open all")
+check(UI.hint and UI.hint.text._text == "Забираю почту: 8/25, подожди", "repeated click shows progress: " .. tostring(UI.hint and UI.hint.text._text))
+check(btn.waiting == true, "launcher keeps waiting state while collecting mail")
+VP.Refresh()
+check(UI.Instruction(VP.decision, VP.plan) == "Забираю почту: 8/25, подожди", "tooltip shows mail progress")
+UI.ShowWindow()
+check(UI.window.mailStop and UI.window.mailStop:IsShown(), "window shows stop button during mail collection")
+UI.window.mailStop._scripts.OnClick(UI.window.mailStop)
+check(not M.OpenAllRunning(), "window stop button cancels open all")
+check(not UI.window.mailStop:IsShown(), "stop button hides after stopping")
+
+VP.Refresh()
+left()
+check(M.OpenAllRunning(), "can start collecting mail again")
+MailFrame:Hide()
+MOCK.fire("MAIL_CLOSED")
+check(not M.OpenAllRunning(), "closing mailbox cancels open all")
 MOCK.deferMail = false
 
 print(string.format("%d checks, %d failures", count, fails))

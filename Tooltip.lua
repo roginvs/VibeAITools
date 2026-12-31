@@ -102,7 +102,7 @@ local function tradeEntry(spell)
   local n = VP.Safe(GetNumTradeSkills) or 0
   for i = 1, n do
     local link = VP.Safe(GetTradeSkillRecipeLink, i)
-    local s = type(link) == "string" and (tonumber(link:match("enchant:(%d+)")) or tonumber(link:match("spell:(%d+)")))
+    local s = type(link) == "string" and (tonumber((link:match("enchant:(%d+)"))) or tonumber((link:match("spell:(%d+)"))))
     if s == spell then
       local _, kind, avail = VP.Safe(GetTradeSkillInfo, i)
       return true, tonumber(avail) or 0, kind
@@ -156,7 +156,7 @@ end
 
 function T.MoneyLines(plan)
   local lines = {}
-  local gold = tonumber(VP.Safe(GetMoney)) or 0
+  local gold = tonumber((VP.Safe(GetMoney))) or 0
   lines[#lines + 1] = "|cffffd100Золото: " .. VP.MoneyFull(gold) .. "|r"
   if VP.Spend then
     local t = VP.Spend.Totals()
@@ -531,9 +531,542 @@ function T.Build(d, plan)
   return lines
 end
 
+-- Stable launcher layout ----------------------------------------------------
+-- Every section owns fixed slots. Refreshes replace text without moving sections.
+do
+local EMPTY = "|cff777777-|r"
+local BLANK = " "
+
+local function plain(s)
+  return (tostring(s or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+end
+
+local function tokenize(s)
+  local out, i = {}, 1
+  while i <= #s do
+    local two = s:sub(i, i + 1)
+    local ten = s:sub(i, i + 9)
+    if ten:match("^|c%x%x%x%x%x%x%x%x$") then
+      out[#out + 1] = { s = ten, kind = "color" }
+      i = i + 10
+    elseif two == "|r" or two == "|R" then
+      out[#out + 1] = { s = two, kind = "reset" }
+      i = i + 2
+    elseif two == "||" then
+      out[#out + 1] = { s = two, kind = "char" }
+      i = i + 2
+    else
+      local b = s:byte(i)
+      local len = 1
+      if b >= 240 then len = 4 elseif b >= 224 then len = 3 elseif b >= 192 then len = 2 end
+      out[#out + 1] = { s = s:sub(i, i + len - 1), kind = "char" }
+      i = i + len
+    end
+  end
+  return out
+end
+
+function T.EstimateWidth(s)
+  local w = 0
+  for _, t in ipairs(tokenize(tostring(s or ""))) do
+    if t.kind == "char" then
+      local c = t.s
+      if c == " " then w = w + 3
+      elseif #c == 1 and c:find("[iljtfrI.,:;!|'/ ]") then w = w + 3.5
+      elseif #c == 2 and (c:byte(1) == 208 and c:byte(2) >= 144 and c:byte(2) <= 175) then w = w + 7
+      elseif #c == 1 and c:find("[A-Z]") then w = w + 7
+      else w = w + 5.5 end
+    end
+  end
+  return w
+end
+
+-- Wrap into at most limit lines; the last visible line ends in ... if text remains.
+function T.Wrap(text, limit, width, measure)
+  measure = measure or T.EstimateWidth
+  text = VP.Clean(text):gsub("[\r\n]+", " "):gsub("|n", " ")
+  if measure(text) <= width then return { text }, false end
+  local tokens = tokenize(text)
+  local out = {}
+  local pos, color = 1, ""
+  local n = #tokens
+
+  local function render(a, b, suffix)
+    while b >= a and tokens[b].s == " " do b = b - 1 end
+    local parts, c = {}, color
+    if c ~= "" then parts[#parts + 1] = c end
+    for k = a, b do
+      local t = tokens[k]
+      parts[#parts + 1] = t.s
+      if t.kind == "color" then c = t.s elseif t.kind == "reset" then c = "" end
+    end
+    if c ~= "" then parts[#parts + 1] = "|r" end
+    if suffix then parts[#parts + 1] = suffix end
+    return table.concat(parts), c
+  end
+
+  while pos <= n do
+    while pos <= n and tokens[pos].s == " " do pos = pos + 1 end
+    if pos > n then break end
+    local rest = render(pos, n)
+    if limit > #out and measure(rest) <= width then
+      out[#out + 1] = rest
+      return out, false
+    end
+    local last = #out == limit - 1
+    local suffix = last and "..." or nil
+    -- Binary search assumes that adding characters does not reduce width.
+    local lo, hi = pos - 1, n
+    while lo < hi do
+      local mid = math.floor((lo + hi + 1) / 2)
+      if measure((render(pos, mid, suffix))) <= width then lo = mid else hi = mid - 1 end
+    end
+    local cut = math.max(pos, lo)
+    if not last and cut < n and tokens[cut + 1].s ~= " " then
+      for k = cut, pos + 1, -1 do
+        if tokens[k].s == " " then cut = k - 1; break end
+      end
+    end
+    -- Do not leave a color code on the wrong side; it is carried by render().
+    local line, nextColor = render(pos, cut, suffix)
+    out[#out + 1] = line
+    color = nextColor
+    pos = cut + 1
+    if last then return out, true end
+  end
+  return out, false
+end
+
+local capacities = setmetatable({}, { __mode = "k" })
+
+function T.MaterialCapacity(plan)
+  if not plan or not plan.current then return 1 end
+  local step = plan.current.step
+  if capacities[step] then return capacities[step] end
+  local prof, max = plan.prof, 1
+  for _, o in ipairs(step.options or {}) do
+    local seen, n = {}, 0
+    local function visit(id)
+      if seen[id] then return end
+      seen[id] = true
+      n = n + 1
+      local spell = prof.crafted and prof.crafted[id]
+      local recipe = spell and prof.recipes[spell]
+      if recipe then
+        for _, rg in ipairs(recipe.reagents or {}) do visit(rg[1]) end
+      end
+    end
+    for _, p in ipairs(o.parts or {}) do
+      local recipe = prof.recipes[p[1]]
+      if recipe then
+        for _, rg in ipairs(recipe.reagents or {}) do visit(rg[1]) end
+        if recipe.design then visit(recipe.design) end
+      end
+    end
+    if n > max then max = n end
+  end
+  capacities[step] = max
+  return max
+end
+
+function T.StepKey(plan)
+  if not plan then return "none" end
+  local prof = plan.prof or {}
+  local key = tostring(prof.key or prof.name or "")
+  if plan.current then
+    local c = plan.current
+    return key .. ":step:" .. tostring(c.step.id or c.index) .. ":" .. tostring(c.index)
+  end
+  return key .. ":" .. tostring(plan.state)
+end
+
+local function idsOf(t)
+  local ids = {}
+  for id, n in pairs(t or {}) do
+    if (tonumber(n) or 0) > 0 then ids[#ids + 1] = id end
+  end
+  table.sort(ids, function(a, b)
+    if type(a) == type(b) then return a < b end
+    return tostring(a) < tostring(b)
+  end)
+  return ids
+end
+
+function T.BuildStable(d, plan, width, measure)
+  width = width or 480
+  measure = measure or T.EstimateWidth
+  local lines = { sections = {} }
+
+  local function put(text, count, empty)
+    count = count or 1
+    if text == nil or text == false or text == "" then
+      lines[#lines + 1] = empty or EMPTY
+      for _ = 2, count do lines[#lines + 1] = BLANK end
+      return
+    end
+    local wrapped = T.Wrap(text, count, width, measure)
+    for i = 1, count do lines[#lines + 1] = wrapped[i] or BLANK end
+  end
+
+  local function begin(name) lines.sections[name] = #lines + 1 end
+
+  -- 1. Action / instruction
+  begin("action")
+  local instruction = UI.Instruction(d, plan)
+  put(col(plan and UI.HasAction(d) and VP.IsActive() and GREEN or YELLOW, instruction), 3)
+
+  -- 2. Wait countdown: always present
+  begin("wait")
+  local wait = UI.WaitState and UI.WaitState(d)
+  if wait then
+    local left = tonumber(wait.left)
+    local countdown
+    if left then countdown = math.ceil(left) .. " сек."
+    elseif wait.left ~= nil then countdown = tostring(wait.left) end
+    put(col(YELLOW, "Ожидание: " .. tostring(wait.why or "жди")
+      .. (countdown and (" (" .. countdown .. ")") or "")))
+  else
+    put(col("|cff777777", "Ожидание: -"))
+  end
+
+  -- 3. Current step and skill
+  begin("step")
+  if plan then
+    local prof = plan.prof
+    if plan.learned then
+      put(col(plan.skill >= prof.target and GREEN or YELLOW, prof.name .. ": " .. plan.skill .. "/" .. plan.maxRank))
+    else
+      put(col(RED, prof.name .. ": не изучено"))
+    end
+    if plan.current then
+      local st = plan.current
+      put(col(YELLOW, "Шаг " .. st.index .. " (" .. st.step.from .. "-" .. st.step.to .. "): " .. recipesText(st)))
+      put(col(st.crafts > 0 and YELLOW or GREEN,
+        st.crafts > 0 and ("Осталось сделать: ~" .. st.crafts .. " шт.") or "Осталось сделать: 0"))
+    else
+      put(nil)
+      if plan.state == "done" then
+        put(col(GREEN, prof.milestone and (prof.name .. " прокачано до " .. prof.target)
+          or ("Прокачка до " .. prof.target .. " завершена")))
+      else put(nil) end
+    end
+  else
+    put(nil); put(EMPTY); put(EMPTY)
+  end
+
+  -- 4. Materials for the current step
+  begin("materials")
+  put(col(HEAD, "Материалы для текущего шага"))
+  local capacity = T.MaterialCapacity(plan)
+  local rows = plan and T.MaterialRows(plan, false) or {}
+  local function materialText(r)
+    local full = VP.Clean(T.RowText(r, true))
+    if measure(full) <= width then return full end
+    local short = VP.Clean(T.RowText(r, false))
+    if measure(short) <= width then return short end
+    -- Preserve quantities by shortening only the item name.
+    local chars = tokenize(VP.Clean(r.name))
+    local function candidate(k)
+      local parts = {}
+      for i = 1, k do parts[#parts + 1] = chars[i].s end
+      local copy = {}
+      for key, value in pairs(r) do copy[key] = value end
+      copy.name = table.concat(parts) .. "..."
+      return VP.Clean(T.RowText(copy, false))
+    end
+    local lo, hi = 0, #chars
+    while lo < hi do
+      local mid = math.floor((lo + hi + 1) / 2)
+      if measure(candidate(mid)) <= width then lo = mid else hi = mid - 1 end
+    end
+    if lo >= 3 then return candidate(lo) end
+    return short
+  end
+  for i = 1, capacity do
+    if #rows > capacity and i == capacity then
+      put(col(GREY, "... и ещё " .. (#rows - capacity + 1) .. " (ПКМ по кнопке: окно)"))
+    elseif rows[i] then
+      put(materialText(rows[i]))
+    else
+      put(nil)
+    end
+  end
+  if plan and plan.current then
+    put(#rows > 0 and sumLine(plan, rows, "Этот шаг") or col(GREEN, "Покупать нечего"))
+  else put(nil) end
+  if plan and plan.bulk then
+    local b = plan.bulk
+    local parts = {}
+    for _, id in ipairs(idsOf(b.buy)) do
+      parts[#parts + 1] = VP.Planner.ItemName(plan.prof, id) .. " x" .. b.buy[id]
+    end
+    if #parts > 0 then
+      put(col(YELLOW, "Закупка всего до " .. b.target .. ": " .. table.concat(parts, ", ")))
+    else
+      put(col(GREEN, "Все реагенты до " .. b.target .. " есть или в пути"))
+    end
+  elseif plan and plan.current then
+    put(sumLine(plan, T.MaterialRows(plan, true), "До " .. plan.prof.target))
+  else put(nil) end
+
+  -- 5. Details of the open game window, with fixed slots
+  begin("details")
+  local detail, warnings = {}, {}
+  local function warn(c, s) if s then warnings[#warnings + 1] = col(c, s) end end
+  if VP.lastError then warn(RED, "Последняя ошибка: " .. tostring(VP.lastError)) end
+  if VP.Bags and VP.Bags.full then
+    warn(RED, "Мало места в сумках: продай вещи от прокачки торговцу")
+  end
+
+  if plan then
+    local prof, P, A, C = plan.prof, VP.Planner, VP.Auction, VP.Craft
+    local ctx = T.Context(d, plan)
+    if ctx == "ah" then
+      local buy = UI.NextBuy(plan)
+      if buy then
+        local bought = A.bought[buy.id] or 0
+        detail[1] = col(HEAD, "Аукцион: ") .. col(YELLOW, P.ItemName(prof, buy.id))
+          .. col(bought > 0 and YELLOW or RED,
+            string.format(" | куплено %d из %d, осталось %d", bought, bought + buy.count, buy.count))
+        local same = A.itemID == buy.id
+        if same and A.results and A.results[1] then
+          local lot = A.results[1]
+          detail[2] = col(GREEN, string.format("Самый дешёвый лот: %d шт. за %s (%s/шт)",
+            lot.count, VP.Money(lot.buyout), VP.Money(lot.unit)))
+        elseif same and A.scanInfo and A.scanInfo.over then
+          local o = A.scanInfo.over
+          detail[2] = col(RED, string.format("Самый дешёвый лот дороже потолка: %d шт. за %s (%s/шт)",
+            o.lot.count, VP.Money(o.lot.buyout), VP.Money(o.unit)))
+          detail[3] = col(RED, "На " .. VP.Money(o.excess) .. " выше потолка (+" .. o.excessPercent .. "%)")
+          warn(YELLOW, "Поднять потолок до " .. math.min(o.needPercent, 1000) .. "%: ПКМ по кнопке -> Опции")
+        elseif same and A.waiting then
+          detail[2] = col(YELLOW, "Идёт поиск...")
+        else
+          detail[2] = col(GREY, "Подходящий лот пока не выбран")
+        end
+        if same and A.scanInfo and not A.scanInfo.over then
+          detail[3] = col(GREY, string.format("Пропущено лотов: дороже потолка %d, без выкупа %d",
+            A.scanInfo.expensive or 0, A.scanInfo.noBuyout or 0))
+        end
+        local cap, ref = A.Cap(prof, buy.id)
+        local pct = VP.InitDB().capPercent or 200
+        if ref then
+          detail[4] = "Цена Аукционатора: " .. VP.Money(ref) .. "/шт | Потолок (" .. pct .. "%): " .. VP.Money(cap) .. "/шт"
+        else
+          detail[4] = col(YELLOW, "Цены Аукционатора нет: покупка с подтверждением")
+        end
+        local extra = ""
+        if same and A.confirm then extra = " | " .. col(YELLOW, "Подтверди покупку ещё одним кликом")
+        elseif same and A.status and not (A.scanInfo and A.scanInfo.over) then
+          extra = " | " .. col(GREY, A.status)
+        end
+        detail[5] = "Потрачено на аукционе за сессию: " .. VP.Money(A.spent) .. extra
+      else
+        detail[1] = col(HEAD, "Аукцион: ") .. col(GREEN, "Для этого шага покупать больше ничего не нужно")
+        detail[5] = "Потрачено на аукционе за сессию: " .. VP.Money(A.spent)
+      end
+
+    elseif ctx == "craft" then
+      local spell, needed, extraId = C.TargetRecipe(plan)
+      local recipe = spell and prof.recipes[spell]
+      if recipe then
+        detail[1] = col(HEAD, "Изготовление: ") .. col(YELLOW, recipe.name .. (extraId and " (дополнительно)" or ""))
+        local found, avail, kind = tradeEntry(spell)
+        local live = ({ optimal = "orange", medium = "medium", easy = "easy", trivial = "trivial" })[kind or ""]
+        local can = found and avail or 0
+        needed = needed or 0
+        local n = math.min(can, needed)
+        detail[2] = col(can > 0 and GREEN or RED, "Можно сделать сейчас: " .. can)
+          .. col(needed > 0 and YELLOW or GREEN, " | нужно для шага: " .. needed)
+        detail[3] = col(n > 0 and YELLOW or GREY,
+          string.format("За этот клик: %d шт., навык станет ~%d", n, T.ExpectedSkill(plan, recipe, n, live)))
+        local bank = {}
+        local reserve = prof.reserve or {}
+        local fromBags
+        for _, rg in ipairs(recipe.reagents) do
+          local id = rg[1]
+          if (plan.bank[id] or 0) > 0 then
+            bank[#bank + 1] = P.ItemName(prof, id) .. ": в сумках " .. (plan.bags[id] or 0) .. ", в банке " .. plan.bank[id]
+          end
+          local have = math.max(0, (plan.bags[id] or 0) - (reserve[id] or 0))
+          local k = math.floor(have / rg[2])
+          if not fromBags or k < fromBags then fromBags = k end
+        end
+        if #bank > 0 then detail[4] = col(GREY, table.concat(bank, " | ")) end
+        if not found then
+          detail[5] = col(RED, (recipe.source == "design" and (recipe.designWhere or "Нужен эскиз"))
+            or "Рецепт не найден в окне профессии: выучи у тренера или проверь фильтры")
+          if (fromBags or 0) > 0 then
+            detail[5] = detail[5] .. col(GREY, " | В сумках материалов на " .. fromBags .. " шт.")
+          end
+        end
+      else
+        detail[1] = col(HEAD, "Изготовление: ") .. col(GREEN, "Сейчас крафтить нечего")
+      end
+
+    elseif ctx == "trainer" then
+      local idx, nextLabel = C.NextTrainerService(plan)
+      if idx then
+        local cost = VP.Safe(GetTrainerServiceCost, idx)
+        detail[1] = col(HEAD, "Тренер: ") .. col(YELLOW, "Следующее: " .. tostring(nextLabel)
+          .. ((type(cost) == "number" and cost > 0) and (" (" .. VP.Money(cost) .. ")") or ""))
+      else
+        detail[1] = col(HEAD, "Тренер: ") .. col(GREEN, "У этого тренера для текущего шага учить нечего")
+      end
+      local rest = {}
+      for _, r in ipairs(prof.ranks or {}) do
+        if plan.learned and r.max > (plan.maxRank or 0) and r.req < prof.target and r.name ~= nextLabel then
+          rest[#rest + 1] = col(YELLOW, "Ранг " .. r.name .. " - с навыка " .. tostring(r.req))
+        end
+      end
+      local seen = {}
+      for _, sp in ipairs(plan.steps or {}) do
+        for _, p in ipairs(sp.parts) do
+          local r = p.recipe
+          if p.crafts > 0 and not seen[p.spell] and r.name ~= nextLabel and not P.KnowsRecipe(prof, p.spell) then
+            seen[p.spell] = true
+            rest[#rest + 1] = col(YELLOW, r.name .. (r.source == "design" and " (эскиз)" or "")
+              .. " - с навыка " .. tostring(r.colours[1]))
+          end
+        end
+      end
+      for i = 1, 4 do
+        if i == 4 and #rest > 4 then
+          detail[i + 1] = col(GREY, "ещё предстоит выучить: " .. (#rest - 3) .. "...")
+        elseif rest[i] then
+          detail[i + 1] = rest[i]
+        end
+      end
+      if #rest == 0 then detail[2] = col(GREEN, "Других рецептов по маршруту учить не нужно") end
+
+    elseif ctx == "vendor" then
+      local list = plan.sellList or {}
+      if #list > 0 then
+        detail[1] = col(HEAD, "Продажа торговцу: ") .. col(GREEN,
+          "Всего: " .. tostring(plan.sellItems or 0) .. " шт., ~" .. VP.Money(plan.sellValue or 0))
+        for i = 1, 4 do
+          local e = list[i]
+          if i == 4 and #list > 4 then
+            detail[i + 1] = col(GREY, "... и ещё " .. (#list - 3))
+          elseif e then
+            detail[i + 1] = col(YELLOW, e.name .. " x" .. e.count .. " - " .. VP.Money(e.total))
+          end
+        end
+      else
+        detail[1] = col(HEAD, "Продажа торговцу: ") .. col(GREEN, "Нечего продавать из вещей от прокачки")
+      end
+
+    else
+      local parts = {}
+      for _, id in ipairs(idsOf(plan.mail)) do
+        parts[#parts + 1] = P.ItemName(prof, id) .. " x" .. plan.mail[id]
+      end
+      local transit = {}
+      for _, id in ipairs(idsOf(plan.transit)) do
+        local left = VP.Mail and VP.Mail.TransitRemaining and VP.Mail.TransitRemaining(id)
+        transit[#transit + 1] = P.ItemName(prof, id) .. " x" .. plan.transit[id]
+          .. (left and (" (ещё ~" .. VP.Mail.FormatRemaining(left) .. ")") or "")
+      end
+      detail[1] = col(HEAD, "Почта: ") .. ((plan.mailTotal or 0) > 0
+        and col(YELLOW, "На почте: " .. plan.mailTotal .. " шт. - " .. table.concat(parts, ", "))
+        or col(GREY, "-"))
+      detail[2] = col(HEAD, "Письма в пути: ") .. (#transit > 0 and col(YELLOW, table.concat(transit, ", ")) or col(GREY, "-"))
+      local design = d and d.designRecipe
+      if not design and plan.part and plan.part.recipe.design
+          and not P.KnowsRecipe(prof, plan.part.spell) then
+        design = plan.part.recipe
+      end
+      if design then
+        detail[3] = col(YELLOW, design.designVendor or design.designWhere or ("Нужен эскиз: " .. P.ItemName(prof, design.design)))
+      end
+      local milestone = UI.Milestone and UI.Milestone(plan)
+      if milestone then detail[4] = col(GREEN, milestone) end
+      if (VP.Sell.earned or 0) > 0 then
+        detail[5] = col(GREY, "Получено от продажи торговцу за сессию: ~" .. VP.Money(VP.Sell.earned))
+      end
+    end
+
+    if plan.bankCachedAt and time and time() - plan.bankCachedAt > 7 * 86400 then
+      warn(YELLOW, "банк: давно не открывали - открой банк, чтобы обновить данные")
+    elseif plan.current and not plan.bankCachedAt then
+      warn(YELLOW, "Банк ещё не сохранён: открой банк, чтобы аддон учёл его содержимое")
+    end
+    warn(YELLOW, UI.RankReminder(plan))
+    if ctx ~= "other" and ctx ~= "mail" and (plan.mailTotal or 0) > 0 then
+      warn(YELLOW, "На почте: " .. plan.mailTotal .. " шт. - забери письма")
+    end
+    if ctx ~= "other" and ctx ~= "mail" then
+      local design = d and d.designRecipe
+      if not design and plan.part and plan.part.recipe.design
+          and not P.KnowsRecipe(prof, plan.part.spell) then
+        design = plan.part.recipe
+      end
+      if design and design.designVendor then warn(YELLOW, design.designVendor) end
+    end
+    if d and d.space and plan.sellList and #plan.sellList > 0 then
+      local parts = {}
+      for _, e in ipairs(plan.sellList) do parts[#parts + 1] = e.name .. " x" .. e.count end
+      warn(YELLOW, "Иди к торговцу и продай: " .. table.concat(parts, ", "))
+    end
+  end
+  for i = 1, 5 do put(detail[i]) end
+
+  -- 6. Gold / spent
+  begin("money")
+  local gold, spent, estimate, enough
+  for _, l in ipairs(T.MoneyLines(plan)) do
+    local p = plain(l)
+    if p:find("Золото:", 1, true) == 1 then gold = l
+    elseif p:find("Потрачено на прокачку:", 1, true) == 1 then spent = l
+    elseif p:find("Ещё нужно", 1, true) == 1 then estimate = l
+    else enough = l end
+  end
+  put(gold); put(spent); put(estimate); put(enough)
+  if VP.Spend then
+    local t = VP.Spend.Totals()
+    put("Потрачено на покупки: " .. VP.MoneyFull(t.purchases) .. " | Потрачено на обучение: " .. VP.MoneyFull(t.training))
+    put("Получено от продаж: " .. VP.MoneyFull(t.sales) .. " | Итого на прокачку: " .. VP.MoneyFull(t.net))
+  else put(nil); put(nil) end
+
+  -- 7. Next actions
+  begin("next")
+  if plan and plan.next then
+    put(col(GREY, "Дальше (" .. plan.next.step.from .. "-" .. plan.next.step.to .. "): " .. recipesText(plan.next)))
+  elseif plan and plan.current then
+    put(col(GREY, "Дальше: это последний шаг до " .. plan.prof.target))
+  else put(nil) end
+  local nxt = d and d.nextActions
+  if nxt and #nxt > 0 then
+    local parts = {}
+    for i, s in ipairs(nxt) do parts[#parts + 1] = i .. ") " .. s end
+    put(col(HEAD, "Дальше: ") .. col(YELLOW, table.concat(parts, "  ")), 2)
+  else put(nil, 2) end
+
+  -- 8. Warnings
+  begin("warnings")
+  local warningSlots = 3
+  if #warnings == 0 then
+    put(col("|cff777777", "Предупреждения: -"), warningSlots)
+  else
+    for i = 1, warningSlots do
+      if i == warningSlots and #warnings > warningSlots then
+        local tail = " ... (ещё " .. (#warnings - warningSlots + 1) .. ", ПКМ по кнопке)"
+        local room = math.max(20, width - measure(tail))
+        local first = T.Wrap(warnings[i], 1, room, measure)[1] or ""
+        put(first .. col(GREY, tail))
+      else
+        put(warnings[i])
+      end
+    end
+  end
+  put(col(GREY, "ПКМ: окно. Перетащить: переместить."))
+  return lines
+end
+end
+
 -- Rendering -----------------------------------------------------------------
 
-local TIP_WIDTH = 500
+local TIP_WIDTH = 600
 local TIP_PAD = 10
 local TIP_MARGIN = 4
 
@@ -661,46 +1194,72 @@ function UI.RenderLauncherTooltip(initial)
   local btn = UI.button
   if not btn or not VP.IsActive() then return end
   local f = createTooltip()
-  local lines = T.Build(VP.decision, VP.plan)
-  local signature = table.concat(lines, "\n")
   local sw = screenSize()
   local width = math.min(TIP_WIDTH, math.max(100, sw - 2 * TIP_MARGIN))
+  local inner = width - 2 * TIP_PAD
+  if not f.measureFont then
+    f.measureFont = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.measureFont:SetWidth(0)
+    f.measureFont:Hide()
+  end
+  local cache = {}
+  local function measure(text)
+    if cache[text] then return cache[text] end
+    local m = f.measureFont
+    m:SetText(text)
+    local w = m:GetStringWidth()
+    if type(w) ~= "number" or w <= 0 then w = T.EstimateWidth(text) end
+    cache[text] = w
+    return w
+  end
+
+  local lines = T.BuildStable(VP.decision, VP.plan, inner, measure)
+  local key = T.StepKey(VP.plan)
+  -- Never shrink between recent states: a different step can only enlarge the tooltip.
+  local count = math.max(#lines, f.stableCount or 0)
+  if not initial and f.stableKey == key and f.stableCount then
+    count = f.stableCount
+  end
+  local signature = key .. "\n" .. count .. "\n" .. table.concat(lines, "\n")
 
   if initial or signature ~= btn.tooltipSignature or f.tipWidth ~= width then
     btn.tooltipSignature = signature
     f.tipWidth = width
     f:SetWidth(width)
-    local inner = width - 2 * TIP_PAD
-    local y = TIP_PAD
+    f.stableKey = key
+    f.stableCount = count
+    f.sections = lines.sections
     f.lines = {}
-    for i, l in ipairs(lines) do
+    for i = 1, count do
       local fs = f.fontStrings[i]
       if not fs then
         fs = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         fs:SetJustifyH("LEFT")
         fs:SetJustifyV("TOP")
+        if fs.SetWordWrap then fs:SetWordWrap(false) end
         f.fontStrings[i] = fs
       end
-      local text = VP.Clean(l)
+      if not f.lineHeight then
+        local size
+        if fs.GetFont then
+          local _, fontSize = fs:GetFont()
+          size = tonumber(fontSize)
+        end
+        f.lineHeight = math.max(14, math.ceil((size or 10) + 3))
+      end
+      local text = VP.Clean(lines[i] or " ")
       fs:SetWidth(inner)
       fs:SetText(text)
       fs:SetTextColor(1, 1, 1)
-      local h = fs:GetStringHeight()
-      if type(h) ~= "number" or h <= 0 then
-        local plain = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-        local count = #(plain:gsub("[\128-\191]", ""))
-        h = math.max(1, math.ceil(count * 6 / inner)) * 12
-      end
-      fs:ClearAllPoints()
-      fs:SetPoint("TOPLEFT", f, "TOPLEFT", TIP_PAD, -y)
-      fs:Show()
-      y = y + h + 2
       f.lines[i] = text
+      fs:ClearAllPoints()
+      fs:SetPoint("TOPLEFT", f, "TOPLEFT", TIP_PAD, -(TIP_PAD + (i - 1) * f.lineHeight))
+      fs:Show()
     end
-    for i = #lines + 1, #f.fontStrings do
+    for i = count + 1, #f.fontStrings do
       f.fontStrings[i]:Hide()
     end
-    f.contentHeight = y - 2 + TIP_PAD
+    f.contentHeight = TIP_PAD * 2 + count * f.lineHeight - 2
     f:SetHeight(f.contentHeight)
     f.fullText = table.concat(f.lines, "\n")
   end

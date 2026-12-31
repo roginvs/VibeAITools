@@ -7,7 +7,7 @@ local VP = {}
 _G.VibeProf = VP
 
 VP.name = ADDON_NAME
-VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.6.1"
+VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.6.2"
 VP.professions = {}   -- data modules register here (Data_JC.lua, later others)
 VP.profOrder = {}
 
@@ -76,6 +76,7 @@ local defaults = {
   spent = nil,      -- { purchases, training, sales, steps }
   bulk = nil,       -- { on, target, auth, budget, spent, base }
   sellAH = true,    -- sell surplus on the auction house when it pays clearly more
+  autoBags = true,  -- move profession items into the bag holding the profession tool
 }
 
 VP.SCHEMA = 2
@@ -139,6 +140,9 @@ function VP.ValidateDB(d)
     end
   end
 
+  section("autoBags", function()
+    if type(d.autoBags) ~= "boolean" then d.autoBags = defaults.autoBags end
+  end)
   section("capPercent", function()
     local n = tonumber(d.capPercent)
     if not n then d.capPercent = defaults.capPercent

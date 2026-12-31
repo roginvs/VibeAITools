@@ -349,7 +349,7 @@ function M.OnSystemMessage(msg)
   for _, pat in ipairs(patterns) do
     local won = msg:match(pat)
     if won then
-      local linkId = tonumber(msg:match("item:(%d+)"))
+      local linkId = tonumber((msg:match("item:(%d+)")))
       for i, p in ipairs(d.mailPending) do
         if linkId == p.id or won == p.name or (p.name and msg:find(p.name, 1, true)) then
           confirm(i)
@@ -452,7 +452,7 @@ function M.ReadInbox()
       local name, _, count = VP.Safe(GetInboxItem, i, a)
       if name then
         local link = VP.Safe(GetInboxItemLink, i, a)
-        local id = type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+        local id = type(link) == "string" and tonumber((link:match("item:(%d+)"))) or nil
         if not id and prof then
           for itemId, ru in pairs(prof.items or {}) do
             if ru == name then id = itemId; break end
@@ -645,13 +645,104 @@ end
 
 local openFrame
 
+local function addCollected(items, order, name, n)
+  name = tostring(name or "предмет")
+  if not items[name] then
+    items[name] = 0
+    order[#order + 1] = name
+  end
+  items[name] = items[name] + (tonumber(n) or 1)
+end
+
+local function collectedText(items, order, money)
+  local parts = {}
+  for _, name in ipairs(order) do
+    parts[#parts + 1] = name .. " x" .. tostring(items[name])
+  end
+  if money and money > 0 then parts[#parts + 1] = VP.Money(money) end
+  return table.concat(parts, ", ")
+end
+
+local function auctionMail(h)
+  local subject = tostring(h.subject or "")
+  local sender = tostring(h.sender or "")
+  if sender == "Аукционный дом" or sender == "Auction House" then return true end
+  for _, key in ipairs({ "AUCTION_WON_MAIL_SUBJECT", "AUCTION_SOLD_MAIL_SUBJECT",
+    "AUCTION_EXPIRED_MAIL_SUBJECT", "AUCTION_REMOVED_MAIL_SUBJECT", "AUCTION_OUTBID_MAIL_SUBJECT" }) do
+    local fmt = _G[key]
+    if type(fmt) == "string" then
+      local prefix = fmt:match("^(.-)%%")
+      if prefix and prefix ~= "" and subject:sub(1, #prefix) == prefix then return true end
+    end
+  end
+  return subject:find("Аукцион", 1, true) == 1 or subject:find("Auction", 1, true) == 1
+end
+
+local function flushMailLog(st)
+  local log = st.mailLog
+  if not log then return end
+  st.mailLog = nil
+  st.logged = (st.logged or 0) + 1
+  VP.Print("письмо " .. tostring(st.logged) .. "/" .. tostring(st.total) .. " - "
+    .. (log.auction and "Аукцион: " or "")
+    .. collectedText(log.items, log.order, log.money))
+end
+
+local function reportSkipped(st)
+  if not M.IsOpen() then return end
+  st.skipped = st.skipped or {}
+  local shown = tonumber((VP.Safe(GetInboxNumItems))) or 0
+  for i = 1, shown do
+    local h = header(i)
+    if (h.cod > 0 or h.gm) and not st.skipped[i]
+        and (h.money > 0 or #attachments(i) > 0) then
+      st.skipped[i] = true
+      VP.Print("письмо - пропущено (" .. (h.cod > 0 and "COD" or "GM") .. ")"
+        .. (h.subject and h.subject ~= "" and (": " .. tostring(h.subject)) or ""))
+    end
+  end
+end
+
+local function confirmMailLog(st, p)
+  if not st.mailLog or st.mailLog.index ~= p.mail then
+    flushMailLog(st)
+    st.mailLog = { index = p.mail, auction = p.auction, items = {}, order = {}, money = 0 }
+  end
+  local log = st.mailLog
+  if p.kind == "money" then
+    local money = tonumber(p.money) or 0
+    log.money = log.money + money
+    st.gotMoney = (st.gotMoney or 0) + money
+  else
+    addCollected(log.items, log.order, p.name, p.count)
+    st.gotItems = st.gotItems or {}
+    st.gotOrder = st.gotOrder or {}
+    addCollected(st.gotItems, st.gotOrder, p.name, p.count)
+  end
+  if not collectible(p.mail) then flushMailLog(st) end
+end
+
 local function stopOpenAll(reason, message)
   local st = M.openAll
   if not st then return end
+  if st.pending and M.IsOpen() then
+    local p = st.pending
+    local stillThere
+    if p.kind == "money" then stillThere = header(p.mail).money > 0
+    else stillThere = VP.Safe(GetInboxItem, p.mail, p.attach) ~= nil end
+    if not stillThere then confirmMailLog(st, p) end
+    st.pending = nil
+  end
+  flushMailLog(st)
   st.running = false
   M.openAll = nil
   if openFrame then openFrame:Hide() end
   M.openAllLast = { reason = reason, done = st.done, total = st.total }
+  if st.gotOrder or (st.gotMoney or 0) > 0 or reason == "done" then
+    local items = collectedText(st.gotItems or {}, st.gotOrder or {}, 0)
+    local money = (st.gotMoney or 0) > 0 and VP.Money(st.gotMoney) or "0м"
+    VP.Print("Итого получено с почты: " .. (items ~= "" and (items .. "; ") or "") .. "деньги " .. money)
+  end
   if message then
     VP.Print(message)
     if VP.UI and VP.UI.ShowHint then VP.UI.ShowHint(message) end
@@ -716,8 +807,10 @@ function M.OpenAllStep()
       schedule(M.OPENALL_DELAY)
       return
     end
+    local confirmed = st.pending
     st.pending = nil
     st.pendingAge = 0
+    confirmMailLog(st, confirmed)
     local shownNow = tonumber((VP.Safe(GetInboxNumItems))) or 0
     local leftNow, hiddenNow = 0, 0
     do
@@ -734,29 +827,33 @@ function M.OpenAllStep()
   total = tonumber(total) or shown
 
   -- Process from the end so removed mails do not shift earlier indices.
+  reportSkipped(st)
   for i = shown, 1, -1 do
     local h, att = collectible(i)
     if h then
+      if st.mailLog and st.mailLog.index ~= i then flushMailLog(st) end
       if #att > 0 then
         if M.bagsFull then
           -- Money can still be taken when bags are full.
           if h.money > 0 then
             TakeInboxMoney(i)
-            st.pending = { mail = i, kind = "money" }
+            st.pending = { mail = i, kind = "money", money = h.money, auction = auctionMail(h) }
             schedule(M.OPENALL_DELAY)
             return
           end
         else
           local a = att[#att]
+          local name, _, itemCount = VP.Safe(GetInboxItem, i, a)
           TakeInboxItem(i, a)
-          st.pending = { mail = i, kind = "item", attach = a }
+          st.pending = { mail = i, kind = "item", attach = a, name = name,
+            count = tonumber(itemCount) or 1, auction = auctionMail(h) }
           st.takenMails[i] = true
           schedule(M.OPENALL_DELAY)
           return
         end
       elseif h.money > 0 then
         TakeInboxMoney(i)
-        st.pending = { mail = i, kind = "money" }
+        st.pending = { mail = i, kind = "money", money = h.money, auction = auctionMail(h) }
         schedule(M.OPENALL_DELAY)
         return
       end
@@ -797,12 +894,15 @@ function M.OpenAllStep()
   stopOpenAll("done", "Почта забрана: " .. tostring(st.done) .. " из " .. tostring(st.total) .. ". Закрой почтовый ящик и нажми ЛКМ по VibeProf для следующего шага.")
 end
 
--- Hardware click at the mailbox. Second click cancels.
+-- Hardware click at the mailbox. Repeated clicks only show progress.
 function M.ToggleOpenAll()
   if M.OpenAllRunning() then
     local st = M.openAll
-    local done, total = st.done, st.total
-    stopOpenAll("cancel", "Забирание почты остановлено: " .. done .. "/" .. total .. ". Нажми ЛКМ у почтового ящика, чтобы продолжить забирать письма.")
+    local msg = "Забираю почту: " .. tostring(st.done) .. "/" .. tostring(st.total) .. ", подожди"
+    if VP.UI then
+      if VP.UI.ShowHint then VP.UI.ShowHint(msg) end
+      if VP.UI.UpdateLauncher then VP.UI.UpdateLauncher(VP.decision, VP.plan) end
+    end
     return nil
   end
   if not VP.IsActive() then return nil end

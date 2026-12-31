@@ -109,10 +109,10 @@ end
 
 function UI.FindDesign(id)
   for bag = 0, (NUM_BAG_SLOTS or 4) do
-    local slots = tonumber(VP.Safe(GetContainerNumSlots, bag)) or 0
+    local slots = tonumber((VP.Safe(GetContainerNumSlots, bag))) or 0
     for slot = 1, slots do
       local link = VP.Safe(GetContainerItemLink, bag, slot)
-      local found = type(link) == "string" and tonumber(link:match("item:(%d+)"))
+      local found = type(link) == "string" and tonumber((link:match("item:(%d+)")))
       if found == id then
         local _, _, locked = VP.Safe(GetContainerItemInfo, bag, slot)
         if not locked then return bag, slot end
@@ -186,7 +186,7 @@ local function designDecision(d, plan, spell, recipe)
 end
 
 local function questInLog(title)
-  local n = tonumber(VP.Safe(GetNumQuestLogEntries)) or 0
+  local n = tonumber((VP.Safe(GetNumQuestLogEntries))) or 0
   for i = 1, n do
     local name, _, _, _, isHeader = VP.Safe(GetQuestLogTitle, i)
     if name == title and not isHeader then return true, complete end
@@ -664,7 +664,7 @@ function UI.MailDecision(d, plan)
     if M.OpenAllRunning and M.OpenAllRunning() then
       local done, total = M.OpenAllProgress()
       local text = "Забираю почту: " .. tostring(done) .. "/" .. tostring(total)
-      return { click = "mail", label = text .. ". ЛКМ: остановить", todo = text .. "." }
+      return { click = "mail", label = text .. ", подожди", todo = text .. "." }
     end
     local n, hidden = M.OpenAllCount and M.OpenAllCount() or 0, 0
     if M.OpenAllCount then n, hidden = M.OpenAllCount() end
@@ -1134,6 +1134,10 @@ function VP.Refresh()
   d = UI.MarkOpenJC(d, plan)
   d = UI.SpaceDecision(d, plan)
   d.nextActions = UI.NextActions(d, plan)
+  -- Only idle states: never replace buying, crafting, training, mail or selling.
+  if VP.Bags and VP.Bags.CanOrganizeOnClick(d) then
+    d.organize = true
+  end
   VP.decision = d
   UI.WatchDesignLock(d)
   UI.UpdateLauncher(d, plan)
@@ -1215,7 +1219,7 @@ local function auctionInstruction(d, plan)
   return "Нажми ЛКМ: найди на аукционе " .. item .. ", чтобы купить"
 end
 
-function UI.Instruction(d, plan)
+local function baseInstruction(d, plan)
   local paused = UI.PausedInstruction()
   if paused then return paused end
   if not plan then return "Введи /reload, чтобы перезагрузить VibeProf и построить план ювелирного дела" end
@@ -1240,7 +1244,7 @@ function UI.Instruction(d, plan)
   if d.click == "mail" then
     if VP.Mail and VP.Mail.OpenAllRunning and VP.Mail.OpenAllRunning() then
       local done, total = VP.Mail.OpenAllProgress()
-      return "Дождись, пока заберётся почта (" .. tostring(done) .. "/" .. tostring(total) .. "), или нажми ЛКМ, чтобы остановить"
+      return "Забираю почту: " .. tostring(done) .. "/" .. tostring(total) .. ", подожди"
     end
     local n, hidden = 0, 0
     if VP.Mail and VP.Mail.OpenAllCount then n, hidden = VP.Mail.OpenAllCount() end
@@ -1328,6 +1332,14 @@ function UI.Instruction(d, plan)
   return "Открой окно ювелирного дела: проверь навык " .. tostring(plan.skill or 0) .. " и выбери следующий рецепт"
 end
 
+function UI.Instruction(d, plan)
+  local text = baseInstruction(d, plan)
+  if d and d.organize and plan and not UI.PausedInstruction() and VP.Bags and VP.Bags.Enabled() then
+    return text .. " | ЛКМ: разложить ювелирку в сумку с набором"
+  end
+  return text
+end
+
 function UI.ShowHint(text)
   text = VP.Clean(text or "VibeProf")
   if not UI.hint then
@@ -1379,7 +1391,26 @@ local function staleSearch(d)
   return true
 end
 
-function UI.Perform(d)
+local performAction
+function UI.Perform(...)
+  local d = ...
+  if VP.Bags and VP.IsActive and VP.IsActive() then
+    if d and (d.click == "window") and VP.Bags.CanOrganizeOnClick(d) then
+      local plan = VP.plan
+      local message = plan and UI.Instruction(d, plan) or "Раскладываю ювелирку"
+      message = message:gsub(" | ЛКМ: разложить ювелирку в сумку с набором$", "")
+      VP.Bags.OnClick(d)
+      UI.ShowHint(message)
+      VP.RequestUpdate()
+      return
+    end
+    -- Give other launcher actions time to finish using the current bag slots.
+    if d and d.click ~= "window" then VP.Bags.Pause(1) end
+  end
+  return performAction(d)
+end
+
+performAction = function(d)
   if not VP.IsActive() then
     local paused = UI.PausedInstruction()
     if paused then UI.ShowHint(paused) end
@@ -1721,6 +1752,10 @@ function UI.UpdateSecure(d, plan)
 end
 
 function UI.WaitState(d)
+  if VP.Mail and VP.Mail.OpenAllRunning and VP.Mail.OpenAllRunning() then
+    local done, total = VP.Mail.OpenAllProgress()
+    return { left = tostring(done) .. "/" .. tostring(total), why = "забираю почту" }
+  end
   local wait = VP.Auction and VP.Auction.WaitState and VP.Auction.WaitState()
   if wait then return wait end
   if d and d.designLocked then
@@ -1905,7 +1940,7 @@ local function stepName(sp)
   return table.concat(names, " + ")
 end
 
-UI.PANEL_H = 318
+UI.PANEL_H = 368
 local CONTENT_W = 636
 local COLS = {
   { title = "Материал", x = 0,   w = 280, align = "LEFT" },
@@ -2183,6 +2218,9 @@ function UI.UpdateWindow(d, plan)
     end
   end
   if plan.current and #plan.current.step.options > 1 then f.alt:Show() else f.alt:Hide() end
+  if f.mailStop then
+    if VP.Mail and VP.Mail.OpenAllRunning() then f.mailStop:Show() else f.mailStop:Hide() end
+  end
 end
 
 function UI.ShowWindow()
@@ -2618,10 +2656,41 @@ function UI.CreateOptions(f)
   local sellPreview = label(box, "", 4, -202, 624)
   f.sellPreview = sellPreview
 
+  -- Сумки
+  sectionTitle(box, "Сумки", 4, -244)
+  local bagToggle = makeButton(box, "Складывать ювелирку в сумку с набором ювелира: вкл", 440, BH)
+  bagToggle:SetPoint("TOPLEFT", box, "TOPLEFT", 4, -262)
+  bagToggle:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    if VP.Bags then VP.Bags.SetEnabled(not VP.Bags.Enabled()) end
+    VP.Refresh()
+  end)
+  f.bagToggle = bagToggle
+  tip(bagToggle, "Сумки", "Автоматически перекладывать материалы, изделия и эскизы ювелирного дела в сумку, где лежит Набор ювелира.")
+  local bagNow = makeButton(box, "Разложить сейчас", 180, BH)
+  bagNow:SetPoint("LEFT", bagToggle, "RIGHT", 6, 0)
+  bagNow:SetScript("OnClick", function()
+    if not VP.Bags then return end
+    local started = VP.Bags.Start(true)
+    if started then
+      local moves, info = VP.Bags.Plan()
+      if #moves > 0 then
+        UI.ShowHint("Раскладываю ювелирку в сумку с набором ювелира")
+      elseif info and info.reason == "no kit" then
+        UI.ShowHint("В сумках нет предмета Набор ювелира")
+      elseif not (info and info.full) then
+        UI.ShowHint("Нечего перекладывать: вся ювелирка уже в нужной сумке")
+      end
+    end
+    VP.Refresh()
+  end)
+  f.bagNow = bagNow
+  tip(bagNow, "Разложить сейчас", "Переложить ювелирку в сумку с набором ювелира, даже если автоматическое перекладывание выключено.")
+
   -- Сервис
-  sectionTitle(box, "Сервис", 4, -244)
+  sectionTitle(box, "Сервис", 4, -294)
   local corner = makeButton(box, "Вернуть кнопку в угол", 170, BH)
-  corner:SetPoint("TOPLEFT", box, "TOPLEFT", 4, -262)
+  corner:SetPoint("TOPLEFT", box, "TOPLEFT", 4, -312)
   corner:SetScript("OnClick", function()
     if not optionsAllowed() then return end
     VP.ReturnButton()
@@ -2677,6 +2746,21 @@ function UI.CreateOptions(f)
   alt:SetPoint("LEFT", act, "RIGHT", 6, 0)
   alt:SetSize(140, BH)
   tip(alt, "Другой рецепт", "Выбрать другой вариант рецепта для текущего шага.")
+  local mailStop = makeButton(box, "Стоп", 100, BH)
+  mailStop:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -10, 10)
+  mailStop:SetScript("OnClick", function()
+    local M = VP.Mail
+    if M and M.OpenAllRunning() then
+      local done, total = M.OpenAllProgress()
+      M.StopOpenAll("cancel", "Забирание почты остановлено: " .. tostring(done) .. "/" .. tostring(total)
+        .. ". Нажми ЛКМ у почтового ящика, чтобы продолжить забирать письма.")
+    end
+    mailStop:Hide()
+    if VP.IsActive() then VP.Refresh() end
+  end)
+  mailStop:Hide()
+  f.mailStop = mailStop
+  tip(mailStop, "Стоп", "Остановить сбор почты. Закрытие почтового ящика тоже останавливает сбор.")
   if f.rebuy then
     -- moved into Покупки
   end
@@ -2793,6 +2877,9 @@ function UI.RefreshSections()
     local vtext = join(vendor, function(st) return st.where ~= "keep" end)
     local atext = join(ah, function() return true end)
     f.sellPreview:SetText("На аукцион: " .. atext .. "\nТорговцу: " .. vtext)
+  end
+  if f.bagToggle and VP.Bags then
+    f.bagToggle:SetText("Складывать ювелирку в сумку с набором ювелира: " .. (VP.Bags.Enabled() and "вкл" or "выкл"))
   end
   if f.bulkReauth then
     if VP.Planner.BulkOn() then f.bulkReauth:Show() else f.bulkReauth:Hide() end
