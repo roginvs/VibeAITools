@@ -282,7 +282,7 @@ function T.Build(d, plan)
       local cap, ref = A.Cap(prof, buy.id)
       local pct = VP.InitDB().capPercent or 200
       if ref then
-        add("Цена Аукционатора: " .. VP.Money(ref) .. "/шт")
+        add((A.ReferenceText and A.ReferenceText(prof, buy.id)) or ("Цена Аукционатора: " .. VP.Money(ref) .. "/шт"))
         add("Потолок (" .. pct .. "%): " .. VP.Money(cap) .. "/шт")
       else
         add(col(YELLOW, "Цены Аукционатора нет: покупка с подтверждением"))
@@ -851,7 +851,8 @@ function T.BuildStable(d, plan, width, measure)
         local cap, ref = A.Cap(prof, buy.id)
         local pct = VP.InitDB().capPercent or 200
         if ref then
-          detail[4] = "Цена Аукционатора: " .. VP.Money(ref) .. "/шт | Потолок (" .. pct .. "%): " .. VP.Money(cap) .. "/шт"
+          detail[4] = ((A.ReferenceText and A.ReferenceText(prof, buy.id)) or ("Цена Аукционатора: " .. VP.Money(ref) .. "/шт"))
+            .. " | Потолок (" .. pct .. "%): " .. VP.Money(cap) .. "/шт"
         else
           detail[4] = col(YELLOW, "Цены Аукционатора нет: покупка с подтверждением")
         end

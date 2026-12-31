@@ -62,14 +62,8 @@ local function confirmLast()
 end
 
 A.Buy(VP.professions.jc, 20)
-check(#MOCK.bids == 0 and popup and popup.which == "VIBEPROF_CONFIRM_PURCHASE", "expensive lots ask once")
-check(popup and popup.text:find("Итого за всё нужное", 1, true) ~= nil, "popup shows total for remaining need: " .. tostring(popup and popup.text))
+check(#MOCK.bids == 1 and not popup, "lots within the cap buy without a price popup: bids " .. #MOCK.bids .. " popups " .. popups)
 local shown = popups
-for i = 1, 5 do A.Buy(VP.professions.jc, 20) end
-check(#MOCK.bids == 0 and popups == shown, "spam clicks do not confirm or reopen the popup: bids " .. #MOCK.bids .. " popups " .. popups)
-StaticPopupDialogs["VIBEPROF_CONFIRM_PURCHASE"].OnAccept()
-popup = nil
-check(#MOCK.bids == 1, "popup button buys one lot: " .. #MOCK.bids)
 confirmLast()
 
 local btn = UI.button

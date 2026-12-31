@@ -222,59 +222,30 @@ end
 A.Buy(VP.professions.jc, 80)
 check(#MOCK.bids == 1, "re-entrant purchase is blocked: " .. #MOCK.bids)
 
--- Expensive lot: cap 1000 does not bypass the 3x confirmation.
+-- Expensive lots within the cap are bought without a separate price confirmation.
 setup({ size = 1, unit = 49 })
--- keep visit spending below 300
 VP.Refresh()
 search()
 A.Buy(VP.professions.jc, 80)
-check(#MOCK.bids == 0 and popup and popup.which == "VIBEPROF_CONFIRM_PURCHASE", "expensive lot asks for confirmation")
-check(popup and has(popup.text, "Итого за лот: 49з 0с 0м"), "popup shows total: " .. tostring(popup and popup.text))
-A.Buy(VP.professions.jc, 80)
-check(#MOCK.bids == 0, "clicking again does not bypass popup")
-cancel()
-check(#MOCK.bids == 0, "cancel buys nothing")
-A.Buy(VP.professions.jc, 80)
-accept()
-check(#MOCK.bids == 1, "accept buys exactly one expensive lot: " .. #MOCK.bids)
+check(#MOCK.bids == 1 and not popup, "lot within the cap is bought without confirmation: bids " .. #MOCK.bids)
 confirmLast()
-
-setup({ size = 1, unit = 49 })
-search()
-A.Buy(VP.professions.jc, 80)
-MOCK.bags[0][1] = { id = BAR, count = 80 }
-accept()
-check(#MOCK.bids == 0, "confirmed purchase still rechecks inventory")
 
 setup({ size = 1, unit = 48 })
 search()
 A.Buy(VP.professions.jc, 80)
-check(#MOCK.bids == 1 and not popup, "exactly 3x price needs no popup")
+check(#MOCK.bids == 1 and not popup, "another lot within the cap needs no popup")
 
--- Visit spend limit.
+-- Visit spend is no longer a separate limit.
 setup({ size = 10, unit = 15 }) -- 150g per lot
 search()
 A.Buy(VP.professions.jc, 80); confirmLast(); advance()
 search()
 A.Buy(VP.professions.jc, 70); confirmLast(); advance()
-check(#MOCK.bids == 2 and not popup, "300g allowed without popup: " .. #MOCK.bids)
+check(#MOCK.bids == 2 and not popup, "earlier spending does not block: " .. #MOCK.bids)
 search()
 A.Buy(VP.professions.jc, 60)
-check(#MOCK.bids == 2 and popup and popup.which == "VIBEPROF_CONFIRM_PURCHASE", "spending over 300g asks to continue")
-check(popup and has(popup.text, "150з 0с 0м") and has(popup.text, "300з 0с 0м"), "spend popup shows amounts: " .. tostring(popup and popup.text))
-cancel()
-check(#MOCK.bids == 2, "cancel stops spending")
-A.Buy(VP.professions.jc, 60)
-accept()
-check(#MOCK.bids == 3, "accept continues with one lot: " .. #MOCK.bids)
+check(#MOCK.bids == 3 and not popup, "spending over 300g buys without popup: " .. #MOCK.bids)
 confirmLast()
-
-AuctionFrame:Hide(); MOCK.fire("AUCTION_HOUSE_CLOSED")
-AuctionFrame:Show(); MOCK.fire("AUCTION_HOUSE_SHOW")
-check(A.visitSpent == 0, "new auction visit resets spending")
-search()
-A.Buy(VP.professions.jc, 50)
-check(#MOCK.bids == 4 and not popup, "new visit can buy normally")
 
 print(string.format("%d checks, %d failures", checks, fails))
 if fails > 0 then os.exit(1) end

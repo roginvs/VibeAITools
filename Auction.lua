@@ -66,19 +66,114 @@ function A.RelevantBatch(itemID, itemName)
 end
 
 -- Reference price per unit (copper) and cap.
-function A.Cap(prof, itemID)
-  local ref = VP.Planner.Price(prof, itemID)
+-- The Auctionator price is its latest scan minimum, which random ultra-cheap
+-- lots can pull down. Use the median of Auctionator's stored scan samples,
+-- and the current scan's market price, whichever is higher.
+A.market = {} -- [itemID] = { lots = {...}, needed = n }
+
+local function median(values)
+  if #values == 0 then return nil end
+  table.sort(values)
+  local n = #values
+  if n % 2 == 1 then return values[(n + 1) / 2] end
+  return (values[n / 2] + values[n / 2 + 1]) / 2
+end
+
+local function realmKeys()
+  local realm = VP.Safe(GetRealmName) or ""
+  local faction = VP.Safe(UnitFactionGroup, "player") or ""
+  return { realm .. "_" .. faction, realm }
+end
+
+-- Median of Auctionator mean-price samples (up to 15 recent full scans).
+function A.HistoryMedian(prof, itemID)
+  local db = _G.AUCTIONATOR_MEAN_PRICE_DATABASE
+  if type(db) ~= "table" then return nil, 0 end
+  local name = VP.Planner.ItemName(prof, itemID)
+  local samples
+  for _, k in ipairs(realmKeys()) do
+    local t = db[k]
+    if type(t) == "table" and type(t[name]) == "table" then samples = t[name]; break end
+  end
+  if not samples then
+    for _, t in pairs(db) do
+      if type(t) == "table" and type(t[name]) == "table" then samples = t[name]; break end
+    end
+  end
+  if not samples then return nil, 0 end
+  local values = {}
+  for _, v in ipairs(samples) do
+    v = tonumber(v)
+    if v and v > 0 then values[#values + 1] = v end
+  end
+  return median(values), #values
+end
+
+-- Unit price at which the needed quantity (or 25% of listed quantity) can be bought.
+function A.ScanMarket(itemID, needed)
+  local m = A.market[itemID]
+  if not m or #m.lots == 0 then return nil end
+  local lots = {}
+  local total = 0
+  for _, lot in ipairs(m.lots) do
+    if lot.unit and lot.unit > 0 and lot.count > 0 then
+      lots[#lots + 1] = lot
+      total = total + lot.count
+    end
+  end
+  if #lots == 0 then return nil end
+  table.sort(lots, function(a, b) return a.unit < b.unit end)
+  -- Quantity-weighted 25th percentile: cheap outliers below a quarter of the
+  -- listed quantity do not set the reference, and expensive lots above it do not either.
+  local target = math.ceil(total * 0.25)
+  if target < 1 then target = 1 end
+  local seen = 0
+  for _, lot in ipairs(lots) do
+    seen = seen + lot.count
+    if seen >= target then return lot.unit end
+  end
+  return lots[#lots].unit
+end
+
+function A.Reference(prof, itemID, needed)
+  local current = VP.Planner.Price(prof, itemID)
+  local hist, n = A.HistoryMedian(prof, itemID)
+  local robust = hist or current
+  local market = A.ScanMarket(itemID, needed)
+  local ref, source, days = robust, hist and "history" or "current", n
+  if market and (not ref or market > ref) then
+    ref, source = market, "scan"
+  end
+  return ref, source, days, current
+end
+
+function A.Cap(prof, itemID, needed)
+  local ref, source, days = A.Reference(prof, itemID, needed)
   if not ref then return nil, nil end
   local pct = VP.InitDB().capPercent or 200
-  return ref * pct / 100, ref
+  return ref * pct / 100, ref, source, days
+end
+
+function A.ReferenceText(prof, itemID)
+  local ref, source, days = A.Reference(prof, itemID)
+  if not ref then return nil end
+  local src
+  if source == "history" then
+    src = "медиана по " .. tostring(days) .. " " .. VP.Plural(days, "скану", "сканам", "сканам") .. " Аукционатора"
+  elseif source == "scan" then
+    src = "по текущему поиску"
+  else
+    src = "цена Аукционатора"
+  end
+  return "обычная цена ~" .. VP.Money(ref) .. " (" .. src .. ")"
 end
 
 -- Scan current auction list for itemID. Returns sorted list of valid lots and skipped info.
 function A.Scan(prof, itemID, needed)
   local name = VP.Planner.ItemName(prof, itemID)
-  local cap = A.Cap(prof, itemID)
   local lots, skippedExpensive, skippedNoBuyout = {}, 0, 0
   local cheapestOver = nil
+  local matched, overLots = {}, {}
   local n = VP.Safe(GetNumAuctionItems, "list") or 0
   for i = 1, n do
     local lot = lotFromIndex(i)
@@ -86,12 +181,29 @@ function A.Scan(prof, itemID, needed)
       lot.unit = lot.buyout / lot.count
       if lot.buyout <= 0 then
         skippedNoBuyout = skippedNoBuyout + 1
-      elseif cap and lot.unit > cap then
-        skippedExpensive = skippedExpensive + 1
-        if not cheapestOver or lot.unit < cheapestOver.unit then cheapestOver = lot end
       else
-        table.insert(lots, lot)
+        matched[#matched + 1] = lot
       end
+    end
+  end
+  if A.marketFor ~= itemID or not A.market[itemID] then
+    A.marketFor = itemID
+    A.market[itemID] = { lots = {}, needed = needed }
+  end
+  local store = A.market[itemID]
+  store.needed = needed or store.needed
+  if not A.scanAccum then store.lots = {} end
+  for _, lot in ipairs(matched) do
+    store.lots[#store.lots + 1] = { unit = lot.unit, count = lot.count }
+  end
+  local cap = A.Cap(prof, itemID, needed)
+  for _, lot in ipairs(matched) do
+    if cap and lot.unit > cap then
+      skippedExpensive = skippedExpensive + 1
+      overLots[#overLots + 1] = lot
+      if not cheapestOver or lot.unit < cheapestOver.unit then cheapestOver = lot end
+    else
+      table.insert(lots, lot)
     end
   end
   table.sort(lots, function(a, b)
@@ -114,7 +226,7 @@ function A.Scan(prof, itemID, needed)
       needPercent = ref and math.max(100, math.ceil(cheapestOver.unit / ref * 100 - 1e-6)) or 1000,
     }
   end
-  return lots, { expensive = skippedExpensive, noBuyout = skippedNoBuyout, cap = cap, over = over }
+  return lots, { expensive = skippedExpensive, noBuyout = skippedNoBuyout, cap = cap, over = over, overLots = overLots }
 end
 
 -- Start a search for itemID (call only from a click handler).
@@ -200,6 +312,9 @@ function A.Search(prof, itemID)
   A.confirm = nil
   A.scanInfo = nil
   A.collected = {}
+  A.collectedOver = {}
+  A.marketFor = nil
+  A.scanAccum = nil
   A.skippedExpensive = 0
   A.skippedNoBuyout = 0
   A.cheapestOver = nil
@@ -395,6 +510,25 @@ end
 
 local function finishScan(prof, needed)
   local lots = A.collected or {}
+  -- The market reference is known only after all scanned pages are collected.
+  -- Restore lots skipped as expensive if they are within the final cap.
+  local cap = A.Cap(prof, A.itemID, needed)
+  local kept, expensive, cheapestOver = {}, 0, nil
+  for _, lot in ipairs(lots) do
+    if not cap or lot.unit <= cap then kept[#kept + 1] = lot end
+  end
+  for _, lot in ipairs(A.collectedOver or {}) do
+    if not cap or lot.unit <= cap then
+      kept[#kept + 1] = lot
+    else
+      expensive = expensive + 1
+      if not cheapestOver or lot.unit < cheapestOver.unit then cheapestOver = lot end
+    end
+  end
+  lots = kept
+  A.collected = lots
+  A.skippedExpensive = expensive
+  A.cheapestOver = cheapestOver
   sortLots(lots, needed)
   local info = {
     expensive = A.skippedExpensive or 0,
@@ -525,7 +659,9 @@ function A.CollectResults(prof, needed)
   local batch, total = VP.Safe(GetNumAuctionItems, "list")
   batch = tonumber(batch) or 0
   total = tonumber(total) or batch
+  A.scanAccum = true
   local lots, info = A.Scan(prof, A.itemID, needed)
+  A.scanAccum = nil
   if A.mode == "buyPage" or A.mode == "refreshPage" then
     A.RemapPage(lots)
     A.mode = nil
@@ -535,10 +671,15 @@ function A.CollectResults(prof, needed)
     end
     return
   end
+  A.collected = A.collected or {}
+  A.collectedOver = A.collectedOver or {}
   for _, lot in ipairs(lots) do
     lot.page = A.loadedPage
-    A.collected = A.collected or {}
     table.insert(A.collected, lot)
+  end
+  for _, lot in ipairs(info.overLots or {}) do
+    lot.page = A.loadedPage
+    table.insert(A.collectedOver, lot)
   end
   A.skippedExpensive = (A.skippedExpensive or 0) + (info.expensive or 0)
   A.skippedNoBuyout = (A.skippedNoBuyout or 0) + (info.noBuyout or 0)
@@ -564,10 +705,6 @@ function A.CollectResults(prof, needed)
   finishScan(prof, needed)
 end
 
-A.PRICE_CONFIRM_MULTIPLIER = 3
-A.VISIT_LIMIT = 300 * 10000
-A.visitSpent = 0
-A.visitLimit = A.VISIT_LIMIT
 A.visit = 1
 
 -- Remaining quantity for the current step, recomputed from live inventory,
@@ -610,12 +747,8 @@ end
 
 function A.ResetVisit()
   A.visit = (A.visit or 0) + 1
-  A.visitSpent = 0
-  A.visitLimit = A.VISIT_LIMIT
   A.safetyRequest = nil
   A.safetyApproval = nil
-  A.itemApprovals = nil
-  A.spendApprovedUntil = nil
   if StaticPopup_Hide then StaticPopup_Hide("VIBEPROF_CONFIRM_PURCHASE") end
 end
 
@@ -674,13 +807,6 @@ local function requestSafety(prof, lot, reasons)
       A.safetyRequest = nil
       if not VP.IsActive() or not A.IsOpen() or request.visit ~= A.visit then return end
       A.safetyApproval = request
-      A.itemApprovals = A.itemApprovals or {}
-      A.itemApprovals[request.itemID] = { visit = request.visit, maxUnit = request.maxUnit }
-      local spent = A.visitSpent or 0
-      A.spendApprovedUntil = math.max(A.spendApprovedUntil or 0, spent + (request.total or 0))
-      local limit = A.visitLimit or A.VISIT_LIMIT
-      while limit < (A.spendApprovedUntil or 0) do limit = limit + A.VISIT_LIMIT end
-      if limit > (A.visitLimit or 0) then A.visitLimit = limit end
       local ok, err = pcall(A.Buy, request.prof, A.RemainingNeed(request.prof, A.itemID))
       A.safetyApproval = nil
       if not ok then VP.RecordError("покупка", err) end
@@ -818,7 +944,6 @@ local function buyOne(prof, needed)
           return false
         end
 
-        local key = lotKey(A.itemID, lot)
         local approval = A.safetyApproval
         A.safetyApproval = nil
         local approved = approval and approval.visit == A.visit
@@ -827,53 +952,11 @@ local function buyOne(prof, needed)
           A.status = "Лот изменился после подтверждения. Покупка отменена."
           return false
         end
-        local remembered = A.itemApprovals and A.itemApprovals[A.itemID]
-        local unitNow = lot.buyout / lot.count
-        if remembered and remembered.visit == A.visit and unitNow <= (remembered.maxUnit or 0) + 0.01 then
-          approved = true
-        end
 
-        local bulkState = A.BulkState()
-        local bulkPlan = VP.plan
-        if VP.Planner.BulkOn() and bulkPlan and VP.UI.BulkShopping(bulkPlan) then
-          if not A.BulkAuthorized(bulkPlan) then
-            A.status = "Сначала подтверди закупку в окне."
-            return false
-          end
-          if (bulkState.spent or 0) + lot.buyout > (bulkState.budget or 0) then
-            A.status = "Покупка отменена: закупка превысит разрешённую сумму " .. VP.MoneyFull(bulkState.budget or 0)
-              .. ". Подтверди новую сумму: ПКМ по кнопке -> Режим."
-            A.bulkOver = true
-            return false
-          end
-        end
-
-        local reasons = {}
-        if nowRef and lot.buyout / lot.count > nowRef * A.PRICE_CONFIRM_MULTIPLIER then
-          reasons[#reasons + 1] = "Цена больше чем в 3 раза выше цены Аукционатора (" .. VP.Money(nowRef) .. " за шт.)."
-        end
-        local spent = A.visitSpent or 0
-        local overLimit = spent + lot.buyout > (A.visitLimit or A.VISIT_LIMIT)
-        -- Only the final lot can exceed the need, by less than that lot's stack size.
-        local maxOvershoot = math.max(0, lot.count - remaining)
-        if lot.count > remaining + maxOvershoot then
-          A.status = "Покупка отменена: лот превышает нужное количество."
-          return false
-        end
-        local bulkCovered = false
-        if VP.Planner.BulkOn() and bulkPlan and VP.UI.BulkShopping(bulkPlan) and A.BulkAuthorized(bulkPlan) then
-          if (bulkState.spent or 0) + lot.buyout <= (bulkState.budget or 0) then bulkCovered = true end
-        end
-        if bulkCovered then approved = true end
-        if overLimit and A.spendApprovedUntil and spent + lot.buyout <= A.spendApprovedUntil then
-          overLimit = false
-        end
-        if overLimit then
-          reasons[#reasons + 1] = "За этот визит на аукцион уже потрачено " .. VP.MoneyFull(spent)
-            .. ". С этой покупкой: " .. VP.MoneyFull(spent + lot.buyout) .. ". Лимит: 300з."
-        end
-        if #reasons > 0 and not approved then
-          requestSafety(prof, lot, reasons)
+        -- Price limit is only the cap percent. Lots above the cap were already skipped.
+        if not nowRef and not approved then
+          -- No Auctionator price and no scan reference: ask once in the popup.
+          requestSafety(prof, lot, { "Нет цены для сравнения." })
           return false
         end
 
@@ -881,17 +964,9 @@ local function buyOne(prof, needed)
         A.purchaseSent = true
         local pending
         if VP.Mail then pending = VP.Mail.BeginPurchase(A.itemID, lot) end
-        A.visitSpent = spent + lot.buyout
         if VP.Planner.BulkOn() and bulkPlan and VP.UI.BulkShopping(bulkPlan) then
           bulkState.spent = (bulkState.spent or 0) + lot.buyout
           if pending then pending.bulk = true end
-        end
-        if pending then pending.visit = A.visit end
-        if overLimit and approved then
-          -- The approval covers this purchase; ask again at the next 300g boundary.
-          local limit = A.visitLimit or A.VISIT_LIMIT
-          while limit < A.visitSpent do limit = limit + A.VISIT_LIMIT end
-          A.visitLimit = limit
         end
         PlaceAuctionBid("list", lot.index, lot.buyout)
         A.spent = A.spent + lot.buyout

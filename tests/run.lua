@@ -146,13 +146,15 @@ VP.Mail.DiscardPending()
 
 -- No reference price -> confirmation required
 AUCTIONATOR_PRICE_DATABASE = nil
+AUCTIONATOR_MEAN_PRICE_DATABASE = nil
+VP.Auction.market = {}
 MOCK.auctions = { { id = 2840, name = "Медный слиток", count = 20, buyout = 800000 } }
 A.results = A.Scan(prof, 2840, 110)
 before = #MOCK.bids
 ok = A.Buy(prof, 110)
-check(not ok and #MOCK.bids == before, "no ref price: first click asks confirmation")
-ok = A.Buy(prof, 110)
-check(not ok and #MOCK.bids == before, "second click does not confirm the popup")
+-- The current scan itself is a price reference, so a missing Auctionator price
+-- does not ask for confirmation.
+check(ok and #MOCK.bids == before + 1, "scan market is a reference when Auctionator has no price")
 AuctionFrame = MOCK.newRegion("frame", "AuctionFrame")
 AuctionFrame:Show()
 if StaticPopupDialogs and StaticPopupDialogs["VIBEPROF_CONFIRM_PURCHASE"] then StaticPopupDialogs["VIBEPROF_CONFIRM_PURCHASE"].OnAccept() end

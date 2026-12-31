@@ -250,9 +250,6 @@ local function failPending(index, reason)
   if A then
     A.spent = math.max(0, (A.spent or 0) - (p.buyout or 0))
     A.bought[p.id] = math.max(0, (A.bought[p.id] or 0) - (p.count or 0))
-    if p.visit and p.visit == A.visit then
-      A.visitSpent = math.max(0, (A.visitSpent or 0) - (p.buyout or 0))
-    end
     if p.bulk then
       local b = VP.InitDB().bulk
       if type(b) == "table" then b.spent = math.max(0, (b.spent or 0) - (p.buyout or 0)) end
@@ -621,10 +618,26 @@ function M.OnBagUpdate()
   VP.RequestUpdate()
 end
 
+local startOpenAll
 function M.OnInboxUpdate()
-  if not VP.IsActive() or not M.IsOpen() then return end
+  if not M.IsOpen() then return end
+  M.inboxLoaded = true
+  if M.autoTake and VP.IsActive() then
+    M.autoTake = nil
+    local n, hidden = M.OpenAllCount()
+    if (n > 0 or hidden > 0) and not M.OpenAllRunning() then
+      startOpenAll(n, hidden)
+      if VP.UI and VP.UI.ShowHint then
+        local st = M.openAll
+        VP.UI.ShowHint(st and ("Забираю почту: " .. tostring(st.done) .. "/" .. tostring(st.total)) or "Забираю почту...")
+      end
+    elseif VP.UI and VP.UI.ShowHint then
+      VP.UI.ShowHint("В почтовом ящике нечего забирать. Закрой почтовый ящик и продолжи прокачку.")
+    end
+  end
+  if not VP.IsActive() then return end
   M.ScanInbox()
-  VP.RequestUpdate()
+  if VP.Refresh then VP.Refresh() else VP.RequestUpdate() end
 end
 
 function M.NextAttachment()
@@ -940,6 +953,51 @@ function M.OpenAllStep()
 end
 
 -- Hardware click at the mailbox. Repeated clicks only show progress.
+-- Mailbox visit: the inbox arrives asynchronously after MAIL_SHOW.
+M.inboxLoaded = false
+M.autoTake = nil
+
+function startOpenAll(n, hidden)
+  M.bagsFull = nil
+  M.openAll = {
+    running = true, done = 0,
+    total = n + hidden,
+    takenMails = {},
+  }
+  M.openAllLast = nil
+  M.OpenAllStep()
+  VP.RequestUpdate()
+end
+
+-- First left click while the mailbox is open: take everything collectible,
+-- regardless of the plan. If the inbox is not loaded yet, ask for it and
+-- start automatically on MAIL_INBOX_UPDATE.
+function M.TakeAllAtMailbox()
+  if M.OpenAllRunning() then
+    local st = M.openAll
+    return "Забираю почту: " .. tostring(st.done) .. "/" .. tostring(st.total)
+  end
+  if not VP.IsActive() then return nil end
+  if not M.IsOpen() then return nil end
+  if M.autoTake then return "Забираю почту..." end
+  local n, hidden = M.OpenAllCount()
+  if n == 0 and hidden == 0 then
+    if not M.inboxLoaded then
+      M.autoTake = true
+      M.autoTakeAt = GetTime and GetTime() or 0
+      if CheckInbox then pcall(CheckInbox) end
+      VP.RequestUpdate()
+      return "Забираю почту..."
+    end
+    M.ScanInbox()
+    return "В почтовом ящике нечего забирать. Закрой почтовый ящик и продолжи прокачку."
+  end
+  startOpenAll(n, hidden)
+  local st = M.openAll
+  if st then return "Забираю почту: " .. tostring(st.done) .. "/" .. tostring(st.total) end
+  return M.openAllLast and nil or nil
+end
+
 function M.ToggleOpenAll()
   if M.OpenAllRunning() then
     local st = M.openAll
@@ -952,22 +1010,7 @@ function M.ToggleOpenAll()
   end
   if not VP.IsActive() then return nil end
   if not M.IsOpen() then return "Иди к ближайшему почтовому ящику: открой его и забери письма." end
-  local n, hidden = M.OpenAllCount()
-  if n == 0 and hidden == 0 then
-    M.ScanInbox()
-    return "Закрой почтовый ящик и нажми ЛКМ по VibeProf: выполни следующий шаг прокачки."
-  end
-  local shown, total = VP.Safe(GetInboxNumItems)
-  M.bagsFull = nil
-  M.openAll = {
-    running = true, done = 0,
-    total = n + hidden,
-    takenMails = {},
-  }
-  M.openAllLast = nil
-  M.OpenAllStep()
-  VP.RequestUpdate()
-  return nil
+  return M.TakeAllAtMailbox()
 end
 
 function M.TakeOne()
@@ -990,15 +1033,22 @@ VP.On("PLAYER_MONEY", function()
 end)
 VP.On("MAIL_SHOW", function()
   M.open = true
+  M.inboxLoaded = false
+  M.autoTake = nil
   M.lastInbox = nil
   M.transit = {}
   M.bagsAtScan = bagCounts()
-  if VP.IsActive() then M.ScanInbox(); VP.RequestUpdate() end
+  if VP.IsActive() then
+    M.ScanInbox()
+    if VP.Refresh then VP.Refresh() else VP.RequestUpdate() end
+  end
 end)
 VP.On("MAIL_INBOX_UPDATE", function()
   M.OnInboxUpdate()
 end)
 VP.On("MAIL_CLOSED", function()
+  M.autoTake = nil
+  M.inboxLoaded = false
   if M.OpenAllRunning() then stopOpenAll("closed") end
   if VP.IsActive() and M.open then M.ScanInbox() end
   M.open = false

@@ -63,7 +63,8 @@ AUCTIONATOR_PRICE_DATABASE = { ["WoW Circle 3.3.5a x1_Alliance"] = { ["Каме�
 AuctionFrame = MOCK.newRegion("frame", "AuctionFrame")
 MOCK.auctions = {
   { id = 1210, name = "Камень теней", count = 20, buyout = 1200000 }, -- 6g
-  { id = 1210, name = "Камень теней", count = 10, buyout = 500000 },  -- 5g cheapest
+  { id = 1210, name = "Камень теней", count = 10, buyout = 500000 },  -- 5g
+  { id = 1210, name = "Камень теней", count = 20, buyout = 400000 },  -- 2g market
   { id = 1210, name = "Камень теней", count = 1, buyout = 0 },
 }
 VP.Refresh()
@@ -72,28 +73,21 @@ MOCK.fire("AUCTION_ITEM_LIST_UPDATE")
 VP.Refresh()
 check(UI.ahPanel == nil and VibeProfAHPanel == nil, "no AH side panel")
 local above = tipText()
-check(above:find("5з/шт", 1, true) ~= nil, "cheapest unit price shown")
-check(above:find("1з выше потолка", 1, true) ~= nil, "excess over cap shown")
-check(above:find("Поднять потолок до 250%: ПКМ по кнопке -> Опции", 1, true) ~= nil, "suggested cap shown")
-check(#MOCK.bids == 0, "nothing bought above cap")
-check(tipText():find("потолка", 1, true) ~= nil, "tooltip shows cap info")
-
-SlashCmdList.VIBEPROF("cap 250")
-VP.Refresh()
-check(VP.decision.click == "buy", "raising cap makes lot available")
+check(above:find("2з/шт", 1, true) ~= nil, "cheapest unit price shown")
+check(VP.decision.click == "buy", "market-priced lot is offered: " .. tostring(VP.decision.click))
+check(above:find("обычная цена", 1, true) ~= nil, "tooltip shows ordinary price: " .. tostring(above))
 check(btn.actionAvailable == true, "button highlighted when action available")
-check(firstLine():find("Нажми ЛКМ: купи Камень теней x10", 1, true) == 1, "first tooltip line shows buy action: " .. firstLine())
+check(firstLine():find("Нажми ЛКМ: купи Камень теней x20", 1, true) == 1, "first tooltip line shows buy action: " .. firstLine())
 local t = tipText()
-check(t:find("Самый дешёвый лот: 10 шт.", 1, true) ~= nil, "tooltip current lot")
-check(t:find("осталось 36", 1, true) ~= nil, "tooltip remaining")
-check(t:find("Потолок (250%)", 1, true) ~= nil, "tooltip cap")
+check(t:find("Самый дешёвый лот: 20 шт.", 1, true) ~= nil, "tooltip current lot")
+check(t:find("Потолок (200%)", 1, true) ~= nil, "tooltip cap")
 UI.Perform(VP.decision)
 check(#MOCK.bids == 1, "purchase works from launcher")
 VP.Refresh()
 t = tipText()
-check(t:find("Потрачено на аукционе за сессию: 50з", 1, true) ~= nil, "tooltip spent")
+check(t:find("Потрачено на аукционе за сессию: 40з", 1, true) ~= nil, "tooltip spent: " .. tostring(t))
 UI.ShowWindow()
-check((UI.window.fullText or ""):find("Потрачено на аукционе за сессию: 50з", 1, true) ~= nil, "main window spent")
+check((UI.window.fullText or ""):find("Потрачено на аукционе за сессию: 40з", 1, true) ~= nil, "main window spent")
 
 AuctionFrame:Hide()
 MerchantFrame = MOCK.newRegion("frame", "MerchantFrame")

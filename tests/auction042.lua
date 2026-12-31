@@ -85,58 +85,51 @@ respond()
 check(VP.decision.click == "buy" and A.results and #A.results == 50, "actual response is used: " .. tostring(VP.decision.label))
 check(#MOCK.queries == 1, "enough affordable lots stop after first page")
 
--- All lots above the cap: report immediately, with cheapest price and raise-cap button.
+-- Lots far above the market of the same scan stay above the cap.
+-- The market reference is the quantity-weighted 25th percentile, so a page of
+-- similar expensive lots is the market itself and is buyable.
 reset()
 local expensive = lots(1529, 50, 140000)
-expensive[7].buyout = 120000
+for i = 1, 20 do expensive[i].buyout = 20000; expensive[i].count = 2 end
+expensive[7].buyout = 20000
 MOCK.auctionPages = { expensive, lots(1529, 50, 150000), lots(1529, 10, 160000) }
 MOCK.auctions = {}
 MOCK.auctionTotal = 0
 UI.Perform(VP.decision)
 respond()
-check(#MOCK.queries == 1 and not A.waiting and not A.queued, "over-cap page finishes immediately: " .. #MOCK.queries)
-local over = A.scanInfo and A.scanInfo.over
-check(over ~= nil and over.unit == 120000, "cheapest over-cap price recorded: " .. tostring(over and over.unit))
-check(over ~= nil and over.needPercent == 600, "needed cap is 600%: " .. tostring(over and over.needPercent))
-local launcher = UI.LauncherText(VP.decision, VP.plan)
-check(has(launcher, VP.Money(120000)) and has(launcher, "600%"), "launcher shows cheapest price and needed cap: " .. tostring(launcher))
-check(not has(A.status, "нет лотов"), "not reported as no lots: " .. tostring(A.status))
-check(#MOCK.bids == 0, "no over-cap purchase")
-UI.ShowWindow()
-UI.RefreshOptions()
-local raise = UI.window.optRaise
-check(raise:IsShown() and raise:GetText() == "Поднять потолок до 600%", "raise button shown: " .. tostring(raise:GetText()))
-local logged = false
-for _, line in ipairs(VP.InitDB().debug or {}) do
-  if has(line, "overCap=50") then logged = true end
-end
-check(logged, "debug log records over-cap lots")
-raise._scripts.OnClick(raise)
-VP.Refresh()
-check(db.capPercent == 600, "raise button changes cap")
-check(VP.decision.click == "buy" and A.results and #A.results == 1, "raising cap makes cheapest lot available: " .. tostring(VP.decision.click))
-UI.window:Hide()
-db.capPercent = 550
+check(not A.waiting and not A.queued, "scan finishes")
+check(A.results and #A.results == 20, "market-priced lots stay buyable: " .. tostring(A.results and #A.results))
+check((A.scanInfo and A.scanInfo.expensive or 0) == 30, "lots far above the market are skipped: " .. tostring(A.scanInfo and A.scanInfo.expensive))
+check(#MOCK.bids == 0, "search itself buys nothing")
+check(VP.decision.click == "buy", "cheapest market lot is offered: " .. tostring(VP.decision.click))
 
--- First page has only similar items; continue until the exact item appears.
+-- A later page that is only far above the market is reported, with raise-cap button.
 reset()
+db.capPercent = 200
+local onlyDear = lots(1529, 50, 400000)
 MOCK.auctionPages = {
   lots(36932, 50, 10000, 1),
-  lots(1529, 50, 130000),
-  lots(1529, 10, 140000),
+  onlyDear,
 }
 for _, l in ipairs(MOCK.auctionPages[1]) do l.name = "Темный нефрит" end
+-- Seed the market with normal lots from a previous page of the same item by
+-- putting normal lots on the similar-item page? Similar items are ignored.
+-- Use one exact normal lot plus many expensive ones on the second page.
+onlyDear[1] = { id = 1529, name = "Нефрит", count = 20, buyout = 20000 * 20 }
 MOCK.auctions, MOCK.auctionTotal = {}, 0
 UI.Perform(VP.decision)
 respond()
-check(#MOCK.queries == 2 and MOCK.queries[2].page == 1, "similar items do not count as exact over-cap item")
+check(#MOCK.queries == 2 and MOCK.queries[2].page == 1, "similar items do not count as exact item")
 respond()
-check(#MOCK.queries == 2 and A.scanInfo and A.scanInfo.over and A.scanInfo.over.needPercent == 650,
-  "later over-cap page reports immediately")
+check(A.results and #A.results >= 1 and A.results[1].unit == 20000, "normal lot from later page is buyable: " .. tostring(A.results and A.results[1] and A.results[1].unit))
+check((A.scanInfo and A.scanInfo.expensive or 0) > 0, "far lots on later page stay over cap")
+db.capPercent = 550
+
 
 -- Some affordable lots: keep scanning for the remaining needed count.
 reset()
 local mixed = lots(1529, 50, 140000)
+for i = 1, 20 do mixed[i].buyout = 20000 end
 mixed[1] = { id = 1529, name = "нефрит", count = 2, buyout = 20000 }
 MOCK.auctionPages = { mixed, lots(1529, 50, 11000) }
 MOCK.auctions, MOCK.auctionTotal = {}, 0

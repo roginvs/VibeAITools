@@ -670,8 +670,13 @@ function UI.MailDecision(d, plan)
     if M.OpenAllCount then n, hidden = M.OpenAllCount() end
     if n > 0 or hidden > 0 then
       return { click = "mail", label = "ЛКМ: забрать всю почту (" .. (n + hidden) .. " " .. VP.Plural(n + hidden, "письмо", "письма", "писем") .. ")",
-        todo = "Забери всю почту левым кликом. Повторный клик останавливает." }
+        todo = "Забери всю почту левым кликом." }
     end
+    if M.autoTake then
+      return { click = "mail", label = "Забираю почту...", todo = "Забираю почту." }
+    end
+    -- Mailbox is open: the first click always tries to take mail.
+    return { click = "mail", label = "ЛКМ: забрать всю почту", todo = "Забери всю почту левым кликом." }
   end
   if d.click == "sell" then return d end
   if d.click == "design" then return d end
@@ -1220,6 +1225,12 @@ function VP.Refresh()
       UI.hint.remaining = 6
     end
   end
+  local capNow = tonumber(db.capPercent) or 200
+  if capNow >= 500 and not db.capHintShown then
+    db.capHintShown = true
+    UI.ShowHint("Потолок цены сейчас " .. capNow .. "%. Обычная цена больше не сбивается случайными дешёвыми лотами: можно снизить потолок до 200%: ПКМ по кнопке -> Опции")
+    if UI.hint then UI.hint.remaining = 8 end
+  end
 
   -- AH results
   VP.Auction.CheckTimeout()
@@ -1407,13 +1418,15 @@ local function baseInstruction(d, plan)
     return "Нажми ЛКМ у торговца: продай " .. tostring(plan.sellItems or 0) .. " шт. изделий от прокачки"
   end
   if d.click == "mail" then
+    if VP.Mail and VP.Mail.autoTake then return "Забираю почту..." end
     if VP.Mail and VP.Mail.OpenAllRunning and VP.Mail.OpenAllRunning() then
       local done, total = VP.Mail.OpenAllProgress()
       return "Забираю почту: " .. tostring(done) .. "/" .. tostring(total)
     end
     local n, hidden = 0, 0
     if VP.Mail and VP.Mail.OpenAllCount then n, hidden = VP.Mail.OpenAllCount() end
-    return "Нажми ЛКМ у почтового ящика: забери всю почту (" .. tostring((n or 0) + (hidden or 0)) .. " писем)"
+    if (n or 0) + (hidden or 0) <= 0 then return "ЛКМ: забрать всю почту" end
+    return "ЛКМ: забрать всю почту (" .. tostring((n or 0) + (hidden or 0)) .. " " .. VP.Plural((n or 0) + (hidden or 0), "письмо", "письма", "писем") .. ")"
   end
   if d.click == "wait" then
     if d.waitSell or d.waitPost then
@@ -1855,8 +1868,8 @@ performAction = function(d)
     msg = VP.Craft.Learn(plan)
   elseif d.click == "sell" then
     msg = VP.Sell.Sell(plan)
-  elseif d.click == "mail" then
-    msg = VP.Mail.ToggleOpenAll()
+  elseif d.click == "mail" or (VP.Mail and VP.Mail.IsOpen and VP.Mail.IsOpen() and MailFrame and MailFrame.IsShown and MailFrame:IsShown()) then
+    msg = VP.Mail.TakeAllAtMailbox()
   elseif d.click == "wait" then
     UI.ShowHint(UI.Instruction(d, plan))
   else
@@ -1954,6 +1967,16 @@ function UI.CreateButton()
     local plan = VP.plan
     local prof = plan and plan.prof
     self._wasOpenBeforeClick = prof and VP.Craft.TradeSkillOpen(prof) or false
+    local mailOpen = MailFrame and MailFrame.IsShown and MailFrame:IsShown()
+    if mailOpen and (self.secureOpen or self.secureDesign or self:GetAttribute("type1") ~= nil) then
+      self:SetAttribute("type1", nil)
+      self:SetAttribute("spell1", nil)
+      self:SetAttribute("item1", nil)
+      self.secureOpen = false
+      self.secureSpell = nil
+      self.secureDesign = nil
+      if VP.Debug then VP.Debug.Add("cleared secure attribute while mailbox is open") end
+    end
     if self._wasOpenBeforeClick and (self.secureOpen or self:GetAttribute("type1") == "spell") then
       self:SetAttribute("type1", nil)
       self:SetAttribute("spell1", nil)
@@ -1969,7 +1992,7 @@ function UI.CreateButton()
     local ok, err = pcall(function()
       if mouseButton == "RightButton" then
         UI.ToggleWindow()
-      elseif self.secureDesign then
+      elseif self.secureDesign and not (MailFrame and MailFrame.IsShown and MailFrame:IsShown()) then
         local use = self.secureDesign
         local plan = VP.plan
         UI.DesignPending = { id = use.id, spell = use.spell }
@@ -1978,6 +2001,7 @@ function UI.CreateButton()
         VP.RequestUpdate()
         return
       elseif self.secureOpen and VP.decision and VP.decision.openJC
+          and not (MailFrame and MailFrame.IsShown and MailFrame:IsShown())
           and (self._preClickRan and not self._wasOpenBeforeClick
             or (not self._preClickRan and not (VP.plan and VP.Craft.TradeSkillOpen(VP.plan.prof)))) then
         -- The secure attribute opens the profession window.
@@ -2675,7 +2699,7 @@ UI.HELP_TEXT = table.concat({
   "Кнопку и окно можно перетаскивать мышью. Окно закрывается крестиком или клавишей Escape.",
   "Оранжевая рамка с отсчётом означает, что нужно подождать.",
   "",
-  "Потолок цены - максимальная цена покупки в процентах от цены Аукционатора (100-1000%, по умолчанию 200%). Кнопки - и + меняют его на 50, в поле можно ввести своё значение.",
+  "Потолок цены - максимальная цена покупки в процентах от обычной цены (100-1000%, по умолчанию 200%). Обычная цена - медиана сохранённых сканов Аукционатора или цена текущего поиска, если она выше. Случайный очень дешёвый лот её не занижает. Кнопки - и + меняют его на 50, в поле можно ввести своё значение.",
   "Сбросить потраченное - обнулить только счётчик расходов на прокачку.",
   "Вернуть кнопку в угол - вернуть кнопку в правый нижний угол.",
   "Журнал отладки - показать последнюю ошибку и события аддона. Текст можно выделить и скопировать через Ctrl+C.",
@@ -2837,7 +2861,7 @@ function UI.RefreshOptions()
   if not f or not f.optCap then return end
   UI.RefreshSections()
   local db = VP.InitDB()
-  f.optCap:SetText("Потолок цены: " .. tostring(db.capPercent or 200) .. "% от цены Аукционатора")
+  f.optCap:SetText("Потолок цены: " .. tostring(db.capPercent or 200) .. "% от обычной цены")
   if f.optEdit and f.optEdit:HasFocus() ~= true then
     f.optEdit:SetText(tostring(db.capPercent or 200))
   end
@@ -3015,11 +3039,11 @@ function UI.CreateOptions(f)
   f.optRaise = raise
   tip(minus, "Потолок цены", "Уменьшить потолок на 50%.")
   tip(plus, "Потолок цены", "Увеличить потолок на 50%.")
-  tip(edit, "Потолок цены", "Максимальная цена покупки в процентах от цены Аукционатора, от 100 до 1000.")
+  tip(edit, "Потолок цены", "Максимальная цена покупки в процентах от обычной цены, от 100 до 1000.")
   tip(apply, "Потолок цены", "Применить введённый потолок.")
   tip(raise, "Поднять потолок", "Поднять потолок до цены самого дешёвого найденного лота.")
 
-  label(box, "Подтверждение: цена выше 3 цен Аукционатора; больше 300з за один визит на аукцион.", 4, -112, 620)
+  label(box, "Потолок цены - единственный предел: лоты дороже потолка не покупаются.", 4, -112, 620)
   local rebuy = makeButton(box, "Письма нет: купить снова", 210, BH)
   rebuy:SetPoint("TOPLEFT", box, "TOPLEFT", 4, -130)
   rebuy:SetScript("OnClick", function()
