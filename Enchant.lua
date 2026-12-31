@@ -521,6 +521,61 @@ if hooksecurefunc then
   end)
 end
 
+
+-- 0.11.5: a cast needs every reagent in the bags right now. Bank, mail, transit and
+-- other characters do not count.
+local function bagsNow(id)
+  local c = VP.Safe(GetItemCount, id, false)
+  if type(c) == "number" then return c end
+  return nil
+end
+
+function EN.BagShortage(plan, spell)
+  local prof = EN.Prof()
+  local recipe = prof and prof.recipes and prof.recipes[spell or plan.spell]
+  if not recipe or not recipe.reagents then return nil end
+  for _, rg in ipairs(recipe.reagents) do
+    local have = bagsNow(rg[1])
+    if have == nil then have = n(plan.bags, rg[1]) end
+    if have < rg[2] then
+      return rg[1], rg[2] - have, have
+    end
+  end
+  return nil
+end
+
+local function shortageDecision(plan, id, miss, main)
+  local name = EN.Name(id)
+  if VP.Mail and VP.Mail.IsOpen and VP.Mail.IsOpen() and (n(plan.mail, id) > 0 or n(plan.transit, id) > 0) then
+    return { click = "mail", label = main("забери почту: " .. name) }
+  end
+  if n(plan.mail, id) > 0 or n(plan.transit, id) > 0 then
+    local text = "иди на почту: забери " .. name .. " x" .. (n(plan.mail, id) + n(plan.transit, id))
+    return { click = "window", label = main(text) }
+  end
+  if n(plan.bank, id) > 0 then
+    return { click = "window", label = main("забери " .. name .. " x" .. n(plan.bank, id) .. " из банка") }
+  end
+  local b = ahBuy(plan, id, miss, "для " .. tostring(plan.recipe and plan.recipe.name or "чар"))
+  if b.click ~= "unavailable" then
+    if b.click == "window" and type(b.label) == "string" and b.label:find("^Иди") then
+      b.label = main(b.label:gsub("^Иди", "иди"))
+    end
+    return b
+  end
+  local cands = EN.DisenchantCandidates and EN.DisenchantCandidates(plan, id) or {}
+  if #cands > 0 then
+    local c = cands[1]
+    local d0 = db()
+    local what = tostring(VP.Safe(GetItemInfo, c.link) or EN.Name(c.id))
+    if not d0.enchDEConfirmed then
+      return { click = "enchdeconfirm", cand = c, label = main("распыли " .. what .. " x1 (ЛКМ: подтвердить распыление)") }
+    end
+    return { click = "enchde", cand = c, secureTarget = c, label = main("распыли " .. what .. " x1 (ЛКМ)") }
+  end
+  return b
+end
+
 function EN.Decide(plan)
   local prof = plan.prof
   local d
@@ -583,6 +638,17 @@ function EN.Decide(plan)
       if i then return done({ click = "enchlearn", trainerIndex = i, label = main("выучи " .. recipe.name .. " (ЛКМ)") }) end
     end
     return done({ click = "window", label = main("иди к тренеру наложения чар: выучи " .. recipe.name) })
+  end
+
+  -- 0.11.5: never offer a cast or craft unless every reagent is in the bags now.
+  do
+    local sid, miss = EN.BagShortage(plan, spell)
+    if sid then
+      local d = shortageDecision(plan, sid, miss, main)
+      d.ench = true
+      d.todo = d.todo or d.label
+      return d
+    end
   end
 
   -- Needed runed rod.
@@ -994,3 +1060,13 @@ function EN.BuyGreen(lot)
   EN.green = nil
   return "Лот изменился: нажми ЛКМ, чтобы поискать снова."
 end
+
+VP.On("UI_ERROR_MESSAGE", function(_, msg)
+  if type(msg) ~= "string" then return end
+  local low = msg:lower()
+  if low:find("не хватает реагент", 1, true) or low:find("недостаточно реагент", 1, true)
+      or low:find("требуется реагент", 1, true) or low:find("reagents", 1, true) then
+    if VP.Debug then VP.Debug.Add("ench: игра сообщила о нехватке реагентов, план пересчитан") end
+    VP.RequestUpdate()
+  end
+end)

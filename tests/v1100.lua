@@ -10,7 +10,7 @@ local clock = 6000
 function GetTime() return clock end
 
 MOCK.skills = { { name = "Наложение чар", rank = 20, max = 75 } }
-MOCK.bags = { [0] = { slots = 16, { id = 6218, count = 1 } } }
+MOCK.bags = { [0] = { slots = 16, { id = 6218, count = 1 }, { id = 10940, count = 5 } } }
 MOCK.load()
 local VP = VibeProf
 local EN, UI = VP.Enchant, VP.UI
