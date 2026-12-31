@@ -671,6 +671,18 @@ function S.IsJCMaterial(id)
   return false
 end
 
+-- 0.11.4: the jewelcrafting route can need a material only if this character has jewelcrafting.
+-- Without the profession, leftover is empty and must not block earn-mode sales.
+function S.JCRouteNeeds(id, jcPlan)
+  local jc = VP.professions.jc
+  if not jc or not jcPlan then return false end
+  if not (VP.Planner and VP.Planner.GetSkill and VP.Planner.GetSkill(jc)) then return false end
+  if not S.IsJCMaterial(id) then return false end
+  if (tonumber(jcPlan.leftover and jcPlan.leftover[id]) or 0) > 0 then return false end
+  if S.Products(jc)[id] then return false end
+  return true
+end
+
 function S.AllAHStacks(plan)
   if not S.AHEnabled() then return {} end
   local out, seen = {}, {}
@@ -699,10 +711,7 @@ function S.AllAHStacks(plan)
     local enchNeed = (plan and plan.enchMode and (plan.need or {})) or nil
     for _, st in ipairs(VP.Earn.EnchantingStacks()) do
       -- 0.10.10: do not offer enchanting mats that this jewelcrafting route still needs.
-      local jcNeeds = false
-      if jcPlan and S.IsJCMaterial(st.id) and (tonumber(jcPlan.leftover and jcPlan.leftover[st.id]) or 0) <= 0 then
-        jcNeeds = true
-      end
+      local jcNeeds = S.JCRouteNeeds(st.id, jcPlan)
       if not jcNeeds and not (enchNeed and (tonumber(enchNeed[st.id]) or 0) > 0) then
         local v = sellPrice(st.id)
         local floor = VP.Auction and VP.Auction.SellFloor and VP.Auction.SellFloor(st.id, v, st.count) or 0

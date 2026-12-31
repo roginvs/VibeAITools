@@ -1521,7 +1521,36 @@ function A.PostOne(prof, st)
   local id = type(link) == "string" and tonumber((link:match("item:(%d+)"))) or nil
   local _, count, locked = VP.Safe(GetContainerItemInfo, st.bag, st.slot)
   if id ~= st.id or (tonumber(count) or 0) ~= st.count or (locked and locked ~= 0) then
-    return false, "Предмет в сумке изменился. Нажми ЛКМ ещё раз"
+    -- 0.11.4: the stack may have moved or been split since the offer was built. Find it again by item id.
+    local found
+    for bag = 0, (NUM_BAG_SLOTS or 4) do
+      local slots = tonumber(VP.Safe(GetContainerNumSlots, bag)) or 0
+      for slot = 1, slots do
+        local l2 = VP.Safe(GetContainerItemLink, bag, slot)
+        local id2 = type(l2) == "string" and tonumber((l2:match("item:(%d+)"))) or nil
+        local _, c2, lk2 = VP.Safe(GetContainerItemInfo, bag, slot)
+        if id2 == st.id and not (lk2 and lk2 ~= 0) then
+          local c = tonumber(c2) or 0
+          if c == st.count and not (found and found.same) then
+            found = { bag = bag, slot = slot, count = c, same = true }
+          elseif not found then
+            found = { bag = bag, slot = slot, count = c, same = false }
+          end
+        end
+      end
+    end
+    if not found then
+      if VP.Debug then VP.Debug.Add("post: " .. tostring(st.name or st.id) .. " больше нет в сумке, пропускаю") end
+      return false, "skip"
+    end
+    if VP.Debug then
+      VP.Debug.Add("post: " .. tostring(st.name or st.id) .. " переложен, новый слот " .. found.bag .. ":" .. found.slot)
+    end
+    st.bag, st.slot = found.bag, found.slot
+    if not found.same and found.count and found.count > 0 then
+      st.count = found.count
+      st.sell = found.count
+    end
   end
   if CursorHasItem and CursorHasItem() then
     return false, "Сначала положи предмет из курсора в сумку"
@@ -1550,7 +1579,18 @@ function A.PostOne(prof, st)
       end
     end
     if not current then
-      return false, "Предмет в сумке изменился. Нажми ЛКМ ещё раз"
+      for _, o in ipairs(ah) do
+        if not current and o.id == st.id and not o.locked then current = o end
+      end
+      if current then
+        st.bag, st.slot = current.bag, current.slot
+        st.count = current.count
+        st.sell = current.sell or current.count
+      end
+    end
+    if not current then
+      if VP.Debug then VP.Debug.Add("post: " .. tostring(st.name or st.id) .. " больше не предлагается к продаже, пропускаю") end
+      return false, "skip"
     end
     if current.partial then
       return Sell.SplitSurplus(fresh, current, "ah")
@@ -1565,7 +1605,9 @@ function A.PostOne(prof, st)
       if fresh.prof ~= VP.professions.jc and VP.Planner and VP.Planner.Build then
         jcPlan = VP.Planner.Build("jc")
       end
-      if Sell.IsJCMaterial and Sell.IsJCMaterial(st.id)
+      if Sell.JCRouteNeeds then
+        jcNeeds = Sell.JCRouteNeeds(st.id, jcPlan)
+      elseif Sell.IsJCMaterial and Sell.IsJCMaterial(st.id)
           and (tonumber(jcPlan.leftover and jcPlan.leftover[st.id]) or 0) <= 0
           and not (VP.professions.jc and Sell.Products(VP.professions.jc)[st.id]) then
         jcNeeds = true
@@ -1578,10 +1620,12 @@ function A.PostOne(prof, st)
       beforeTotal = Sell.TotalInBags(st.id)
     end
     if preAllowed <= 0 or (isMaterial and st.count > preAllowed) then
-      return false, "Предмет в сумке изменился. Нажми ЛКМ ещё раз"
+      if VP.Debug then VP.Debug.Add("post: " .. tostring(st.name or st.id) .. " больше нельзя выставить как предложено, пропускаю") end
+      return false, "skip"
     end
   elseif st.partial then
-    return false, "Предмет в сумке изменился. Нажми ЛКМ ещё раз"
+    if VP.Debug then VP.Debug.Add("post: частичный стак изменился, пропускаю") end
+    return false, "skip"
   end
   local inventoryBefore = Sell and Sell.TotalInBags and Sell.TotalInBags(st.id) or nil
   PickupContainerItem(st.bag, st.slot)

@@ -399,6 +399,25 @@ function E.Decide(plan)
       s.toVendor = true
     end
   end
+  -- 0.11.4: offer only stacks that the post check (Auction.PostOne) will accept.
+  -- PostOne validates against Sell.AllAHStacks when sell-first is on, otherwise Earn.SaleStacks.
+  do
+    local allowed
+    if VP.Sell and VP.Sell.SellFirst and VP.Sell.SellFirst() and VP.Sell.AllAHStacks then
+      allowed = VP.Sell.AllAHStacks(plan)
+    elseif VP.Sell and E.SaleStacks then
+      allowed = E.SaleStacks(plan, VP.Sell.Surplus and VP.Sell.Surplus(plan) or {})
+    end
+    if allowed then
+      local ok = {}
+      for _, o in ipairs(allowed) do ok[tostring(o.bag) .. ':' .. tostring(o.slot)] = true end
+      local kept = {}
+      for _, s in ipairs(sales) do
+        if ok[tostring(s.bag) .. ':' .. tostring(s.slot)] then kept[#kept + 1] = s end
+      end
+      sales = kept
+    end
+  end
   plan.earnSales = sales
 
   -- Bought reagents waiting in the mailbox.

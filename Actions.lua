@@ -154,6 +154,12 @@ performAction = function(d)
     local st = d.sell
     if st then
       local ok, msg = VP.Auction.PostOne(prof, st)
+      if msg == "skip" then
+        VP.Refresh()
+        local nd = VP.decision
+        UI.ShowHint((nd and nd.label) or "")
+        return
+      end
       UI.ShowHint(msg or "")
       VP.Refresh()
     end
