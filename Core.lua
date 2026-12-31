@@ -544,6 +544,7 @@ function VP.SetCap(n)
   n = tonumber(n)
   if not n or n < 100 or n > 1000 then return false end
   db.capPercent = math.floor(n)
+  if VP.Auction and VP.Auction.ForgetScan then VP.Auction.ForgetScan() end
   -- Re-evaluate the auction list already on screen (no new query, no purchase).
   local A = VP.Auction
   local plan = VP.plan

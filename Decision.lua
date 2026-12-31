@@ -1390,7 +1390,9 @@ function VP.Refresh()
   if not otherMode and VP.Auction.IsOpen() then
     if buy then
       if VP.Auction.itemID ~= buy.id then
-        VP.Auction.results = nil
+        if not (VP.Auction.UseCached and VP.Auction.UseCached(prof, buy.id)) then
+          VP.Auction.results = nil
+        end
       end
       VP.Auction.CollectResults(prof, buy.count)
       if VP.Auction.IsUnavailable and VP.Auction.IsUnavailable(buy.id) then

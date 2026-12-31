@@ -270,9 +270,14 @@ function A.SendPage(page)
     A.sortedByUnit = ok and true or false
   end
   A.sorting = nil
-  log("QueryAuctionItems " .. tostring(A.itemName) .. " page=" .. tostring(page) .. (A.sortedByUnit and " sorted=buyout" or ""))
+  A.visitQueries = (A.visitQueries or 0) + 1
+  A.visitPages = (A.visitPages or 0) + 1
+  local f = A.filter or {}
+  log("QueryAuctionItems " .. tostring(A.itemName) .. " page=" .. tostring(page) .. (A.sortedByUnit and " sorted=buyout" or "")
+    .. (f.classIndex and (" class=" .. tostring(f.classIndex) .. " sub=" .. tostring(f.subclassIndex) .. " quality=" .. tostring(f.quality)) or "")
+    .. " | визит: запросов " .. tostring(A.visitQueries) .. ", повторов из кэша " .. tostring(A.visitReused or 0))
   A.waiting = true
-  QueryAuctionItems(A.itemName, nil, nil, nil, nil, nil, page, nil, nil)
+  QueryAuctionItems(A.itemName, nil, nil, nil, f.classIndex, f.subclassIndex, page, nil, f.quality)
   ensurePoll()
   return true
 end
@@ -287,12 +292,122 @@ function A.QueuePage(page)
   ensurePoll()
 end
 
-function A.Search(prof, itemID)
+-- Narrow the query with the item's own auction category and quality, looked up by localized
+-- name at runtime (GetAuctionItemClasses / GetAuctionItemSubClasses). Raw and cut gems of the
+-- same colour share class, subclass and quality, so this does not separate them; it removes
+-- unrelated substring matches. Unknown item info: no filter (same query as before).
+function A.QueryFilter(itemID)
+  if not itemID or not GetItemInfo or not GetAuctionItemClasses then return nil end
+  local name, _, quality, _, _, itemType, itemSubType = GetItemInfo(itemID)
+  if not name or not itemType then return nil end
+  local classIndex
+  local classes = { GetAuctionItemClasses() }
+  for i, nm in ipairs(classes) do
+    if nm == itemType then classIndex = i; break end
+  end
+  if not classIndex then return nil end
+  local subclassIndex
+  if itemSubType and GetAuctionItemSubClasses then
+    local subs = { GetAuctionItemSubClasses(classIndex) }
+    for i, nm in ipairs(subs) do
+      if nm == itemSubType then subclassIndex = i; break end
+    end
+  end
+  quality = tonumber(quality)
+  if quality and (quality < 0 or quality > 7) then quality = nil end
+  return { classIndex = classIndex, subclassIndex = subclassIndex, quality = quality }
+end
+
+-- Completed buy scans of this AH visit, reused for A.CACHE_SECONDS.
+A.CACHE_SECONDS = 60
+A.buyCache = A.buyCache or {}
+
+local function cacheNow() return time and time() or 0 end
+
+function A.RememberScan()
+  local id = A.itemID
+  if not id or A.waiting or A.queued or A.resultsReady or A.mode then return end
+  local done = (A.results ~= nil and A.scanInfo ~= nil) or (A.unavailable and A.unavailable[id] ~= nil)
+  if not done then return end
+  A.buyCache = A.buyCache or {}
+  A.buyCache[id] = {
+    at = cacheNow(),
+    results = A.results,
+    found = A.found,
+    scanInfo = A.scanInfo,
+    status = A.status,
+    lastSearchOK = A.lastSearchOK,
+    loadedPage = A.loadedPage,
+    itemName = A.itemName,
+    prof = A.prof,
+    capPercent = VP.InitDB and VP.InitDB().capPercent or nil,
+  }
+end
+
+function A.ForgetScan(itemID)
+  if not A.buyCache then return end
+  if itemID then A.buyCache[itemID] = nil else A.buyCache = {} end
+end
+
+local function freshCache(itemID)
+  local c = A.buyCache and A.buyCache[itemID]
+  if not c then return nil end
+  local age = cacheNow() - (c.at or 0)
+  if age < 0 or age > A.CACHE_SECONDS then A.buyCache[itemID] = nil; return nil end
+  local cap = VP.InitDB and VP.InitDB().capPercent or nil
+  if cap ~= c.capPercent then A.buyCache[itemID] = nil; return nil end
+  return c
+end
+
+local function restoreCache(prof, itemID, c)
+  A.prof = prof or c.prof
+  A.itemID = itemID
+  A.itemName = c.itemName or VP.Planner.ItemName(prof, itemID)
+  A.results = c.results
+  A.found = c.found
+  A.scanInfo = c.scanInfo
+  A.status = c.status
+  A.lastSearchOK = c.lastSearchOK
+  A.loadedPage = c.loadedPage
+  A.waiting = false
+  A.queued = nil
+  A.resultsReady = nil
+  A.mode = nil
+  A.confirm = nil
+  A.visitReused = (A.visitReused or 0) + 1
+  log("search reused recent scan " .. tostring(A.itemName) .. " id=" .. tostring(itemID)
+    .. " lots=" .. tostring(A.results and #A.results or 0)
+    .. " | визит: запросов " .. tostring(A.visitQueries or 0) .. ", повторов из кэша " .. tostring(A.visitReused))
+end
+
+-- Switch the current AH target to itemID using a recent scan of this visit, without a query.
+function A.UseCached(prof, itemID)
+  if not itemID then return false end
+  if A.waiting or A.queued or A.resultsReady then return false end
+  -- Same item with a finished scan: keep it while the cached scan is fresh.
+  if A.itemID == itemID and A.results ~= nil and A.mode == nil then
+    if freshCache(itemID) or not (A.buyCache and A.buyCache[itemID]) then
+      log("search skipped: recent scan of " .. tostring(A.itemName) .. " is still current")
+      return true
+    end
+  end
+  A.RememberScan()
+  local c = freshCache(itemID)
+  if not c then return false end
+  restoreCache(prof, itemID, c)
+  return true
+end
+
+function A.Search(prof, itemID, force)
   A.CheckTimeout()
   if (A.waiting or A.queued or A.resultsReady) and A.itemID == itemID then
     log("search click ignored: already scanning " .. tostring(A.itemName))
     return true
   end
+  if not force and A.UseCached(prof, itemID) then return true end
+  A.RememberScan()
+  A.filter = A.QueryFilter(itemID)
+  A.filterFallback = nil
   A.prof = prof
   A.itemID = itemID
   A.itemName = VP.Planner.ItemName(prof, itemID)
@@ -308,7 +423,7 @@ function A.Search(prof, itemID)
   A.cheapestOver = nil
   A.pagesSeen = 0
   A.mode = "scan"
-  log("search " .. tostring(A.itemName) .. " id=" .. tostring(itemID))
+  log("search " .. tostring(A.itemName) .. " id=" .. tostring(itemID) .. (force and " (rescan)" or ""))
   if not canQuery() then
     A.QueuePage(0)
     return false
@@ -495,6 +610,7 @@ function A.Poll()
     A.sell.queued = false
     A.sell.waiting = true
     A.sell.at = GetTime and GetTime() or 0
+    A.visitQueries = (A.visitQueries or 0) + 1
     QueryAuctionItems(A.sell.name or A.itemName, nil, nil, nil, nil, nil, 0, nil, nil)
   elseif A.queued and A.itemID and canQuery() then
     local page = A.queuedPage or 0
@@ -553,6 +669,9 @@ function A.ClearSession()
   A.posting = nil
   A.singleOnly = nil
   A.unavailable = {}
+  A.buyCache = {}
+  A.filter = nil
+  A.filterFallback = nil
   if A.poll then A.poll:Hide() end
 end
 
@@ -582,10 +701,15 @@ function A.ClearUnavailable(itemID)
 end
 
 VP.On("AUCTION_HOUSE_CLOSED", function()
+  if (A.visitQueries or 0) > 0 or (A.visitReused or 0) > 0 then
+    log("AH visit end: запросов " .. tostring(A.visitQueries or 0) .. ", повторов из кэша " .. tostring(A.visitReused or 0))
+  end
+  A.visitQueries, A.visitPages, A.visitReused = 0, 0, 0
   A.ResetVisit()
   A.ClearSession()
 end)
 VP.On("AUCTION_HOUSE_SHOW", function()
+  A.visitQueries, A.visitPages, A.visitReused = 0, 0, 0
   A.ResetVisit()
   A.ClearSession()
   if VP.Earn and VP.Earn.On() then VP.Earn.RequestOwnAuctions() end
@@ -686,7 +810,9 @@ local function finishScan(prof, needed)
     A.status = nil
     if A.unavailable and A.itemID then A.unavailable[A.itemID] = nil end
   end
-  log("scan done pages=" .. tostring(info.pages) .. " lots=" .. tostring(#lots))
+  A.RememberScan()
+  log("scan done pages=" .. tostring(info.pages) .. " lots=" .. tostring(#lots)
+    .. " | визит: запросов " .. tostring(A.visitQueries or 0) .. ", повторов из кэша " .. tostring(A.visitReused or 0))
 end
 
 -- With results sorted by unit price, later pages cannot be cheaper.
@@ -758,7 +884,8 @@ function A.RestartScan(prof)
   log("cache empty, full rescan")
   A.waiting = false
   A.queued = nil
-  A.Search(prof or A.prof, id)
+  A.ForgetScan(id)
+  A.Search(prof or A.prof, id, true)
 end
 
 function A.CollectResults(prof, needed)
@@ -772,6 +899,15 @@ function A.CollectResults(prof, needed)
   local batch, total = VP.Safe(GetNumAuctionItems, "list")
   batch = tonumber(batch) or 0
   total = tonumber(total) or batch
+  -- Safety: a filtered query that returns nothing at all may mean a wrong filter.
+  -- Repeat once without filters before concluding the item is absent.
+  if A.filter and not A.filterFallback and A.mode == "scan" and (A.page or 0) == 0 and batch == 0 and total == 0 then
+    A.filterFallback = true
+    A.filter = nil
+    log("filtered query returned nothing, retrying without filters")
+    if canQuery() then A.SendPage(0) else A.QueuePage(0) end
+    return
+  end
   A.scanAccum = true
   local lots, info = A.Scan(prof, A.itemID, needed)
   A.scanAccum = nil
@@ -1213,7 +1349,8 @@ function A.SellScan(prof, id)
   ensurePoll()
   QueryAuctionItems(name, nil, nil, nil, nil, nil, 0, nil, nil)
   A.status = "Ищу цену для продажи: " .. tostring(name)
-  log("sell scan " .. tostring(name))
+  A.visitQueries = (A.visitQueries or 0) + 1
+  log("sell scan " .. tostring(name) .. " | визит: запросов " .. tostring(A.visitQueries))
   return true
 end
 
