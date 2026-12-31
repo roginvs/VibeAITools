@@ -609,6 +609,39 @@ function UI.CreateOptions(f)
   tip(dbg, "Журнал отладки", "Показать последние события и ошибки. Текст можно выделить и скопировать.")
   local help = UI._makeButton(box, "Справка", 80, BH)
   help:SetPoint("LEFT", dbg, "RIGHT", 6, 0)
+  local function sectionTitle2(text)
+    return sectionTitle(box, text)
+  end
+  f.extraTitle = sectionTitle2("Эмблемы")
+  f.summaryTitle = sectionTitle2("Сводка")
+  f.emblemToggle = UI._makeButton(box, "Эмблемы в заработке: выкл", 230, BH)
+  f.emblemToggle:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    VP.Emblem.SetEnabled(not VP.Emblem.Enabled())
+    UI.RefreshOptions()
+    VP.Refresh()
+  end)
+  tip(f.emblemToggle, "Эмблемы", "В режиме зарабатывания, когда других дел нет: обменять лишние эмблемы вниз до Эмблема героизма и купить эпические камни. Запас Эмблема триумфа не тратится.")
+  f.emblemMinus = UI._makeButton(box, "-", 24, BH)
+  f.emblemPlus = UI._makeButton(box, "+", 24, BH)
+  f.emblemReserveLabel = label(box, "", 0, 0, 300)
+  f.emblemMinus:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    VP.InitDB().emblemReserve = math.max(0, VP.Emblem.Reserve() - 10)
+    UI.RefreshOptions(); VP.Refresh()
+  end)
+  f.emblemPlus:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    VP.InitDB().emblemReserve = VP.Emblem.Reserve() + 10
+    UI.RefreshOptions(); VP.Refresh()
+  end)
+  f.summaryLines = {}
+  for i = 1, 2 do
+    local fs = label(box, "", 0, 0, UI.INNER)
+    fs:Hide()
+    f.summaryLines[i] = fs
+  end
+
   help:SetScript("OnClick", function()
     if not optionsAllowed() then return end
     if f.detail and f.detail:IsShown() and f.detail.kind == "help" then
@@ -858,6 +891,28 @@ function UI.LayoutOptions(f)
   section(5)
   y = UI.FlowButtons(box, f.serviceButtons, y)
   finish(5)
+
+  -- 0.10.0: emblems option and daily summary
+  if f.emblemToggle then
+    f.sections[6] = f.sections[6] or { title = f.extraTitle }
+    section(6)
+    y = UI.FlowButtons(box, { f.emblemToggle, f.emblemMinus, f.emblemPlus }, y)
+    f.emblemToggle:SetText("Эмблемы в заработке: " .. (VP.Emblem.Enabled() and "вкл" or "выкл"))
+    f.emblemReserveLabel:SetText("Запас Эмблема триумфа: " .. VP.Emblem.Reserve())
+    UI.Place(f.emblemReserveLabel, box, 0, y + 3, 300)
+    y = y + 18
+    finish(6)
+    f.sections[7] = f.sections[7] or { title = f.summaryTitle }
+    section(7)
+    for i, lineText in ipairs(VP.Summary.Lines()) do
+      local fs = f.summaryLines[i]
+      fs:SetText(lineText)
+      UI.Place(fs, box, 0, y, UI.INNER)
+      fs:Show()
+      y = y + 28
+    end
+    finish(7)
+  end
 
   f.optionsHeight = y
   box:ClearAllPoints()

@@ -1427,6 +1427,30 @@ function VP.Refresh()
     local ed = VP.Earn.Decide(plan)
     if ed then d = ed end
     plan.earnMode = true
+    -- 0.10.0: prospecting when cuts are done, repost undercut lots, emblems last.
+    if ed and ed.done and VP.Prospect then
+      local pd = VP.Prospect.Decide(plan)
+      if pd then d = pd end
+    end
+    if VP.Repost and d and d.click ~= "post" and d.click ~= "sellscan" and d.click ~= "buy" and d.click ~= "search" then
+      local rd = VP.Repost.Decide(plan)
+      if rd and (d.done or rd.click == "repostpost") then d = rd end
+    end
+    if VP.Emblem and d and d.done then
+      local md = VP.Emblem.Decide(plan)
+      if md then d = md end
+    end
+  end
+  -- Jewelcrafting dailies (JC and earn tabs).
+  if VP.Daily and d and (d.done or d.click == "window") and VP.Modes and VP.Modes.Current() ~= "ench" then
+    local dd = VP.Daily.Decide(plan)
+    if dd and (dd.daily and (not dd.dailyReminder or d.done or VP.Modes.Current() == "jc")) then
+      if dd.dailyReminder and not d.done then d.optionalDaily = dd else d = dd end
+    end
+  end
+  if VP.Emblem and d and VP.Sell.IsOpen() and d.click ~= "sell" and d.click ~= "earnvendor" and not d.emblem then
+    local od = VP.Emblem.Optional(plan)
+    if od then d.optionalEmblem = od end
   end
   if VP.Account and d and d.click ~= "mail" and d.click ~= "sendowl" then
     local sd = VP.Account.SendDecision()
@@ -1435,6 +1459,11 @@ function VP.Refresh()
     end
   end
   plan.tasks = VP.Planner.Tasks(plan, d)
+  if plan.tasks and plan.tasks.optional then
+    for _, od in ipairs({ d.optionalEmblem, d.optionalDaily }) do
+      if od then table.insert(plan.tasks.optional, { kind = "extra", priority = "optional", action = od.label, text = od.label, label = od.label, available = true }) end
+    end
+  end
   d.nextActions = UI.NextActions(d, plan)
   VP.decision = d
   UI.WatchDesignLock(d)

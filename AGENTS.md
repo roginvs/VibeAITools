@@ -43,3 +43,14 @@ bash tests/all.sh   # luac всех файлов, сверка MOCK.load с .toc
 ## Установка
 
 Скопировать в `/media/vasilii/externalssd/WorldOfWarcraft/Interface/AddOns/VibeProf/` только файлы из `.toc` и сам `.toc`, удалить устаревшие, сверить md5. Git: `git pull --rebase origin vibeprof`, `git push origin vibeprof`, без force.
+
+## 0.10.0
+
+| X | Файлы |
+|---|---|
+| Просеивание | `Prospect.lua`, данные `Data_Extra.lua` (`VP.ProspectOres`) |
+| Ежедневки ювелира | `Daily.lua`, `Data_Extra.lua` (`VP.JCDaily`) |
+| Эмблемы | `Emblem.lua`, `Data_Extra.lua` (`VP.Emblems`, `VP.EmblemGems`) |
+| Перевыставление перебитых лотов | `Repost.lua` |
+| Сводка дня | `Summary.lua` |
+| Подключение к решению | `Decision.lua` (конец `VP.Refresh`) |

@@ -225,6 +225,16 @@ performAction = function(d)
     msg = VP.Craft.Learn(plan)
   elseif d.click == "sendowl" then
     msg = VP.Account.SendToOwl(d.stacks, d.to)
+  elseif d.click == "emblemexchange" or d.click == "emblemgem" then
+    msg = VP.Emblem.Perform(d)
+  elseif d.click == "dailyaccept" or d.click == "dailyturnin" or d.click == "dailycombine" then
+    msg = VP.Daily.Perform(d)
+  elseif d.click == "prospect" then
+    msg = "Просеиваю. Если ничего не произошло, нажми ЛКМ ещё раз."
+  elseif d.click == "repost" then
+    msg = VP.Repost.Perform(d)
+  elseif d.click == "repostpost" then
+    msg = VP.Repost.PlacePending()
   elseif d.click == "earnvendor" then
     msg = VP.Earn.SellVendor(d.vendorStacks)
   elseif d.click == "sell" then

@@ -228,6 +228,20 @@ function UI.UpdateSecure(d, plan)
   if InCombatLockdown and InCombatLockdown() then return end
   if VP.InCombat() then return end
 
+  -- 0.10.0: prospecting and combining daily quest items via a secure macro.
+  if d and (d.click == "prospect" or d.click == "dailycombine") and VP.IsActive() then
+    local macro = d.click == "prospect" and VP.Prospect and VP.Prospect.Macro(d) or (VP.Daily and VP.Daily.Macro(d))
+    if macro then
+      btn:SetAttribute("item1", nil)
+      btn:SetAttribute("spell1", nil)
+      btn:SetAttribute("type1", "macro")
+      btn:SetAttribute("macrotext1", macro)
+      btn.secureMacro = true
+      btn.secureOpen = false
+      btn.secureDesign = nil
+      return
+    end
+  end
   -- Enchanting: targeted spells via a secure macro, applied to a bag slot.
   if d and (d.click == "enchde" or d.click == "enchenchant") and VP.IsActive() and VP.Enchant then
     local macro = VP.Enchant.Macro(d)
