@@ -7,7 +7,7 @@ local VP = {}
 _G.VibeProf = VP
 
 VP.name = ADDON_NAME
-VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.4.2"
+VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.4.3"
 VP.professions = {}   -- data modules register here (Data_JC.lua, later others)
 VP.profOrder = {}
 

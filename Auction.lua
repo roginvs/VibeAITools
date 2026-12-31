@@ -336,9 +336,11 @@ function A.ClearSession()
 end
 
 VP.On("AUCTION_HOUSE_CLOSED", function()
+  A.ResetVisit()
   A.ClearSession()
 end)
 VP.On("AUCTION_HOUSE_SHOW", function()
+  A.ResetVisit()
   A.ClearSession()
 end)
 
@@ -524,9 +526,106 @@ function A.CollectResults(prof, needed)
   finishScan(prof, needed)
 end
 
+A.PRICE_CONFIRM_MULTIPLIER = 3
+A.VISIT_LIMIT = 300 * 10000
+A.visitSpent = 0
+A.visitLimit = A.VISIT_LIMIT
+A.visit = 1
+
+-- Remaining quantity for the current step, recomputed from live inventory,
+-- cached bank, mail, in-transit purchases and bids not yet confirmed.
+function A.RemainingNeed(prof, itemID)
+  if not prof or not itemID then return 0 end
+  local plan = VP.Planner.Build(prof.key)
+  if not plan or not plan.current then return 0 end
+  local remaining = tonumber(plan.buyNow and plan.buyNow[itemID]) or 0
+  -- Rare fallback shown by the UI: the current recipe's design is missing.
+  local part = plan.part
+  local design = part and part.recipe and part.recipe.design
+  if remaining <= 0 and design == itemID and VP.Planner.KnowsRecipe(prof, part.spell) ~= true
+      and ((plan.owned and plan.owned[design]) or 0) == 0
+      and ((plan.current.gross and plan.current.gross[design]) or 0) == 0 then
+    remaining = 1
+  end
+  local db = VP.InitDB()
+  if VP.Mail and VP.Mail.Expire then VP.Mail.Expire() end
+  for _, pending in ipairs(db.mailPending or {}) do
+    if pending.id == itemID then
+      remaining = remaining - (tonumber(pending.count) or 0)
+    end
+  end
+  return math.max(0, remaining)
+end
+
+local function lotKey(itemID, lot)
+  return tostring(itemID) .. ":" .. tostring(lot.page or 0) .. ":" .. tostring(lot.index)
+    .. ":" .. tostring(lot.count) .. ":" .. tostring(lot.buyout)
+end
+
+function A.ResetVisit()
+  A.visit = (A.visit or 0) + 1
+  A.visitSpent = 0
+  A.visitLimit = A.VISIT_LIMIT
+  A.safetyRequest = nil
+  A.safetyApproval = nil
+  if StaticPopup_Hide then StaticPopup_Hide("VIBEPROF_CONFIRM_PURCHASE") end
+end
+
+local function requestSafety(prof, lot, reasons)
+  if not StaticPopupDialogs or not StaticPopup_Show then
+    A.status = "Покупка отменена: не удалось показать окно подтверждения."
+    return
+  end
+  local request = { key = lotKey(A.itemID, lot), prof = prof, visit = A.visit }
+  A.safetyRequest = request
+  StaticPopupDialogs["VIBEPROF_CONFIRM_PURCHASE"] = {
+    text = "%s",
+    button1 = "Купить 1 лот",
+    button2 = "Отмена",
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    OnAccept = function()
+      if A.safetyRequest ~= request then return end
+      A.safetyRequest = nil
+      if not VP.IsActive() or not A.IsOpen() or request.visit ~= A.visit then return end
+      A.safetyApproval = request
+      local ok, err = pcall(A.Buy, request.prof, A.RemainingNeed(request.prof, A.itemID))
+      A.safetyApproval = nil
+      if not ok then VP.RecordError("покупка", err) end
+      VP.RequestUpdate()
+    end,
+    OnCancel = function()
+      if A.safetyRequest == request then A.safetyRequest = nil end
+      VP.RequestUpdate()
+    end,
+    OnHide = function()
+      if A.safetyRequest == request then A.safetyRequest = nil end
+    end,
+  }
+  local text = tostring(lot.name) .. " x" .. tostring(lot.count)
+    .. "\nИтого за лот: " .. VP.MoneyFull(lot.buyout)
+    .. " (" .. VP.Money(lot.buyout / lot.count) .. " за шт.)"
+    .. "\n" .. table.concat(reasons, "\n")
+  A.status = "Подтверди покупку в окне: " .. tostring(lot.name) .. " x" .. tostring(lot.count)
+    .. ", итого " .. VP.MoneyFull(lot.buyout)
+  local dialog = StaticPopup_Show("VIBEPROF_CONFIRM_PURCHASE", text)
+  if not dialog then
+    A.safetyRequest = nil
+    A.status = "Покупка отменена: не удалось показать окно подтверждения."
+  end
+end
+
+local function refuseNoNeed(name)
+  A.StopScan()
+  A.status = "Покупка отменена: " .. tostring(name or "") .. " уже достаточно (учтены сумки, банк и почта)."
+  log("purchase refused: remaining need is 0")
+  return false
+end
+
 -- Buy the cheapest valid lot (call only from a click handler).
 -- Returns true if a purchase was placed.
-function A.Buy(prof, needed)
+local function buyOne(prof, needed)
   if tonumber(needed) and tonumber(needed) <= 0 then
     A.StopScan()
     log("nothing left to buy, no scan")
@@ -540,6 +639,14 @@ function A.Buy(prof, needed)
     A.status = "Жди: поиск на аукционе ещё идёт"
     return false
   end
+  if A.safetyRequest then
+    A.status = "Сначала ответь в окне подтверждения покупки."
+    return false
+  end
+  local freshNeed = A.RemainingNeed(prof, A.itemID)
+  if freshNeed <= 0 then return refuseNoNeed(A.itemName) end
+  needed = math.min(tonumber(needed) or freshNeed, freshNeed)
+  A.safetyBlocked = nil
   A.needed = needed
   local guard = 0
   while A.results and #A.results > 0 and guard < 60 do
@@ -598,8 +705,69 @@ function A.Buy(prof, needed)
           A.status = "Не хватает денег на этот лот."
           return false
         end
+        -- Final check immediately before sending money to the auction house.
+        local remaining = A.RemainingNeed(prof, A.itemID)
+        if remaining <= 0 then return refuseNoNeed(lot.name) end
+        needed = math.min(tonumber(needed) or remaining, remaining)
+        if A.purchaseSent or not lot.count or lot.count <= 0 or not lot.buyout or lot.buyout <= 0 then
+          A.status = "Покупка отменена: недопустимый лот или повторная покупка за один клик."
+          return false
+        end
+        local current = lotFromIndex(lot.index)
+        if not current or current.name ~= lot.name or current.count ~= lot.count or current.buyout ~= lot.buyout
+            or (current.itemID ~= nil and current.itemID ~= A.itemID) then
+          A.status = "Лот изменился. Проверь аукцион и нажми ещё раз."
+          A.purchaseAborted = true
+          return false
+        end
+        local nowCap, nowRef = A.Cap(prof, A.itemID)
+        if nowCap and lot.buyout / lot.count > nowCap then
+          A.status = "Цена лота выше потолка. Покупка отменена."
+          return false
+        end
+
+        local key = lotKey(A.itemID, lot)
+        local approval = A.safetyApproval
+        A.safetyApproval = nil
+        local approved = approval and approval.key == key and approval.visit == A.visit
+        if approval and not approved then
+          A.status = "Лот изменился после подтверждения. Покупка отменена."
+          return false
+        end
+
+        local reasons = {}
+        if nowRef and lot.buyout / lot.count > nowRef * A.PRICE_CONFIRM_MULTIPLIER then
+          reasons[#reasons + 1] = "Цена больше чем в 3 раза выше цены Аукционатора (" .. VP.Money(nowRef) .. " за шт.)."
+        end
+        local spent = A.visitSpent or 0
+        local overLimit = spent + lot.buyout > (A.visitLimit or A.VISIT_LIMIT)
+        -- Only the final lot can exceed the need, by less than that lot's stack size.
+        local maxOvershoot = math.max(0, lot.count - remaining)
+        if lot.count > remaining + maxOvershoot then
+          A.status = "Покупка отменена: лот превышает нужное количество."
+          return false
+        end
+        if overLimit then
+          reasons[#reasons + 1] = "За этот визит на аукцион уже потрачено " .. VP.MoneyFull(spent)
+            .. ". С этой покупкой: " .. VP.MoneyFull(spent + lot.buyout) .. ". Лимит: 300з."
+        end
+        if #reasons > 0 and not approved then
+          requestSafety(prof, lot, reasons)
+          return false
+        end
+
         A.confirm = nil
-        if VP.Mail then VP.Mail.BeginPurchase(A.itemID, lot) end
+        A.purchaseSent = true
+        local pending
+        if VP.Mail then pending = VP.Mail.BeginPurchase(A.itemID, lot) end
+        A.visitSpent = spent + lot.buyout
+        if pending then pending.visit = A.visit end
+        if overLimit and approved then
+          -- The approval covers this purchase; ask again at the next 300g boundary.
+          local limit = A.visitLimit or A.VISIT_LIMIT
+          while limit < A.visitSpent do limit = limit + A.VISIT_LIMIT end
+          A.visitLimit = limit
+        end
         PlaceAuctionBid("list", lot.index, lot.buyout)
         A.spent = A.spent + lot.buyout
         A.bought[A.itemID] = (A.bought[A.itemID] or 0) + lot.count
@@ -643,6 +811,17 @@ function A.Buy(prof, needed)
   A.RestartScan(prof)
   A.status = "Подходящих лотов в списке больше нет, ищу заново."
   return false
+end
+
+-- One call, one lot at most. Re-entrant calls cannot place another bid.
+function A.Buy(prof, needed)
+  if A.buying then return false end
+  A.buying = true
+  A.purchaseSent = false
+  local ok, result = pcall(buyOne, prof, needed)
+  A.buying = false
+  if not ok then error(result, 0) end
+  return result
 end
 
 -- What the AH left-click should do for the current target item.

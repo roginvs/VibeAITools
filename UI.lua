@@ -549,6 +549,55 @@ function UI.EstimateBuy(plan)
   return best
 end
 
+-- Items the player can mark as missing from the window.
+function UI.RebuyItem(plan)
+  if not plan or not plan.current then return nil end
+  local est = UI.EstimateBuy(plan)
+  if est then return est end
+  local transit = {}
+  for id, n in pairs(plan.transit or {}) do transit[id] = n end
+  for _, p in ipairs(VP.InitDB().mailPending or {}) do
+    transit[p.id] = (transit[p.id] or 0) + (tonumber(p.count) or 0)
+  end
+  local ids = {}
+  for id, n in pairs(plan.current.gross or {}) do
+    if (transit[id] or 0) > 0 then ids[#ids + 1] = id end
+  end
+  table.sort(ids)
+  for _, id in ipairs(ids) do
+    local have = (plan.bags[id] or 0) + (plan.bank[id] or 0) + ((plan.mail or {})[id] or 0)
+    if have < (plan.current.gross[id] or 0) then
+      return { id = id, count = transit[id] }
+    end
+  end
+  return nil
+end
+
+function UI.ConfirmMissingMail(plan, est)
+  if not StaticPopupDialogs or not StaticPopup_Show then return end
+  local id = est.id
+  local name = VP.Planner.ItemName(plan.prof, id)
+  local n = (plan.transit and plan.transit[id]) or 0
+  for _, p in ipairs(VP.InitDB().mailPending or {}) do
+    if p.id == id then n = n + (tonumber(p.count) or 0) end
+  end
+  StaticPopupDialogs["VIBEPROF_MISSING_MAIL"] = {
+    text = "%s",
+    button1 = "Письма нет, сбросить",
+    button2 = "Отмена",
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    OnAccept = function()
+      if not VP.IsActive() then return end
+      VP.Mail.ForgetMissing(id)
+      VP.Refresh()
+    end,
+  }
+  StaticPopup_Show("VIBEPROF_MISSING_MAIL",
+    name .. ": не учитывать " .. n .. " шт. в пути.\nСначала проверь почтовый ящик. Если письмо всё же придёт, получится лишний предмет.\nСейчас ничего не покупается.")
+end
+
 local function ahDecision(plan, buy)
   local prof = plan.prof
   local A = VP.Auction
@@ -1296,10 +1345,20 @@ function UI.Perform(d)
       UI.ShowHint("Нажми ЛКМ ещё раз на аукционе: найди нужные материалы")
     else
       local A = VP.Auction
-      local ok = A.Buy(prof, buy.count)
       local name = VP.Planner.ItemName(prof, buy.id)
+      if A.itemID ~= buy.id then
+        VP.Refresh()
+        UI.ShowHint("Предмет для покупки изменился. Нажми ЛКМ ещё раз: найди на аукционе " .. name)
+        return
+      end
+      local ok = A.Buy(prof, buy.count)
       if ok then
         UI.ShowHint("Подожди письмо: " .. name .. ", затем иди к почтовому ящику и забери покупку")
+      elseif A.safetyRequest then
+        UI.ShowHint(A.status)
+      elseif A.RemainingNeed(prof, buy.id) <= 0 then
+        VP.Refresh()
+        UI.ShowHint(VP.Planner.ItemName(prof, buy.id) .. ": покупать больше не нужно. Проверь сумки, банк и почту")
       elseif A.confirm and A.results and A.results[1] then
         local lot = A.results[1]
         UI.ShowHint("Нажми ЛКМ ещё раз: подтверди покупку на аукционе - " .. name .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout))
@@ -1723,10 +1782,9 @@ function UI.CreateWindow()
   rebuy:SetScript("OnClick", function()
     if not VP.IsActive() then return end
     local plan = VP.plan
-    local est = plan and UI.EstimateBuy(plan)
+    local est = plan and UI.RebuyItem(plan)
     if est and VP.Auction.IsOpen() then
-      VP.Mail.buyOverride = est.id
-      VP.Refresh()
+      UI.ConfirmMissingMail(plan, est)
     end
   end)
   rebuy:Hide()
@@ -2007,7 +2065,7 @@ function UI.UpdateWindow(d, plan)
   end
   f.act:SetText(d.click == "window" and "Подсказка" or action)
   if f.rebuy then
-    local est = UI.EstimateBuy(plan)
+    local est = UI.RebuyItem(plan)
     if est and VP.Auction.IsOpen() and VP.Mail and VP.Mail.buyOverride ~= est.id and not VP.Mail.HasPending() then
       f.rebuy:Show()
     else

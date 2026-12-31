@@ -59,14 +59,21 @@ function T.RowColor(r)
 end
 
 function T.RowText(r, withPrice)
-  local transitText = tostring(r.transit or 0)
+  local pending = 0
+  for _, p in ipairs(VP.InitDB().mailPending or {}) do
+    if p.id == r.id then pending = pending + (tonumber(p.count) or 0) end
+  end
+  local transitText = tostring((r.mail or 0) + (r.transit or 0) + pending)
+  local eta = ""
   if (r.transit or 0) > 0 and VP.Mail and VP.Mail.TransitRemaining then
     local left = VP.Mail.TransitRemaining(r.id)
-    if left then transitText = transitText .. ", ещё ~" .. VP.Mail.FormatRemaining(left) end
+    if left then eta = " (в пути ещё ~" .. VP.Mail.FormatRemaining(left) .. ")" end
   end
-  local s = string.format("%s: нужно %d | есть %d | на почте %d | в пути %s | %s %d",
-    r.name, r.need, r.have, r.mail, transitText, r.crafted and "сделать" or "купить", r.buy)
-  s = T.RowColor(r) .. s .. "|r"
+  local missing = r.buy or 0
+  if not r.crafted then missing = math.max(0, missing - pending) end
+  local s = string.format("%s: нужно %d | есть (сумки + банк) %d | в пути %s | %s %d",
+    r.name, r.need, r.have, transitText, r.crafted and "сделать" or "купить", missing)
+  s = T.RowColor(r) .. s .. eta .. "|r"
   if r.estimate and r.buy <= 0 then
     s = s .. YELLOW .. " - проверь почтовый ящик|r"
   end
@@ -318,7 +325,8 @@ function T.Build(d, plan)
           local have = (plan.bags[id] or 0) + (plan.bank[id] or 0)
           local mail = plan.mail and plan.mail[id] or 0
           r = { id = id, name = P.ItemName(prof, id), need = per * needed,
-            have = have, mail = mail, buy = (plan.buyNow and plan.buyNow[id]) or 0,
+            have = have, mail = mail, transit = (plan.transit and plan.transit[id]) or 0,
+            buy = (plan.buyNow and plan.buyNow[id]) or 0,
             crafted = prof.crafted[id] ~= nil }
         end
         add(T.RowText(r, false))
@@ -439,8 +447,26 @@ function T.Build(d, plan)
     end
   end
 
+  if plan.current and (ctx == "trainer" or ctx == "vendor") then
+    add(col(HEAD, "Материалы для текущего шага"))
+    for _, r in ipairs(T.MaterialRows(plan, false)) do add(T.RowText(r, false)) end
+  elseif plan.current and ctx == "craft" then
+    local spell = C.TargetRecipe(plan)
+    local recipe = spell and prof.recipes[spell]
+    local shown = {}
+    if recipe then for _, rg in ipairs(recipe.reagents) do shown[rg[1]] = true end end
+    local started = false
+    for _, r in ipairs(T.MaterialRows(plan, false)) do
+      if not shown[r.id] then
+        if not started then add(col(HEAD, "Материалы для текущего шага")); started = true end
+        add(T.RowText(r, false))
+      end
+    end
+  end
   if plan.bankCachedAt and time and time() - plan.bankCachedAt > 7 * 86400 then
     add(col(YELLOW, "банк: давно не открывали"))
+  elseif plan.current and not plan.bankCachedAt then
+    add(col(YELLOW, "Банк ещё не сохранён: открой банк, чтобы аддон учёл его содержимое"))
   end
   if VP.lastError then
     add(col(RED, "Последняя ошибка: " .. tostring(VP.lastError)))

@@ -53,8 +53,16 @@ left()
 VP.Refresh()
 check(VP.decision.click == "window", "second click still sends player to mail: " .. tostring(VP.decision.click))
 UI.ShowWindow()
+local savedBuys = {}
+for i, rec in ipairs(VP.InitDB().mailBuys) do savedBuys[i] = rec end
+StaticPopupDialogs = StaticPopupDialogs or {}
+function StaticPopup_Show() return {} end
 UI.window.rebuy._scripts.OnClick(UI.window.rebuy)
+check(VP.decision.click == "window", "rebuy waits for popup confirmation: " .. tostring(VP.decision.click))
+StaticPopupDialogs["VIBEPROF_MISSING_MAIL"].OnAccept()
 check(VP.decision.click == "search" or VP.decision.click == "buy", "explicit rebuy from window allows buying: " .. tostring(VP.decision.click))
+VP.InitDB().mailBuys = savedBuys
+VP.Refresh()
 UI.window:Hide()
 
 UI.RenderLauncherTooltip(true)

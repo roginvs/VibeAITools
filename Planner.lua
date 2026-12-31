@@ -71,6 +71,31 @@ function P.SnapshotBank()
   return true
 end
 
+-- Read-only fallback: VibeExport remembers this character's bank too.
+function P.ImportBank()
+  local ext = _G.VibeExportDB
+  local b = type(ext) == "table" and ext.bank or nil
+  if type(b) ~= "table" or type(b.main) ~= "table" then return false end
+  local at = tonumber(b.updatedAt)
+  if not at or at <= 0 then return false end
+  local db = VP.InitDB()
+  if db.bank and (tonumber(db.bank.updatedAt) or 0) >= at then return false end
+  local counts = {}
+  for _, list in ipairs({ b.main, type(b.bagItems) == "table" and b.bagItems or {} }) do
+    for _, item in ipairs(list) do
+      if type(item) == "table" then
+        local id = tonumber(item.itemID)
+        local n = tonumber(item.count) or 1
+        if id and id > 0 and id == math.floor(id) and n > 0 then
+          counts[id] = (counts[id] or 0) + math.floor(n)
+        end
+      end
+    end
+  end
+  db.bank = { updatedAt = at, items = counts }
+  return true
+end
+
 -- Returns bags, bank, total (itemID -> count). Bank is the live bank if open, else the cache.
 function P.GetInventory()
   local db = VP.InitDB()
@@ -78,6 +103,8 @@ function P.GetInventory()
   local bank = {}
   if P.BankIsOpen() then
     P.SnapshotBank()
+  else
+    P.ImportBank()
   end
   if db.bank and type(db.bank.items) == "table" then bank = db.bank.items end
   local total = {}
@@ -515,22 +542,19 @@ function P.Build(profKey)
   return plan
 end
 
--- Bank events
+-- Bank events: remember the bank even while the addon itself is paused.
 VP.On("BANKFRAME_OPENED", function()
   VP.bankOpen = true
-  if VP.IsActive() then P.SnapshotBank(); VP.RequestUpdate() end
+  P.SnapshotBank()
+  if VP.IsActive() then VP.RequestUpdate() end
 end)
 VP.On("BANKFRAME_CLOSED", function()
-  if VP.bankOpen and VP.IsActive() then P.SnapshotBank() end
+  if VP.bankOpen then P.SnapshotBank() end
   VP.bankOpen = false
-  VP.RequestUpdate()
+  if VP.IsActive() then VP.RequestUpdate() end
 end)
-VP.On("PLAYERBANKSLOTS_CHANGED", function()
-  if P.BankIsOpen() and VP.IsActive() then P.SnapshotBank() end
-end)
-VP.On("PLAYERBANKBAGSLOTS_CHANGED", function()
-  if P.BankIsOpen() and VP.IsActive() then P.SnapshotBank() end
-end)
-VP.On("BAG_UPDATE", function()
-  if P.BankIsOpen() and VP.IsActive() then P.SnapshotBank() end
-end)
+for _, ev in ipairs({ "PLAYERBANKSLOTS_CHANGED", "PLAYERBANKBAGSLOTS_CHANGED", "BAG_UPDATE", "PLAYER_LOGOUT" }) do
+  VP.On(ev, function()
+    if P.BankIsOpen() then P.SnapshotBank() end
+  end)
+end

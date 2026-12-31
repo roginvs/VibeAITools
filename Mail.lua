@@ -250,6 +250,9 @@ local function failPending(index, reason)
   if A then
     A.spent = math.max(0, (A.spent or 0) - (p.buyout or 0))
     A.bought[p.id] = math.max(0, (A.bought[p.id] or 0) - (p.count or 0))
+    if p.visit and p.visit == A.visit then
+      A.visitSpent = math.max(0, (A.visitSpent or 0) - (p.buyout or 0))
+    end
     A.status = "Покупка не прошла: " .. tostring(p.name) .. (reason and (" (" .. reason .. ")") or "")
   end
   VP.RequestUpdate()
@@ -287,6 +290,26 @@ function M.PendingRemaining()
     end
   end
   return maxLeft
+end
+
+-- The player explicitly says the expected items never arrived.
+-- Forget only the recorded in-transit purchases of this item; do not buy anything.
+function M.ForgetMissing(id)
+  local d = db()
+  local count = 0
+  for _, list in ipairs({ records(d), d.mailPending }) do
+    for i = #list, 1, -1 do
+      local r = list[i]
+      if r.id == id and r.state ~= "inbox" then
+        count = count + (tonumber(r.count) or 0)
+        table.remove(list, i)
+      end
+    end
+  end
+  M.buyOverride = nil
+  if VP.Debug then VP.Debug.Add("missing mail forgotten: " .. tostring(id) .. " x" .. tostring(count)) end
+  VP.RequestUpdate()
+  return count
 end
 
 -- Pending blocks another purchase only for a few seconds.
