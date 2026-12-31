@@ -76,6 +76,7 @@ local defaults = {
   spent = nil,      -- { purchases, training, sales, steps }
   bulk = nil,       -- { on, target, auth, budget, spent, base }
   sellAH = true,    -- sell surplus on the auction house when it pays clearly more
+  sellPriceMode = "fast", -- "fast" sells quickly, "high" posts at lowest - 1c
   autoBags = true,  -- move profession items into the bag holding the profession tool
 }
 
@@ -139,6 +140,10 @@ function VP.ValidateDB(d)
       fixed[#fixed + 1] = name
     end
   end
+
+  section("sellPriceMode", function()
+    if d.sellPriceMode ~= "fast" and d.sellPriceMode ~= "high" then d.sellPriceMode = defaults.sellPriceMode end
+  end)
 
   section("autoBags", function()
     if type(d.autoBags) ~= "boolean" then d.autoBags = defaults.autoBags end

@@ -764,7 +764,8 @@ function S.LockedAH(plan)
         if n > 0 then
           local c = VP.Auction and VP.Auction.CachedSellScan and VP.Auction.CachedSellScan(id)
           local market = c and c.lowestUnit and c.lowestUnit > 0 and c.lowestUnit or nil
-          if S.Where(prof, id, n, sellPrice(id), market) == "ah" then
+          if S.Where(prof, id, n, sellPrice(id), market) == "ah"
+              and not (VP.Auction.SellFloorAboveMarket and VP.Auction.SellFloorAboveMarket(prof, { id = id, count = n, vendor = sellPrice(id) })) then
             return VP.Planner.ItemName(prof, id)
           end
         end
@@ -884,6 +885,10 @@ function S.Surplus(plan)
     local cached = VP.Auction and VP.Auction.CachedSellScan and VP.Auction.CachedSellScan(st.id)
     if cached and cached.lowestUnit and cached.lowestUnit > 0 then market = cached.lowestUnit end
     local where, net = S.Where(prof, st.id, totals[st.id], vendorPrice, market)
+    if where == "ah" and market and VP.Auction and VP.Auction.SellFloorAboveMarket
+        and VP.Auction.SellFloorAboveMarket(prof, { id = st.id, count = totals[st.id], vendor = vendorPrice }) then
+      where = "vendor"
+    end
     st.where = where
     st.ahNet = net
     st.ref = market or VP.Planner.Price(prof, st.id)

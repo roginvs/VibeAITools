@@ -884,6 +884,9 @@ local function postDecision(d, plan)
     local rejected = false
     if scan and scan.scanned and scan.lowestUnit and scan.lowestUnit > 0 then
       rejected = VP.Sell.Where(plan.prof, o.id, totals[o.id], o.vendor, scan.lowestUnit) ~= "ah"
+      if not rejected and A.SellFloorAboveMarket then
+        rejected = A.SellFloorAboveMarket(plan.prof, { id = o.id, count = totals[o.id], vendor = o.vendor })
+      end
     end
     if not rejected then
       st, S = o, scan
@@ -911,7 +914,8 @@ local function postDecision(d, plan)
         label = "ЛКМ: отделить излишек " .. st.name .. " x" .. st.sell,
         todo = "Нажми ЛКМ: отделить излишек " .. st.name .. " x" .. st.sell .. " для аукциона." }
     end
-    local unit = select(2, A.SellPrice(plan.prof, st))
+    local unit, reason = A.ChooseSellUnit(plan.prof, st)
+    local why = reason and (", " .. reason) or ""
     local n = st.sell or st.count
     if not (A.singleOnly and A.singleOnly[st.id]) then
       n = 0
@@ -926,8 +930,8 @@ local function postDecision(d, plan)
       lots = ", " .. n .. " " .. VP.Plural(n, "лот", "лота", "лотов")
     end
     return { click = "post", sell = st,
-      label = "ЛКМ: выставить " .. st.name .. " x" .. n .. " за " .. VP.Money(buyout) .. " (" .. VP.Money(unit) .. "/шт" .. lots .. ")",
-      todo = "Выстави на аукцион " .. st.name .. " x" .. n .. "." }
+      label = "ЛКМ: выставить " .. st.name .. " x" .. n .. " за " .. VP.Money(buyout) .. " (" .. VP.Money(unit) .. "/шт" .. lots .. why .. ")",
+      todo = "Выстави на аукцион " .. st.name .. " x" .. n .. " по " .. VP.Money(unit) .. "/шт" .. why .. "." }
   end
   if A.waiting then
     local text = "Жду ответа аукциона, затем выставлю " .. tostring(st.name)
@@ -3519,6 +3523,16 @@ function UI.CreateOptions(f)
   end)
   f.sellToggle = sellToggle
   tip(sellToggle, "Продажа излишков", "Если включено, изделия и лишние материалы выгоднее продать на аукционе. Иначе всё идёт торговцу.")
+  local priceMode = makeButton(box, "Цена продажи: быстро продать", 280, BH)
+  priceMode:SetPoint("LEFT", sellToggle, "RIGHT", 6, 0)
+  priceMode:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    local db = VP.InitDB()
+    db.sellPriceMode = VP.Auction.SellPriceMode() == "fast" and "high" or "fast"
+    VP.Refresh()
+  end)
+  f.sellPriceMode = priceMode
+  tip(priceMode, "Цена продажи", "Быстро продать: ниже минимальной цены и не выше рынка Аукционатора; если дешёвые лоты сильно дороже рынка, чуть ниже рынка. Дороже: на 1 медяк ниже минимальной цены, как раньше.")
   local sellPreview = label(box, "", 4, -202, 624)
   f.sellPreview = sellPreview
   f.sellCells = {}
@@ -3739,7 +3753,7 @@ function UI.LayoutOptions(f)
 
   -- Продажа
   section(3)
-  y = UI.FlowButtons(box, { f.sellToggle }, y)
+  y = UI.FlowButtons(box, { f.sellToggle, f.sellPriceMode }, y)
   local rows = f.sellRows or {}
   local used = 0
   if #rows == 0 then
@@ -3853,6 +3867,9 @@ function UI.RefreshSections()
   end
   if f.sellToggle then
     f.sellToggle:SetText("Продавать излишки на аукционе: " .. (VP.Sell.AHEnabled() and "вкл" or "выкл"))
+  end
+  if f.sellPriceMode then
+    f.sellPriceMode:SetText("Цена продажи: " .. (VP.Auction.SellPriceMode() == "high" and "дороже" or "быстро продать"))
   end
   if f.sellPreview and plan then
     local ah, vendor = VP.Sell.Surplus(plan)

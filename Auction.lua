@@ -1158,23 +1158,131 @@ VP.On("AUCTION_ITEM_LIST_UPDATE", function()
   A.sellCache[S.id] = { lowestUnit = lowest, at = S.scannedAt }
   A.status = lowest and ("Минимальная цена выкупа: " .. VP.Money(lowest) .. "/шт") or "Других лотов нет, цена по Аукционатору"
   log("sell scan done lowest=" .. tostring(lowest))
+  do
+    local unit, reason, info = A.ChooseSellUnit(S.prof or A.prof or VP.professions.jc,
+      { id = S.id, count = 1 })
+    log("sell price " .. tostring(name) .. " mode=" .. tostring(info.mode)
+      .. " lowest=" .. tostring(lowest) .. " ref=" .. tostring(info.ref)
+      .. " floor=" .. tostring(info.floor) .. " -> " .. tostring(unit) .. "/шт: " .. tostring(reason)
+      .. (info.vendorInstead and " (порог выше рынка: торговцу)" or ""))
+  end
   VP.RequestUpdate()
 end)
 
 -- Price for one stack. Returns buyout for the stack, unit price.
-function A.SellPrice(prof, st)
-  local vendor = st.vendor or 0
-  local floor = math.ceil(vendor * VP.Sell.AH_FLOOR)
-  local unit
+--
+-- Sell price modes (option "Цена продажи" in the right-click options window):
+--   "fast" (default): sell quickly. Post at the lower of (lowest current unit price - 1c)
+--     and the robust Auctionator reference (median of recent scans). If the cheapest
+--     current lots are far above the reference, post slightly below the reference.
+--   "high": old behaviour, lowest current unit price - 1c.
+-- Never below the floor where the net after the 5% AH cut and the 24h deposit
+-- equals 1.2x the vendor price. If that floor is above the market, the item goes to the vendor.
+A.SELL_FAR = 1.10        -- cheapest lot is "far above" the reference when above 110%
+A.SELL_UNDERCUT = 0.95   -- then post at 95% of the reference
+
+function A.SellPriceMode()
+  local db = VP.InitDB()
+  return db.sellPriceMode == "high" and "high" or "fast"
+end
+
+-- Robust market reference per unit for selling: Auctionator median of recent scans,
+-- otherwise the current Auctionator price. Never raised by the current scan.
+function A.SellReference(prof, id)
+  local hist, n = A.HistoryMedian(prof, id)
+  if hist and hist > 0 then return hist, "медиана Аукционатора" end
+  local cur = VP.Planner.Price(prof, id)
+  if cur and cur > 0 then return cur, "цена Аукционатора" end
+  return nil, nil
+end
+
+-- Lowest unit price whose net (after 5% cut and 24h deposit) is at least 1.2x vendor.
+function A.SellFloor(id, vendor, count)
+  vendor = tonumber(vendor) or 0
+  if vendor <= 0 then return 1 end
+  local Sell = VP.Sell
+  count = math.max(1, tonumber(count) or 1)
+  local depositPerUnit = Sell.Deposit(id, count, vendor) / count
+  local floor = math.ceil((vendor * Sell.AH_FLOOR + depositPerUnit) / Sell.AH_CUT)
+  if floor < 1 then floor = 1 end
+  return floor
+end
+
+local function sellScanLowest(st)
   local S = A.sell
-  if S and S.id == st.id and S.scanned and S.lowestUnit then
-    unit = math.floor(S.lowestUnit) - 1
-  else
-    unit = VP.Planner.Price(prof, st.id) or floor
+  if S and S.id == st.id and S.scanned then
+    if S.lowestUnit and S.lowestUnit > 0 then return S.lowestUnit end
+    return nil
   end
-  if unit < floor then unit = floor end
+  local c = A.CachedSellScan and A.CachedSellScan(st.id)
+  if c and c.lowestUnit and c.lowestUnit > 0 then return c.lowestUnit end
+  return nil
+end
+
+-- Single helper. Returns unit price, reason text, info table.
+function A.ChooseSellUnit(prof, st)
+  local vendor = st.vendor or (VP.Sell.VendorPrice and VP.Sell.VendorPrice(st.id)) or 0
+  local floor = A.SellFloor(st.id, vendor, st.count)
+  local lowest = sellScanLowest(st)
+  local ref, refName = A.SellReference(prof, st.id)
+  local mode = A.SellPriceMode()
+  local unit, reason, market
+  if mode == "high" then
+    if lowest then
+      unit, market = math.floor(lowest) - 1, lowest
+      reason = "дороже: на 1м ниже минимальной цены"
+    elseif ref then
+      unit, market = math.floor(ref), ref
+      reason = "дороже: " .. refName .. ", других лотов нет"
+    else
+      unit, market = floor, nil
+      reason = "нет цены рынка"
+    end
+  elseif lowest and ref then
+    if lowest > ref * A.SELL_FAR then
+      unit, market = math.floor(ref * A.SELL_UNDERCUT), ref
+      reason = "ниже рынка Аукционатора: дешёвые лоты сильно дороже рынка"
+    else
+      local under = math.floor(lowest) - 1
+      if under <= ref then
+        unit, reason = under, "на 1м ниже минимальной цены"
+      else
+        unit, reason = math.floor(ref), "по рынку Аукционатора"
+      end
+      market = math.min(lowest, ref)
+    end
+  elseif lowest then
+    unit, market = math.floor(lowest) - 1, lowest
+    reason = "на 1м ниже минимальной цены"
+  elseif ref then
+    unit, market = math.floor(ref * A.SELL_UNDERCUT), ref
+    reason = "ниже рынка Аукционатора, других лотов нет"
+  else
+    unit, market = floor, nil
+    reason = "нет цены рынка"
+  end
   if unit < 1 then unit = 1 end
+  local vendorInstead = false
+  if vendor > 0 and market and floor > market then
+    vendorInstead = true
+  end
+  if unit < floor then
+    unit = floor
+    reason = reason .. ", но не ниже цены торговца с комиссией и залогом"
+  end
+  return unit, reason, { lowest = lowest, ref = ref, refName = refName, floor = floor,
+    market = market, mode = mode, vendorInstead = vendorInstead }
+end
+
+function A.SellPrice(prof, st)
+  local unit = A.ChooseSellUnit(prof, st)
   return unit * st.count, unit
+end
+
+-- After a sell scan: should this item go to the vendor because the floor is above the market?
+function A.SellFloorAboveMarket(prof, st)
+  local _, _, info = A.ChooseSellUnit(prof, st)
+  return info.vendorInstead
 end
 
 -- Post one stack from bags. Call only from a click handler.
@@ -1243,7 +1351,7 @@ function A.PostOne(prof, st)
     if ClearCursor then ClearCursor() end
     return false, "Не удалось положить предмет в ячейку продажи. Открой вкладку аукциона и нажми ЛКМ ещё раз"
   end
-  local _, unit = A.SellPrice(prof, st)
+  local unit, priceReason, priceInfo = A.ChooseSellUnit(prof, st)
   local stackSize = st.count
   local numStacks = 1
   local sellCount, stackCount, totalCount
@@ -1308,7 +1416,9 @@ function A.PostOne(prof, st)
   db.ahPosted[#db.ahPosted + 1] = { id = st.id, count = postedCount, buyout = buyout, at = time and time() or 0 }
   while #db.ahPosted > 50 do table.remove(db.ahPosted, 1) end
   A.status = "Выставлено: " .. st.name .. " x" .. postedCount .. " за " .. VP.Money(buyout) .. " (" .. VP.Money(unit) .. "/шт), 24 ч"
-  log("posted " .. st.name .. " x" .. postedCount .. " stacks=" .. tostring(numStacks) .. " buyout=" .. tostring(buyout))
+  log("posted " .. st.name .. " x" .. postedCount .. " stacks=" .. tostring(numStacks) .. " buyout=" .. tostring(buyout)
+    .. " unit=" .. tostring(unit) .. " mode=" .. tostring(priceInfo.mode) .. " lowest=" .. tostring(priceInfo.lowest)
+    .. " ref=" .. tostring(priceInfo.ref) .. " floor=" .. tostring(priceInfo.floor) .. ": " .. tostring(priceReason))
   -- Keep the scan so the same item is not rescanned within 60 seconds.
   if A.sell and A.sell.scanned then
     A.sellCache = A.sellCache or {}
