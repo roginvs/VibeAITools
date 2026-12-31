@@ -906,7 +906,13 @@ function UI.UpdateWindow(d, plan)
     putHeader(f, f.statusTitle, "", 0)
     f.alt:Hide()
   else
-    y = putHeader(f, f.statusTitle, "|cffffb347Состояние: " .. (mode and mode.title or "") .. "|r", y) + 8
+    local modeNames = {
+      jc = "Прокачка ювелирного дела",
+      earn = "Зарабатывание",
+      ench = "Прокачка наложения чар",
+    }
+    local modeName = modeNames[VP.Modes.Current()] or (mode and mode.title) or ""
+    y = putHeader(f, f.statusTitle, "|cffffb347Режим: " .. modeName .. "|r", y) + 8
     y = putHeader(f, f.headSkill, first, y) + 6
     local nowWidth = CONTENT_W
     if plan.current and #plan.current.step.options > 1 then
@@ -970,7 +976,8 @@ function UI.UpdateWindow(d, plan)
         if i > 3 then break end
         if type(action) == "string" then list[#list + 1] = action end
       end
-      if #list > 0 then extra[#extra + 1] = "|cffffd100Основные действия:|r " .. table.concat(list, "; ") end
+      if #list > 0 then local caption = tab == "earn" and "Дальше для заработка:|r " or "Основные действия:|r "
+        extra[#extra + 1] = "|cffffd100" .. caption .. table.concat(list, "; ") end
     end
     local optional = {}
     for _, task in ipairs(tasks.optional or {}) do

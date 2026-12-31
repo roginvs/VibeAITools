@@ -1387,6 +1387,15 @@ function VP.Refresh()
       if sd and ed.click == "window" then sd.ench = true; ed = sd end
     end
     ep.tasks = { required = {}, later = {}, optional = {} }
+    if ed and VP.Daily and VP.Daily.Enabled() and VP.Planner.GetSkill(VP.professions.jc) then
+      local active = VP.Daily.ActiveQuest()
+      local dd = active and VP.Daily.Decide(ep)
+      if dd and dd.activeDaily then
+        ed.optionalDaily = dd
+        local text = dd.dailyAction .. ". " .. dd.dailyReagents
+        ep.tasks.optional[1] = { kind = "extra", priority = "optional", action = text, text = text, label = text, available = true }
+      end
+    end
     ed.nextActions = {}
     VP.decision = ed
     UI.UpdateLauncher(ed, ep)
@@ -1468,13 +1477,35 @@ function VP.Refresh()
       if md then d = md end
     end
   end
-  -- Jewelcrafting dailies. A daily already in the quest log is the main action,
-  -- even when the current hint is an auction search, purchase, craft or posting.
+  local beforeDaily = d
+  -- Jewelcrafting dailies.
+  -- Earn mode: an active daily is the main action.
+  -- Leveling mode: the leveling route is main; the daily is optional unless it is doable here
+  -- and the leveling route has nothing to do at this place.
   if VP.Daily and d then
     local dd = VP.Daily.Decide(plan)
     if dd and dd.daily then
       if dd.activeDaily and not dd.dailySkipped then
-        d = dd
+        local useDaily = false
+        if VP.Earn and VP.Earn.On() then
+          useDaily = true
+        elseif d.click ~= "wait" and d.click ~= "mail" then
+          local place = VP.Planner.OpenPlace(plan)
+          if dd.dailyTurnIn then
+            useDaily = true
+          elseif VP.Daily.AtTimothy() and d.click ~= "learn" then
+            useDaily = true
+          elseif d.done or plan.state == "done" then
+            useDaily = true
+          elseif place and d.click == "window" and not d.openJC and not d.space and VP.Daily.DoableHere(dd, plan) then
+            useDaily = true
+          elseif place == "auction" and (dd.click == "search" or dd.click == "buy")
+              and d.click ~= "search" and d.click ~= "buy" and d.click ~= "post"
+              and d.click ~= "sellscan" and d.click ~= "estimate" and not d.space then
+            useDaily = true
+          end
+        end
+        if useDaily then d = dd else d.optionalDaily = dd end
       elseif dd.dailySkipped then
         if d.done then d = dd else d.optionalDaily = dd end
       elseif VP.Modes and VP.Modes.Current() ~= "ench" and (d.done or d.click == "window") then
@@ -1498,11 +1529,38 @@ function VP.Refresh()
   end
   plan.tasks = VP.Planner.Tasks(plan, d)
   if plan.tasks and plan.tasks.optional then
-    for _, od in ipairs({ d.optionalEmblem, d.optionalDaily }) do
-      if od then table.insert(plan.tasks.optional, { kind = "extra", priority = "optional", action = od.label, text = od.label, label = od.label, available = true }) end
+    if d.optionalDaily then
+      local od = d.optionalDaily
+      local text = od.dailyAction and (od.dailyAction .. ". " .. od.dailyReagents) or od.label
+      table.insert(plan.tasks.optional, 1, { kind = "extra", priority = "optional", action = text, text = text, label = text, available = true })
+    end
+    if d.optionalEmblem then
+      local od = d.optionalEmblem
+      table.insert(plan.tasks.optional, { kind = "extra", priority = "optional", action = od.label, text = od.label, label = od.label, available = true })
     end
   end
   d.nextActions = UI.NextActions(d, plan)
+  -- Earn mode: list earning strategies, not the jewelcrafting leveling route.
+  if VP.Earn and VP.Earn.On() then
+    local out = {}
+    local function addEarn(text)
+      if text and text ~= "" and #out < 3 then
+        for _, old in ipairs(out) do if old == text then return end end
+        out[#out + 1] = text
+      end
+    end
+    if beforeDaily and beforeDaily ~= d then
+      addEarn(tostring(beforeDaily.label or beforeDaily.todo or ""))
+    end
+    local ep = plan.earn
+    for _, row in ipairs(ep and ep.planned or {}) do
+      addEarn("для заработка: сделай " .. tostring(row.cut.name) .. " x" .. tostring(row.qty) .. " и выставь на аукцион")
+    end
+    if #out == 0 and not (d.done) then
+      addEarn("затем проверь прибыльные огранки и продай готовые камни на аукционе")
+    end
+    d.nextActions = out
+  end
   VP.decision = d
   UI.WatchDesignLock(d)
   UI.UpdateLauncher(d, plan)

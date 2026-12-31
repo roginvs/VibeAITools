@@ -181,6 +181,26 @@ local function questOpen()
 end
 DL.QuestOpen = questOpen
 
+function DL.AtTimothy()
+  local interacting = questOpen()
+    or (GossipFrame and GossipFrame.IsShown and GossipFrame:IsShown())
+    or (VP.Craft and VP.Craft.TrainerOpen and VP.Craft.TrainerOpen())
+  if not interacting then return false end
+  local name = VP.Safe(UnitName, "npc")
+  return name == "Тимоти Джонс" or name == "Timothy Jones"
+end
+
+-- Can the daily step be done where the player is now?
+function DL.DoableHere(dd, plan)
+  if not dd or dd.dailySkipped then return false end
+  if dd.click == "dailycombine" or dd.click == "dailyturnin" then return true end
+  if (dd.click == "search" or dd.click == "buy") and VP.Auction.IsOpen() then return true end
+  local place = VP.Planner.OpenPlace(plan)
+  if dd.dailyPlace and dd.dailyPlace == place then return true end
+  if DL.AtTimothy() then return true end
+  return false
+end
+
 -- Returns a decision or nil.
 function DL.Decide(plan)
   if not plan then return nil end
@@ -234,6 +254,8 @@ function DL.Decide(plan)
     local function finish(dec)
       dec.daily = true
       dec.activeDaily = true
+      dec.dailyAction = dec.label
+      dec.dailyReagents = reagents:gsub("%. $", "")
       dec.label = reagents .. dec.label
       dec.todo = dec.label
       return dec
@@ -241,9 +263,9 @@ function DL.Decide(plan)
 
     if complete or productBags > 0 then
       if questOpen() then
-        return finish({ click = "dailyturnin", label = "ЛКМ: сдать «" .. q.name .. "» у Тимоти Джонса (" .. tok .. ")" })
+        return finish({ click = "dailyturnin", dailyTurnIn = true, label = "ЛКМ: сдать «" .. q.name .. "» у Тимоти Джонса (" .. tok .. ")" })
       end
-      return finish({ click = "window", label = "Иди к Тимоти Джонсу, Даларан, Торговая биржа магов, ювелирная лавка (40.6, 35.3): сдай «" .. q.name .. "» (" .. tok .. ")" })
+      return finish({ click = "window", dailyTurnIn = true, label = "Иди к Тимоти Джонсу, Даларан, Торговая биржа магов, ювелирная лавка (40.6, 35.3): сдай «" .. q.name .. "» (" .. tok .. ")" })
     end
 
     if #missingGems > 0 then
@@ -251,10 +273,10 @@ function DL.Decide(plan)
       local gname = gemName(g)
       local _, bank, mail = have(g)
       if mail >= 1 then
-        return finish({ click = "window", label = "Забери с почты " .. gname .. " x1 для ежедневки «" .. q.name .. "»" })
+        return finish({ click = "window", dailyPlace = "mail", label = "Забери с почты " .. gname .. " x1 для ежедневки «" .. q.name .. "»" })
       end
       if bank >= 1 then
-        return finish({ click = "window", label = "Забери из банка " .. gname .. " x1 для ежедневки «" .. q.name .. "»" })
+        return finish({ click = "window", dailyPlace = "bank", label = "Забери из банка " .. gname .. " x1 для ежедневки «" .. q.name .. "»" })
       end
       if VP.Auction.IsOpen() then
         local kind = VP.Auction.NextClickKind(g)
@@ -269,10 +291,10 @@ function DL.Decide(plan)
 
     if dropBags < 1 then
       if dropMail >= 1 then
-        return finish({ click = "window", label = "Забери с почты " .. q.dropName .. " x1" })
+        return finish({ click = "window", dailyPlace = "mail", label = "Забери с почты " .. q.dropName .. " x1" })
       end
       if dropBank >= 1 then
-        return finish({ click = "window", label = "Забери из банка " .. q.dropName .. " x1" })
+        return finish({ click = "window", dailyPlace = "bank", label = "Забери из банка " .. q.dropName .. " x1" })
       end
       return finish({ click = "window", label = "Добудь «" .. q.dropName .. "» x1: " .. q.farm .. ". На аукционе её не купить." })
     end

@@ -79,7 +79,9 @@ check(d and d.buy and (d.buy.id == 36920 or d.buy.id == 36932), "at AH click buy
 VP.Modes.Set("jc")
 VP.Refresh()
 d = VP.decision
-check(d and d.activeDaily, "active daily is the main action in JC leveling: " .. tostring(d and d.label))
+check(d and not d.activeDaily and d.optionalDaily and d.optionalDaily.activeDaily, "active daily is optional in JC leveling while buying leveling materials: " .. tostring(d and d.label))
+VP.Modes.Set("earn")
+VP.Refresh()
 
 -- Both gems present, bone missing: farm, do not buy the bone.
 MOCK.bags = { [0] = { slots = 16, { id = 36920, count = 1 }, { id = 36932, count = 1 } } }

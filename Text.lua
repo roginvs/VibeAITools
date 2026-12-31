@@ -315,9 +315,23 @@ function UI.Instruction(d, plan)
   local busy = UI.BusyStatus and UI.BusyStatus(d)
   if busy then return busy end
   if not plan or not d or UI.PausedInstruction() then return UI._baseInstruction(d, plan) end
+  if d.activeDaily and d.dailyAction then
+    local t = "Главное: ежедневка ювелира - " .. d.dailyAction .. "\n" .. d.dailyReagents
+    if plan.tasks and plan.tasks.optional then
+      local optional = {}
+      for _, task in ipairs(plan.tasks.optional) do
+        if #optional < 2 then optional[#optional + 1] = task.action end
+      end
+      if #optional > 0 then t = t .. "\nМожно заодно: " .. table.concat(optional, "; ") end
+    end
+    return t
+  end
   if d.ench then
     local t = tostring(d.label or d.todo or "")
     if not (t:find("^Главное") or t:find("^Хватит")) then t = "Главное: " .. t end
+    if d.optionalDaily and d.optionalDaily.label then
+      t = t .. "\nМожно заодно: " .. ((d.optionalDaily.dailyAction and (d.optionalDaily.dailyAction .. ". " .. d.optionalDaily.dailyReagents)) or d.optionalDaily.label)
+    end
     return t
   end
   if d.earn then
@@ -340,7 +354,9 @@ function UI.Instruction(d, plan)
       or (d.click == "window" and original and original:find("^Закрой окно этого тренера"))) then
     lines[#lines + 1] = view.here
   end
-  if view.optional then lines[#lines + 1] = view.optional end
+  if d.optionalDaily and d.optionalDaily.dailyAction and plan.tasks and plan.tasks.optional and plan.tasks.optional[1] then
+    lines[#lines + 1] = "Можно заодно: " .. plan.tasks.optional[1].action
+  elseif view.optional then lines[#lines + 1] = view.optional end
   return table.concat(lines, "\n")
 end
 
