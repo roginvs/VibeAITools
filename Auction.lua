@@ -1536,7 +1536,11 @@ function A.PostOne(prof, st)
   if VP.plan and Sell and Sell.Surplus then
     local fresh = Sell.FreshPlan and Sell.FreshPlan(VP.plan) or VP.plan
     local ah = Sell.Surplus(fresh)
-    if VP.Earn and VP.Earn.On() then ah = VP.Earn.SaleStacks(fresh, ah) end
+    if Sell.SellFirst and Sell.SellFirst() and Sell.AllAHStacks then
+      ah = Sell.AllAHStacks(fresh)
+    elseif VP.Earn and VP.Earn.On() then
+      ah = VP.Earn.SaleStacks(fresh, ah)
+    end
     local current
     local sum = 0
     for _, o in ipairs(ah) do
@@ -1553,6 +1557,21 @@ function A.PostOne(prof, st)
     end
     isMaterial = not Sell.Products(fresh.prof)[st.id]
     if VP.Earn and VP.Earn.On() and VP.Earn.IsEarnSale(st.id) then isMaterial = false end
+    -- Extra sell-first stacks (enchanting mats, scrolls, cuts) are not limited by JC leftover,
+    -- unless the jewelcrafting route still needs this material.
+    if current.enchanting or current.scroll or current.earnCut then
+      local jcNeeds = false
+      local jcPlan = fresh
+      if fresh.prof ~= VP.professions.jc and VP.Planner and VP.Planner.Build then
+        jcPlan = VP.Planner.Build("jc")
+      end
+      if Sell.IsJCMaterial and Sell.IsJCMaterial(st.id)
+          and (tonumber(jcPlan.leftover and jcPlan.leftover[st.id]) or 0) <= 0
+          and not (VP.professions.jc and Sell.Products(VP.professions.jc)[st.id]) then
+        jcNeeds = true
+      end
+      if not jcNeeds then isMaterial = false end
+    end
     preAllowed = sum
     if isMaterial then
       preAllowed = math.min(sum, math.floor(tonumber(fresh.leftover and fresh.leftover[st.id]) or 0))

@@ -656,6 +656,20 @@ end
 S.VendorPrice = sellPrice
 
 -- All AH-destined surplus across modes: JC leftovers, cut gems, unreserved enchanting mats, scrolls.
+
+-- Jewelcrafting reagents and crafted intermediates. Used to keep route materials from being sold as enchanting mats.
+function S.IsJCMaterial(id)
+  local prof = VP.professions.jc
+  if not prof then return false end
+  if prof.crafted and prof.crafted[id] then return true end
+  for _, r in pairs(prof.recipes or {}) do
+    for _, rg in ipairs(r.reagents or {}) do
+      if rg[1] == id then return true end
+    end
+  end
+  return false
+end
+
 function S.AllAHStacks(plan)
   if not S.AHEnabled() then return {} end
   local out, seen = {}, {}
@@ -683,7 +697,12 @@ function S.AllAHStacks(plan)
     for _, st in ipairs(VP.Earn.CutStacks(jcProf)) do add(st) end
     local enchNeed = (plan and plan.enchMode and (plan.need or {})) or nil
     for _, st in ipairs(VP.Earn.EnchantingStacks()) do
-      if not (enchNeed and (tonumber(enchNeed[st.id]) or 0) > 0) then
+      -- 0.10.10: do not offer enchanting mats that this jewelcrafting route still needs.
+      local jcNeeds = false
+      if jcPlan and S.IsJCMaterial(st.id) and (tonumber(jcPlan.leftover and jcPlan.leftover[st.id]) or 0) <= 0 then
+        jcNeeds = true
+      end
+      if not jcNeeds and not (enchNeed and (tonumber(enchNeed[st.id]) or 0) > 0) then
         local v = sellPrice(st.id)
         local floor = VP.Auction and VP.Auction.SellFloor and VP.Auction.SellFloor(st.id, v, st.count) or 0
         local ref = VP.Earn.Reference(jcProf, st.id)
@@ -696,7 +715,10 @@ function S.AllAHStacks(plan)
   end
 
   if VP.Enchant and VP.Enchant.ScrollStacks then
-    for _, st in ipairs(VP.Enchant.ScrollStacks()) do add(st) end
+    for _, st in ipairs(VP.Enchant.ScrollStacks()) do
+      st.scroll = true
+      add(st)
+    end
   end
 
   return out
