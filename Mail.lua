@@ -226,6 +226,8 @@ function M.BeginPurchase(id, lot)
   local p = {
     id = id, name = lot.name, count = lot.count, buyout = lot.buyout,
     money = VP.Safe(GetMoney), at = wall(), t = clock(),
+    prof = VP.Spend and VP.Spend.ProfForItem and VP.Spend.ProfForItem(id) or nil,
+    earn = (VP.Earn and VP.Earn.On and VP.Earn.On()) or nil,
   }
   p.key = tostring(id) .. ":" .. tostring(p.at) .. ":" .. tostring(clock()) .. ":" .. tostring(#d.mailPending) .. ":" .. tostring(lot.buyout)
   d.mailPending[#d.mailPending + 1] = p
@@ -240,7 +242,7 @@ local function confirm(index)
   M.AddRecord(p.id, p.count, p.key or (tostring(p.id) .. ":" .. tostring(p.at) .. ":" .. tostring(p.buyout) .. ":" .. tostring(p.count)))
   if VP.Debug then VP.Debug.Add("purchase confirmed in transit: " .. tostring(p.name) .. " x" .. tostring(p.count)) end
   M.buyOverride = nil
-  if VP.Spend then VP.Spend.AuctionConfirmed(p.buyout) end
+  if VP.Spend then VP.Spend.AuctionConfirmed(p.buyout, p.prof, p.earn) end
   VP.RequestUpdate()
 end
 

@@ -175,6 +175,17 @@ function B.Items(prof)
     end
   end
   if prof.tool then set[prof.tool] = true end
+  -- Never move enchanting items (dusts, rods, vellums) into the jewelcrafting bag.
+  local ench = VP.professions and VP.professions.ench
+  if prof.key == "jc" and ench then
+    for id in pairs(ench.items or {}) do set[id] = nil end
+    for _, r in pairs(ench.recipes or {}) do
+      if r.item then set[r.item] = nil end
+      for _, rg in ipairs(r.reagents or {}) do set[rg[1]] = nil end
+    end
+    for _, r in ipairs(ench.rods or {}) do set[r.item] = nil end
+    for _, t in pairs(ench.vellum or {}) do for _, id in pairs(t) do set[id] = nil end end
+  end
   return set
 end
 

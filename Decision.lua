@@ -1308,6 +1308,8 @@ function VP.Refresh()
   if VP.Recipes and VP.Craft.TrainerOpen() then VP.Recipes.ScanTrainer(false) end
   local plan = VP.Planner.Build(prof.key)
   VP.plan = plan
+  -- Keep this character's enchanting reservation fresh on every tab.
+  if VP.Account and VP.Account.RecordOwn and not (VP.Enchant and VP.Enchant.On()) then pcall(VP.Account.RecordOwn) end
   if VP.Planner.BulkOn() and plan.learned and plan.state == "level" then
     plan.bulk = VP.Planner.BulkPlan(plan)
   end

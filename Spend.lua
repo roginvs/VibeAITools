@@ -56,9 +56,33 @@ function SP.Add(field, amount, key)
 end
 
 -- Confirmed auction purchase (called from the mail confirmation).
-function SP.AuctionConfirmed(buyout)
-  SP.Add("purchases", buyout)
-  if VP.Earn and VP.Earn.On() then
+-- Profession a bought item belongs to: enchanting if it is an enchanting item, else jewelcrafting.
+function SP.ProfForItem(id)
+  local ench = VP.professions and VP.professions.ench
+  if id and ench then
+    if ench.items and ench.items[id] then return "ench" end
+    for _, r in pairs(ench.recipes or {}) do
+      if r.item == id then return "ench" end
+      for _, rg in ipairs(r.reagents or {}) do if rg[1] == id then return "ench" end end
+    end
+  end
+  if VP.Store then return VP.Store.ProfKey() end
+  return "jc"
+end
+
+-- buyout; profKey/earn recorded when the purchase was made (confirmation may come on another tab).
+function SP.AuctionConfirmed(buyout, profKey, earn)
+  if profKey and VP.Store then
+    local amount = math.floor(tonumber(buyout) or 0)
+    if amount > 0 then
+      local s = VP.Store.Spent(profKey)
+      s.purchases = (tonumber(s.purchases) or 0) + amount
+      VP.RequestUpdate()
+    end
+  else
+    SP.Add("purchases", buyout)
+  end
+  if earn or (earn == nil and VP.Earn and VP.Earn.On()) then
     local st = VP.Earn.Stats()
     st.spent = (st.spent or 0) + (tonumber(buyout) or 0)
   end
@@ -174,9 +198,14 @@ local function tryMatch()
   local md, bd = SP.moneyDelta, SP.bagDelta
   if not md or not bd then return end
   if math.abs(md.at - bd.at) > SP.MATCH_WINDOW then return end
-  local prof = currentProf()
   if md.delta < 0 and bd.gainedPlan then
-    SP.Add("purchases", -md.delta, bd.step)
+    if bd.prof and VP.Store and bd.prof ~= VP.Store.ProfKey() then
+      local s = VP.Store.Spent(bd.prof)
+      s.purchases = (tonumber(s.purchases) or 0) + math.floor(-md.delta)
+      VP.RequestUpdate()
+    else
+      SP.Add("purchases", -md.delta, bd.step)
+    end
   elseif md.delta > 0 and bd.lostProduct then
     SP.Add("sales", md.delta, bd.step)
   end
@@ -199,15 +228,19 @@ function SP.OnMerchantBags()
   local before = SP.merchantBags or {}
   SP.merchantBags = now
   local prof = currentProf()
-  local gainedPlan, lostProduct = false, false
+  local gainedPlan, lostProduct, gainedProf = false, false, nil
+  local ench = VP.professions.ench
   for id, n in pairs(now) do
-    if n > (before[id] or 0) and planPurchase(prof, id) then gainedPlan = true end
+    if n > (before[id] or 0) then
+      if planPurchase(prof, id) then gainedPlan = true; gainedProf = nil
+      elseif ench and SP.ProfForItem(id) == "ench" then gainedPlan = true; gainedProf = "ench" end
+    end
   end
   for id, n in pairs(before) do
     if n > (now[id] or 0) and levelingProduct(prof, id) then lostProduct = true end
   end
   if not gainedPlan and not lostProduct then return end
-  SP.bagDelta = { gainedPlan = gainedPlan, lostProduct = lostProduct, at = wall(), step = stepKey() }
+  SP.bagDelta = { gainedPlan = gainedPlan, lostProduct = lostProduct, at = wall(), step = stepKey(), prof = gainedProf }
   tryMatch()
 end
 

@@ -224,7 +224,7 @@ performAction = function(d)
   elseif d.click == "learn" then
     msg = VP.Craft.Learn(plan)
   elseif d.click == "sendowl" then
-    msg = VP.Account.SendToOwl(d.stacks)
+    msg = VP.Account.SendToOwl(d.stacks, d.to)
   elseif d.click == "earnvendor" then
     msg = VP.Earn.SellVendor(d.vendorStacks)
   elseif d.click == "sell" then

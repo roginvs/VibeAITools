@@ -104,6 +104,37 @@ local function vellumFor(step)
 end
 EN.VellumFor = vellumFor
 
+-- Never disenchant jewelcrafting items the jewelcrafting plan may still need,
+-- enchanting rods, or items this character posted / queued for the auction house.
+function EN.KeepFromDisenchant(id)
+  local jc = VP.professions.jc
+  if jc then
+    if jc.items and jc.items[id] then return true end
+    if jc.crafted and jc.crafted[id] then return true end
+    if jc.reserve and jc.reserve[id] then return true end
+    if VP.Sell and VP.Sell.Products and VP.Sell.Products(jc)[id] then return true end
+    if VP.Sell and VP.Sell.Protected and VP.Sell.Protected(jc)[id] then return true end
+  end
+  local ench = VP.professions.ench
+  if ench and ench.protectedItems and ench.protectedItems[id] then return true end
+  local posted = VP.InitDB().ahPosted
+  if type(posted) == "table" then
+    for _, p in ipairs(posted) do if p.id == id then return true end end
+  end
+  if jc and VP.Planner and VP.Planner.Build and VP.Sell and VP.Sell.Surplus then
+    local ok, ah, vendor = pcall(function()
+      local jp = VP.Planner.Build("jc")
+      return VP.Sell.Surplus(jp)
+    end)
+    if ok then
+      for _, list in ipairs({ ah or {}, vendor or {} }) do
+        for _, st in ipairs(list) do if st.id == id and (st.sell or 0) > 0 then return true end end
+      end
+    end
+  end
+  return false
+end
+
 -- Scrolls produced by enchanting vellums: recognised by name prefix.
 local SCROLL_PREFIX = "Свиток чар"
 function EN.ScrollStacks()
@@ -162,6 +193,7 @@ function EN.DisenchantCandidates(plan, wantID)
     local _, ench, g1, g2, g3, g4 = VP.Inventory.LinkParts(link)
     if (ench or 0) ~= 0 or (g1 or 0) ~= 0 or (g2 or 0) ~= 0 or (g3 or 0) ~= 0 or (g4 or 0) ~= 0 then return end
     if not (bought[id] or junk[id]) then return end
+    if EN.KeepFromDisenchant(id) then return end
     if inOutfitter(link) then return end
     local y = EN.YieldFor(tonumber(ilvl) or 0)
     if not y then return end

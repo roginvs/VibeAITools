@@ -239,21 +239,47 @@ function E.Plan(plan)
 end
 
 -- Enchanting materials in bags.
+-- Whole stacks only, and only as many as exceed what enchanting still needs:
+-- this character's own enchanting route plus other characters' recorded needs.
 function E.EnchantingStacks()
   local out = {}
+  local byId = {}
   for bag = 0, (NUM_BAG_SLOTS or 4) do
     local slots = tonumber((VP.Safe(GetContainerNumSlots, bag))) or 0
     for slot = 1, slots do
       local link = VP.Safe(GetContainerItemLink, bag, slot)
       local id = type(link) == "string" and tonumber((link:match("item:(%d+)"))) or nil
-      if id and E.Enchanting[id] and not (VP.Account and VP.Account.ReservedForOwl(id)) then
+      if id and E.Enchanting[id] then
         local _, count, locked = VP.Safe(GetContainerItemInfo, bag, slot)
-        out[#out + 1] = { id = id, bag = bag, slot = slot, count = tonumber(count) or 1, sell = tonumber(count) or 1,
+        count = tonumber(count) or 1
+        byId[id] = byId[id] or { total = 0, stacks = {} }
+        byId[id].total = byId[id].total + count
+        byId[id].stacks[#byId[id].stacks + 1] = { id = id, bag = bag, slot = slot, count = count, sell = count,
           partial = false, locked = (locked and locked ~= 0) and true or false, enchanting = true,
           name = E.Enchanting[id] }
       end
     end
   end
+  for id, g in pairs(byId) do
+    local reserved = (VP.Account and VP.Account.ReservedCount) and VP.Account.ReservedCount(id) or 0
+    local budget = g.total - reserved
+    -- Largest stacks first, so as much surplus as possible is sold in whole stacks.
+    table.sort(g.stacks, function(a, b)
+      if a.count ~= b.count then return a.count > b.count end
+      if a.bag ~= b.bag then return a.bag < b.bag end
+      return a.slot < b.slot
+    end)
+    for _, st in ipairs(g.stacks) do
+      if st.count <= budget then
+        budget = budget - st.count
+        out[#out + 1] = st
+      end
+    end
+  end
+  table.sort(out, function(a, b)
+    if a.bag ~= b.bag then return a.bag < b.bag end
+    return a.slot < b.slot
+  end)
   return out
 end
 
