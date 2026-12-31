@@ -1388,6 +1388,12 @@ function VP.Refresh()
   if VP.Bags and VP.Bags.CanOrganizeOnClick(d) then
     d.organize = true
   end
+  if VP.Earn and VP.Earn.On() then
+    if VP.Auction.IsOpen() then VP.Earn.RequestOwnAuctions() end
+    local ed = VP.Earn.Decide(plan)
+    if ed then d = ed end
+    plan.earnMode = true
+  end
   plan.tasks = VP.Planner.Tasks(plan, d)
   d.nextActions = UI.NextActions(d, plan)
   VP.decision = d
@@ -1711,6 +1717,10 @@ function UI.Instruction(d, plan)
   local busy = UI.BusyStatus and UI.BusyStatus(d)
   if busy then return busy end
   if not plan or not d or UI.PausedInstruction() then return baseInstruction(d, plan) end
+  if d.earn then
+    local lines = { "Главное: " .. tostring(d.label or d.todo or "") }
+    return table.concat(lines, "\n")
+  end
   local view = UI.TaskView(d, plan)
   local main = view.main
   if view.done then
@@ -2019,7 +2029,7 @@ performAction = function(d)
         .. ". Если хочешь купить снова, нажми ЛКМ ещё раз и " .. action .. " на аукционе")
     end
   elseif d.click == "craft" then
-    msg = VP.Craft.DoCraft(plan)
+    if d.earn and d.earnRow then msg = VP.Earn.Craft(plan, d.earnRow) else msg = VP.Craft.DoCraft(plan) end
   elseif d.click == "learn" then
     msg = VP.Craft.Learn(plan)
   elseif d.click == "sell" then
@@ -3343,6 +3353,37 @@ function UI.CreateOptions(f)
 
   local BH = 22
 
+  -- Режим работы: прокачка / зарабатывание (вверху окна опций)
+  local workMode = makeButton(box, "Режим: прокачка", 220, BH)
+  workMode:SetPoint("TOPLEFT", box, "TOPLEFT", 0, 0)
+  workMode:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    local db = VP.InitDB()
+    db.workMode = db.workMode == "earn" and "level" or "earn"
+    if db.workMode == "earn" then VP.Earn.Stats() end
+    VP.Refresh()
+  end)
+  f.workMode = workMode
+  tip(workMode, "Режим", "Прокачка: помощник ведёт по маршруту прокачки. Зарабатывание: купить камни на аукционе, огранить, выставить огранённые камни и материалы наложения чар.")
+  local earnMinus = makeButton(box, "-", 24, BH)
+  local earnPlus = makeButton(box, "+", 24, BH)
+  local earnLimitLabel = label(box, "", 0, 0, 230)
+  f.earnMinus, f.earnPlus, f.earnLimitLabel = earnMinus, earnPlus, earnLimitLabel
+  earnMinus:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    local db = VP.InitDB()
+    db.earnLimit = math.max(1, VP.Earn.Limit() - 1)
+    VP.Refresh()
+  end)
+  earnPlus:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    local db = VP.InitDB()
+    db.earnLimit = math.min(20, VP.Earn.Limit() + 1)
+    VP.Refresh()
+  end)
+  tip(earnPlus, "Лимит на огранку", "Сколько камней одной огранки делать и держать на аукционе. По умолчанию 3.")
+  tip(earnMinus, "Лимит на огранку", "Сколько камней одной огранки делать и держать на аукционе. По умолчанию 3.")
+
   -- Режим
   f.sections[1] = { title = sectionTitle(box, "Режим"), widgets = {} }
   local targetLabel = label(box, "Цель закупки, уровень:", 4, -24, 164)
@@ -3686,6 +3727,24 @@ function UI.LayoutOptions(f)
 
   -- Режим
   section(1)
+  -- Режим работы
+  if f.workMode then
+    local ww = math.max(UI.ButtonWidth(f.workMode), 220)
+    UI.Place(f.workMode, box, 0, y, ww, 22)
+    local earn = VP.Earn and VP.Earn.On()
+    show(f.earnLimitLabel, earn)
+    show(f.earnMinus, earn)
+    show(f.earnPlus, earn)
+    if earn then
+      local x = ww + 12
+      UI.Place(f.earnLimitLabel, box, x, y + 5, 200)
+      x = x + 200 + 4
+      UI.Place(f.earnMinus, box, x, y, 24, 22)
+      UI.Place(f.earnPlus, box, x + 28, y, 24, 22)
+    end
+    y = y + 22 + 8
+  end
+
   local modeW = UI.ButtonWidth(f.bulkMode)
   UI.Place(f.bulkMode, box, 0, y, modeW, 22)
   show(f.bulkLabel, bulk)
@@ -3864,6 +3923,12 @@ function UI.RefreshSections()
         f.bulkInfo:SetText("Покупка по шагам: на аукционе покупаются материалы только текущего шага.")
       end
     end
+  end
+  if f.workMode then
+    f.workMode:SetText("Режим: " .. ((VP.Earn and VP.Earn.On()) and "зарабатывание" or "прокачка"))
+  end
+  if f.earnLimitLabel and VP.Earn then
+    f.earnLimitLabel:SetText("Лимит на одну огранку: " .. VP.Earn.Limit())
   end
   if f.sellToggle then
     f.sellToggle:SetText("Продавать излишки на аукционе: " .. (VP.Sell.AHEnabled() and "вкл" or "выкл"))

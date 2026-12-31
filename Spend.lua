@@ -58,6 +58,10 @@ end
 -- Confirmed auction purchase (called from the mail confirmation).
 function SP.AuctionConfirmed(buyout)
   SP.Add("purchases", buyout)
+  if VP.Earn and VP.Earn.On() then
+    local st = VP.Earn.Stats()
+    st.spent = (st.spent or 0) + (tonumber(buyout) or 0)
+  end
 end
 
 function SP.Totals()

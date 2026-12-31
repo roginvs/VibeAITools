@@ -701,6 +701,17 @@ end
 function T.BuildStable(d, plan, width, measure)
   width = width or 480
   measure = measure or T.EstimateWidth
+  if plan and plan.earnMode and VP.Earn then
+    local out = { sections = {} }
+    local text = UI.Instruction(d, plan)
+    for line in tostring(text):gmatch("[^\n]+") do
+      for _, w in ipairs(T.Wrap(line, 3, width or 480, measure or T.EstimateWidth)) do out[#out + 1] = w end
+    end
+    for _, line in ipairs(VP.Earn.TooltipLines(plan)) do
+      for _, w in ipairs(T.Wrap(line, 2, width or 480, measure or T.EstimateWidth)) do out[#out + 1] = w end
+    end
+    return out
+  end
   local lines = { sections = {} }
 
   local function put(text, count, empty)

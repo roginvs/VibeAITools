@@ -76,6 +76,8 @@ local defaults = {
   spent = nil,      -- { purchases, training, sales, steps }
   bulk = nil,       -- { on, target, auth, budget, spent, base }
   sellAH = true,    -- sell surplus on the auction house when it pays clearly more
+  workMode = "level",  -- "level" or "earn"
+  earnLimit = 3,      -- crafts per cut in earning mode
   sellPriceMode = "fast", -- "fast" sells quickly, "high" posts at lowest - 1c
   autoBags = true,  -- move profession items into the bag holding the profession tool
 }
@@ -141,6 +143,13 @@ function VP.ValidateDB(d)
     end
   end
 
+  section("workMode", function()
+    if d.workMode ~= "level" and d.workMode ~= "earn" then d.workMode = "level" end
+  end)
+  section("earnLimit", function()
+    local n = tonumber(d.earnLimit)
+    if not n then d.earnLimit = 3 else d.earnLimit = math.max(1, math.min(20, math.floor(n))) end
+  end)
   section("sellPriceMode", function()
     if d.sellPriceMode ~= "fast" and d.sellPriceMode ~= "high" then d.sellPriceMode = defaults.sellPriceMode end
   end)
@@ -515,7 +524,7 @@ end)
 
 for _, ev in ipairs({ "BAG_UPDATE", "PLAYERBANKSLOTS_CHANGED", "PLAYERBANKBAGSLOTS_CHANGED",
   "SKILL_LINES_CHANGED", "TRADE_SKILL_UPDATE", "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE",
-  "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "TRAINER_SHOW", "TRAINER_CLOSED", "TRAINER_UPDATE",
+  "AUCTION_HOUSE_SHOW", "AUCTION_OWNED_LIST_UPDATE", "AUCTION_HOUSE_CLOSED", "TRAINER_SHOW", "TRAINER_CLOSED", "TRAINER_UPDATE",
   "GET_ITEM_INFO_RECEIVED", "PLAYER_MONEY", "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED",
   "ITEM_LOCK_CHANGED" }) do
   VP.On(ev, function() VP.RequestUpdate() end)

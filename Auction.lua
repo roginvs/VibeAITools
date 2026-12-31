@@ -539,6 +539,10 @@ end)
 VP.On("AUCTION_HOUSE_SHOW", function()
   A.ResetVisit()
   A.ClearSession()
+  if VP.Earn and VP.Earn.On() then VP.Earn.RequestOwnAuctions() end
+end)
+VP.On("AUCTION_OWNED_LIST_UPDATE", function()
+  if VP.Earn and VP.Earn.On() then VP.Earn.ScanOwnAuctions() end
 end)
 
 local function sortLots(lots, needed)
@@ -755,6 +759,7 @@ A.visit = 1
 -- cached bank, mail, in-transit purchases and bids not yet confirmed.
 function A.RemainingNeed(prof, itemID)
   if not prof or not itemID then return 0 end
+  if VP.Earn and VP.Earn.On() then return VP.Earn.Need(prof, itemID) end
   local plan = VP.Planner.Build(prof.key)
   if not plan or not plan.current then return 0 end
   local remaining = tonumber(plan.buyNow and plan.buyNow[itemID]) or 0
@@ -1316,6 +1321,7 @@ function A.PostOne(prof, st)
   if VP.plan and Sell and Sell.Surplus then
     local fresh = Sell.FreshPlan and Sell.FreshPlan(VP.plan) or VP.plan
     local ah = Sell.Surplus(fresh)
+    if VP.Earn and VP.Earn.On() then ah = VP.Earn.SaleStacks(fresh, ah) end
     local current
     local sum = 0
     for _, o in ipairs(ah) do
@@ -1331,6 +1337,7 @@ function A.PostOne(prof, st)
       return Sell.SplitSurplus(fresh, current, "ah")
     end
     isMaterial = not Sell.Products(fresh.prof)[st.id]
+    if VP.Earn and VP.Earn.On() and VP.Earn.IsEarnSale(st.id) then isMaterial = false end
     preAllowed = sum
     if isMaterial then
       preAllowed = math.min(sum, math.floor(tonumber(fresh.leftover and fresh.leftover[st.id]) or 0))
