@@ -118,6 +118,7 @@ function PR.Decide(plan)
   if need < 5 then return nil end
   need = math.floor(need / 5) * 5
   if VP.Auction.IsOpen() then
+    if VP.Auction.IsUnavailable and VP.Auction.IsUnavailable(row.ore) then return nil end
     if VP.Mail and VP.Mail.HasPending and VP.Mail.HasPending() then
       return { click = "wait", earn = true, label = "Покупка подтверждается", todo = "Покупка подтверждается." }
     end

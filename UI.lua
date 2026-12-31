@@ -184,6 +184,15 @@ function UI.LauncherText(d, plan)
   if trainer then return trainer .. " (Даларан)\n" .. rest end
   local A = VP.Auction
   if not plan then return text end
+  if d and d.click == "unavailable" and A.IsOpen() then
+    local u = d.unavailable or (d.buy and A.UnavailableInfo and A.UnavailableInfo(d.buy.id))
+    local o = u and u.info and u.info.over
+    if o then
+      local cmd = o.needPercent <= 1000 and ("Поднять потолок до " .. o.needPercent .. "%: ПКМ по кнопке -> Общие") or "Цена выше максимального потолка 1000%: ПКМ по кнопке -> Общие"
+      return "Дешевле всего: " .. VP.Money(o.unit) .. "/шт\nНа " .. VP.Money(o.excess) .. " выше потолка (+" .. o.excessPercent .. "%)\n" .. cmd
+    end
+    return (u and u.status) or text
+  end
   if d and (d.click == "search" or d.click == "buy") and A.IsOpen() then
     local buy = UI.NextBuy(plan)
     if buy and A.itemID == buy.id then

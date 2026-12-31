@@ -552,7 +552,33 @@ function A.ClearSession()
   A.sell = nil
   A.posting = nil
   A.singleOnly = nil
+  A.unavailable = {}
   if A.poll then A.poll:Hide() end
+end
+
+A.unavailable = A.unavailable or {}
+
+function A.UnavailableInfo(itemID)
+  if not itemID or not A.unavailable then return nil end
+  local u = A.unavailable[itemID]
+  if not u then return nil end
+  if u.reason == "overCap" then
+    local cap = VP.InitDB and VP.InitDB().capPercent
+    if cap and u.capPercent and cap ~= u.capPercent then
+      A.unavailable[itemID] = nil
+      return nil
+    end
+  end
+  return u
+end
+
+function A.IsUnavailable(itemID)
+  return A.UnavailableInfo(itemID) ~= nil
+end
+
+function A.ClearUnavailable(itemID)
+  if not A.unavailable then A.unavailable = {} end
+  if itemID then A.unavailable[itemID] = nil else A.unavailable = {} end
 end
 
 VP.On("AUCTION_HOUSE_CLOSED", function()
@@ -633,16 +659,32 @@ local function finishScan(prof, needed)
   A.mode = nil
   if #lots == 0 then
     A.lastSearchOK = false
+    local reason = "empty"
     if info.over then
+      reason = "overCap"
       local o = info.over
       A.status = "Все лоты дороже потолка (" .. info.expensive .. " шт.), не покупаю. Дешевле всего: "
         .. VP.Money(o.unit) .. "/шт, на " .. VP.Money(o.excess) .. " выше потолка. Поднять потолок до " .. math.min(o.needPercent, 1000) .. "%: ПКМ по кнопке -> Общие"
     else
+      reason = (info.noBuyout or 0) > 0 and "noBuyout" or "empty"
       A.status = "На аукционе нет лотов с ценой выкупа: " .. tostring(A.itemName) .. " (просмотрено " .. tostring(info.pages) .. " стр.)"
     end
+    A.unavailable = A.unavailable or {}
+    if A.itemID then
+      A.unavailable[A.itemID] = {
+        reason = reason,
+        status = A.status,
+        info = info,
+        name = A.itemName,
+        capPercent = VP.InitDB and VP.InitDB().capPercent or nil,
+      }
+      log("unavailable " .. tostring(A.itemName) .. " id=" .. tostring(A.itemID) .. " reason=" .. reason)
+    end
+    if VP.UI and VP.UI.ShowHint then VP.UI.ShowHint(A.status) end
   else
     A.lastSearchOK = true
     A.status = nil
+    if A.unavailable and A.itemID then A.unavailable[A.itemID] = nil end
   end
   log("scan done pages=" .. tostring(info.pages) .. " lots=" .. tostring(#lots))
 end
@@ -833,6 +875,7 @@ function A.ResetVisit()
   A.visit = (A.visit or 0) + 1
   A.safetyRequest = nil
   A.safetyApproval = nil
+  A.unavailable = {}
   if StaticPopup_Hide then StaticPopup_Hide("VIBEPROF_CONFIRM_PURCHASE") end
 end
 
@@ -1111,8 +1154,8 @@ end
 -- What the AH left-click should do for the current target item.
 -- Returns "search" or "buy"
 function A.NextClickKind(itemID)
-  if A.itemID ~= itemID then return "search" end
-  if A.results and #A.results > 0 then return "buy" end
+  if A.itemID == itemID and A.results and #A.results > 0 then return "buy" end
+  if A.IsUnavailable(itemID) then return "unavailable" end
   return "search"
 end
 

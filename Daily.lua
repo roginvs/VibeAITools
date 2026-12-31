@@ -270,6 +270,11 @@ function DL.Decide(plan)
 
     if #missingGems > 0 then
       local g = missingGems[1]
+      if VP.Auction.IsOpen() and VP.Auction.IsUnavailable then
+        for _, cand in ipairs(missingGems) do
+          if not VP.Auction.IsUnavailable(cand) then g = cand; break end
+        end
+      end
       local gname = gemName(g)
       local _, bank, mail = have(g)
       if mail >= 1 then
@@ -280,6 +285,11 @@ function DL.Decide(plan)
       end
       if VP.Auction.IsOpen() then
         local kind = VP.Auction.NextClickKind(g)
+        if kind == "unavailable" then
+          local u = VP.Auction.UnavailableInfo(g)
+          local text = (u and u.status) or ("На аукционе нет предмета: " .. gname)
+          return finish({ click = "unavailable", buy = { id = g, count = 1 }, unavailable = u, label = text })
+        end
         local text = "ЛКМ: найти на аукционе " .. gname .. " x1 для ежедневки «" .. q.name .. "»"
         if kind == "buy" and VP.Auction.results and VP.Auction.results[1] then
           text = "ЛКМ: купить " .. gname .. " x" .. VP.Auction.results[1].count .. " за " .. VP.Money(VP.Auction.results[1].buyout)
@@ -328,6 +338,11 @@ function DL.Decide(plan)
       end
       if VP.Auction.IsOpen() then
         local kind = VP.Auction.NextClickKind(g)
+        if kind == "unavailable" then
+          local u = VP.Auction.UnavailableInfo(g)
+          local text = (u and u.status) or ("На аукционе нет предмета: " .. gname)
+          return { click = "unavailable", buy = { id = g, count = 1 }, unavailable = u, daily = true, prereq = true, label = text, todo = text }
+        end
         local text
         if kind == "buy" and VP.Auction.results and VP.Auction.results[1] then
           local lot = VP.Auction.results[1]

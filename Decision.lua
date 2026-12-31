@@ -26,12 +26,16 @@ end
 function UI.BulkNext(plan)
   local prof = plan.prof
   local current = plan.buyNow or {}
+  local A = VP.Auction
+  local ahOpen = A and A.IsOpen and A.IsOpen()
   local best
   for id, n in pairs(plan.bulk.buy) do
     if n > 0 then
+      local unavail = (ahOpen and A.IsUnavailable and A.IsUnavailable(id)) and 1 or 0
       local rank = (current[id] or 0) > 0 and 0 or 1
-      if not best or rank < best.rank or (rank == best.rank and id < best.id) then
-        best = { id = id, count = n, rank = rank }
+      if not best or unavail < best.unavail
+          or (unavail == best.unavail and (rank < best.rank or (rank == best.rank and id < best.id))) then
+        best = { id = id, count = n, rank = rank, unavail = unavail }
       end
     end
   end
@@ -55,6 +59,12 @@ function UI.NextBuy(plan)
     return { id = design, count = plan.buyNow[design] }
   end
   local list = buyListSorted(plan, plan.buyNow)
+  local A = VP.Auction
+  if A and A.IsOpen and A.IsOpen() and A.IsUnavailable then
+    for _, item in ipairs(list) do
+      if not A.IsUnavailable(item.id) then return item end
+    end
+  end
   return list[1]
 end
 
@@ -398,6 +408,16 @@ function UI.Decide(plan)
         d.click = "buy"
         local prefix = A.confirm and "ЛКМ: подтвердить покупку " or "ЛКМ: купить "
         d.label = prefix .. lot.count .. " шт. за " .. VP.Money(lot.buyout) .. " (" .. VP.Money(lot.unit) .. "/шт)"
+      elseif kind == "unavailable" then
+        local u = A.UnavailableInfo(buy.id)
+        local text = (u and u.status) or ("На аукционе нет предмета: " .. name)
+        d.click = "unavailable"
+        d.buy = buy
+        d.unavailable = u
+        d.label = text
+        d.instruction = text
+        d.todo = text
+        return d
       else
         d.click = "search"
         d.label = "ЛКМ: найти " .. name .. " x" .. buy.count
@@ -615,6 +635,15 @@ local function ahDecision(plan, buy)
     d.click = "buy"
     local prefix = A.confirm and "ЛКМ: подтвердить покупку " or "ЛКМ: купить "
     d.label = prefix .. lot.count .. " шт. за " .. VP.Money(lot.buyout) .. " (" .. VP.Money(lot.unit) .. "/шт)"
+  elseif kind == "unavailable" then
+    local u = A.UnavailableInfo(buy.id)
+    local text = (u and u.status) or ("На аукционе нет предмета: " .. name)
+    d.click = "unavailable"
+    d.unavailable = u
+    d.label = text
+    d.instruction = text
+    d.todo = text
+    return d
   else
     d.label = "ЛКМ: найти " .. name .. " x" .. buy.count
   end
@@ -916,7 +945,7 @@ end
 -- At the auction house: post all AH-destined surplus, then buy, then craft or do anything else.
 function UI.SellDecision(d, plan)
   if not VP.Auction.IsOpen() or not plan then return d end
-  if not VP.Sell.SellFirst() and d and d.click ~= "window" and not d.done then
+  if not VP.Sell.SellFirst() and d and d.click ~= "window" and d.click ~= "unavailable" and not d.done then
     return afterPosting(d, plan)
   end
   return postDecision(d, plan) or afterPosting(d, plan)
@@ -1364,6 +1393,10 @@ function VP.Refresh()
         VP.Auction.results = nil
       end
       VP.Auction.CollectResults(prof, buy.count)
+      if VP.Auction.IsUnavailable and VP.Auction.IsUnavailable(buy.id) then
+        plan = VP.Planner.Build(prof.key)
+        VP.plan = plan
+      end
     elseif dailyNeed > 0 and VP.Auction.itemID then
       VP.Auction.CollectResults(prof, dailyNeed)
     end

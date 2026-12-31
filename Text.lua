@@ -94,6 +94,10 @@ function UI._baseInstruction(d, plan)
   if d.click == "design" and d.useDesign then
     return "ЛКМ: выучи " .. VP.Planner.ItemName(prof, d.useDesign.id) .. " x1 из сумок"
   end
+  if d.click == "unavailable" then
+    local u = d.unavailable or (d.buy and VP.Auction.UnavailableInfo and VP.Auction.UnavailableInfo(d.buy.id))
+    return (u and u.status) or d.instruction or d.label or "На аукционе нет подходящих лотов"
+  end
   if d.space then
     return d.instruction or VP.Sell.FullBagsText(plan)
   end
@@ -267,7 +271,7 @@ function UI.TaskView(d, plan)
 
   -- Preserve purchase prices, confirmations and other details of the current click.
   if d and not blocked then
-    if d.click == "search" or d.click == "buy" then
+    if d.click == "search" or d.click == "buy" or d.click == "unavailable" then
       if VP.Auction.IsOpen() then view.here = original end
     elseif d.click == "post" or d.click == "sellscan" then
       view.here = d.label
@@ -349,7 +353,7 @@ function UI.Instruction(d, plan)
   end
   local lines = { main }
   local original = UI._baseInstruction(d, plan)
-  if view.here and ((d.click == "search" or d.click == "buy") or d.click == "estimate"
+  if view.here and ((d.click == "search" or d.click == "buy" or d.click == "unavailable") or d.click == "estimate"
       or d.click == "wait" or d.designLocked
       or (d.click == "window" and original and original:find("^Закрой окно этого тренера"))) then
     lines[#lines + 1] = view.here

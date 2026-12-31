@@ -252,6 +252,11 @@ local function ahBuy(plan, id, count, why)
       return { click = "wait", ench = true, label = "Покупка подтверждается", todo = "Покупка подтверждается." }
     end
     local kind = VP.Auction.NextClickKind(id)
+    if kind == "unavailable" then
+      local u = VP.Auction.UnavailableInfo(id)
+      local text = (u and u.status) or ("На аукционе нет предмета: " .. name)
+      return { click = "unavailable", buy = { id = id, count = count }, unavailable = u, ench = true, label = text, todo = text }
+    end
     local text
     if kind == "buy" and VP.Auction.results and VP.Auction.results[1] then
       local lot = VP.Auction.results[1]

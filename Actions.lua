@@ -175,9 +175,16 @@ performAction = function(d)
         end
       end
     end
+  elseif d.click == "unavailable" then
+    -- Hint with the exact reason was already shown above via UI.Instruction(d, plan).
   elseif d.click == "search" then
     local buy = d.buy or UI.NextBuy(plan)
     if buy then
+      if VP.Auction.IsUnavailable and VP.Auction.IsUnavailable(buy.id) then
+        local u = VP.Auction.UnavailableInfo(buy.id)
+        UI.ShowHint((u and u.status) or VP.Auction.status or "На аукционе нет подходящих лотов")
+        return
+      end
       VP.Auction.CheckTimeout()
       local ok = VP.Auction.Search(prof, buy.id)
       local name = VP.Planner.ItemName(prof, buy.id)

@@ -463,30 +463,36 @@ function E.Decide(plan)
     return { click = "window", earn = true, label = text, todo = text }
   end
 
-  -- 4. Buy raw gems.
+  -- 4. Buy raw gems (skip gems already found unavailable during this AH visit).
+  local firstUnavail = nil
   for _, row in ipairs(ep.planned) do
     local have = count(plan.bags, row.cut.gem) + count(plan.mail, row.cut.gem)
     local need = row.qty - have
     if need > 0 and not row.info.owned then
       local gemName = E.ItemName(prof, row.cut.gem)
       if ahOpen then
-        if M and M.HasPending and M.HasPending() then
-          return { click = "wait", earn = true, label = "Покупка подтверждается", todo = "Покупка подтверждается." }
-        end
-        local kind = A.NextClickKind(row.cut.gem)
-        local text
-        if kind == "buy" and A.results and A.results[1] then
-          local lot = A.results[1]
-          text = "ЛКМ: купить " .. gemName .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
+        if A.IsUnavailable and A.IsUnavailable(row.cut.gem) then
+          firstUnavail = firstUnavail or { id = row.cut.gem, count = need, info = A.UnavailableInfo(row.cut.gem) }
         else
-          text = "ЛКМ: найти на аукционе " .. gemName .. " x" .. need .. " для " .. row.cut.name
+          if M and M.HasPending and M.HasPending() then
+            return { click = "wait", earn = true, label = "Покупка подтверждается", todo = "Покупка подтверждается." }
+          end
+          local kind = A.NextClickKind(row.cut.gem)
+          local text
+          if kind == "buy" and A.results and A.results[1] then
+            local lot = A.results[1]
+            text = "ЛКМ: купить " .. gemName .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
+          else
+            text = "ЛКМ: найти на аукционе " .. gemName .. " x" .. need .. " для " .. row.cut.name
+          end
+          return { click = kind == "buy" and "buy" or "search", buy = { id = row.cut.gem, count = need }, earn = true,
+            label = text, todo = text }
         end
-        return { click = kind == "buy" and "buy" or "search", buy = { id = row.cut.gem, count = need }, earn = true,
-          label = text, todo = text }
+      else
+        local text = "Иди к аукционеру: купить " .. gemName .. " x" .. need .. " для " .. row.cut.name
+          .. " (прибыль ~" .. VP.Money(row.profit) .. " за шт.)"
+        return { click = "window", earn = true, label = text, todo = text }
       end
-      local text = "Иди к аукционеру: купить " .. gemName .. " x" .. need .. " для " .. row.cut.name
-        .. " (прибыль ~" .. VP.Money(row.profit) .. " за шт.)"
-      return { click = "window", earn = true, label = text, todo = text }
     end
   end
 
@@ -515,6 +521,11 @@ function E.Decide(plan)
     end
   end
 
+  if firstUnavail then
+    local u = firstUnavail.info
+    local text = (u and u.status) or "На аукционе нет подходящих лотов"
+    return { click = "unavailable", earn = true, buy = { id = firstUnavail.id, count = firstUnavail.count }, unavailable = u, label = text, todo = text }
+  end
   local text = "Хватит: прибыльных огранок сейчас нет"
   if #ep.designs > 0 then text = text .. ". Посмотри «Стоит купить эскизы» в подсказке" end
   return { click = "window", earn = true, done = true, label = text, todo = text }

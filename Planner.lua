@@ -237,23 +237,36 @@ local function chooseByCost(prof, step, skill, owned)
     end
   end
   if #step.options == 1 then return step.options[1], 1, "only" end
+  local function ahUnavail(gem)
+    return VP.Auction and VP.Auction.IsOpen and VP.Auction.IsOpen()
+      and VP.Auction.IsUnavailable and VP.Auction.IsUnavailable(gem)
+  end
   if step.pickCheapest then
-    -- Prefer a gem the player already owns, otherwise the cheapest by Auctionator price.
+    -- Prefer a gem the player already owns (unless unavailable at the open AH),
+    -- otherwise the cheapest available gem by Auctionator price.
     local bestOwned, bestOwnedN = nil, 0
     for i, o in ipairs(step.options) do
       local gem = prof.recipes[o.parts[1][1]].reagents[1][1]
-      local have = (owned and owned[gem]) or 0
-      if prof.reserve and prof.reserve[gem] then have = have - prof.reserve[gem] end
-      if have > bestOwnedN then bestOwned, bestOwnedN = i, have end
+      if not ahUnavail(gem) then
+        local have = (owned and owned[gem]) or 0
+        if prof.reserve and prof.reserve[gem] then have = have - prof.reserve[gem] end
+        if have > bestOwnedN then bestOwned, bestOwnedN = i, have end
+      end
     end
     if bestOwned then return step.options[bestOwned], bestOwned, "owned" end
     local best, bestCost = nil, nil
     for i, o in ipairs(step.options) do
       local gem = prof.recipes[o.parts[1][1]].reagents[1][1]
-      local price = P.Price(prof, gem)
-      if price and (not bestCost or price < bestCost) then best, bestCost = i, price end
+      if not ahUnavail(gem) then
+        local price = P.Price(prof, gem)
+        if price and (not bestCost or price < bestCost) then best, bestCost = i, price end
+      end
     end
     if best then return step.options[best], best, "price" end
+    for i, o in ipairs(step.options) do
+      local gem = prof.recipes[o.parts[1][1]].reagents[1][1]
+      if not ahUnavail(gem) then return o, i, "available" end
+    end
   else
     local best, bestCost = nil, nil
     for i, o in ipairs(step.options) do
