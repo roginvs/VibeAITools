@@ -597,6 +597,15 @@ function UI.CreateOptions(f)
   end)
   f.bagNow = bagNow
   tip(bagNow, "Разложить сейчас", "Переложить ювелирку в сумку с набором ювелира, даже если автоматическое перекладывание выключено.")
+  local bagEvictToggle = UI._makeButton(box, "Выселять чужие вещи из сумки с набором: выкл", 440, BH)
+  bagEvictToggle:SetPoint("TOPLEFT", bagToggle, "BOTTOMLEFT", 0, -6)
+  bagEvictToggle:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    if VP.Bags and VP.Bags.SetEvict then VP.Bags.SetEvict(not VP.Bags.EvictEnabled()) end
+    VP.Refresh()
+  end)
+  f.bagEvictToggle = bagEvictToggle
+  tip(bagEvictToggle, "Выселение из сумки с набором", "Если сумка с Набором ювелира заполнена, переносить из неё посторонние предметы в обычные сумки. Профильные сумки не трогаются. По умолчанию выключено.")
 
   -- Сервис
   f.sections[5] = { title = sectionTitle(box, "Сервис"), widgets = {} }
@@ -886,7 +895,7 @@ function UI.LayoutOptions(f)
     "bulkLabel", "bulkMinus", "bulkEdit", "bulkPlus", "bulkMode", "bulkInfo",
     "optCap", "optEdit", "capMinus", "capPlus", "optRaise", "capInfo",
     "rebuy", "clearTransit", "bulkReauth", "sellToggle", "sellPriceMode", "sellPreview",
-    "bagToggle", "bagNow", "emblemToggle", "emblemMinus", "emblemPlus", "emblemReserveLabel",
+    "bagToggle", "bagNow", "bagEvictToggle", "emblemToggle", "emblemMinus", "emblemPlus", "emblemReserveLabel",
     "mailStop", "cutToggle", "prospectToggle", "enchMatsToggle",
     "deToggle", "deBuyToggle", "deClear", "deConfirm", "materialsToggle",
     "sellFirstToggle", "dailyToggle",
@@ -1084,6 +1093,7 @@ function UI.LayoutOptions(f)
     buttons({ f.sellFirstToggle, f.sellPriceMode })
     buttons({ f.sellToggle })
     buttons({ f.bagToggle, f.bagNow })
+    buttons({ f.bagEvictToggle })
     local rows = f.sellRows or {}
     local used = 0
     if #rows == 0 then
@@ -1266,6 +1276,9 @@ function UI.RefreshSections()
   end
   if f.bagToggle and VP.Bags then
     f.bagToggle:SetText("Складывать ювелирку в сумку с набором ювелира: " .. (VP.Bags.Enabled() and "вкл" or "выкл"))
+  end
+  if f.bagEvictToggle and VP.Bags then
+    f.bagEvictToggle:SetText("Выселять чужие вещи из сумки с набором: " .. (VP.Bags.EvictEnabled() and "вкл" or "выкл"))
   end
   if f.bulkReauth then
     if VP.Planner.BulkOn() then f.bulkReauth:Show() else f.bulkReauth:Hide() end

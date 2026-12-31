@@ -82,6 +82,7 @@ local defaults = {
   earnLimit = 3,      -- crafts per cut in earning mode
   sellPriceMode = "fast", -- "fast" sells quickly, "high" posts at lowest - 1c
   autoBags = true,  -- move profession items into the bag holding the profession tool
+  autoBagsEvict = false, -- evict unrelated items from the tool bag when full (opt-in)
 }
 
 VP.SCHEMA = 2
@@ -158,6 +159,7 @@ function VP.ValidateDB(d)
 
   section("autoBags", function()
     if type(d.autoBags) ~= "boolean" then d.autoBags = defaults.autoBags end
+    if type(d.autoBagsEvict) ~= "boolean" then d.autoBagsEvict = defaults.autoBagsEvict end
   end)
   section("capPercent", function()
     local n = tonumber(d.capPercent)

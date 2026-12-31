@@ -144,6 +144,17 @@ function B.Enabled()
   return VP.InitDB().autoBags ~= false
 end
 
+function B.EvictEnabled()
+  return VP.InitDB().autoBagsEvict == true
+end
+
+local function isProfBag(bag)
+  if not bag or bag == 0 or not GetContainerNumFreeSlots then return false end
+  local _, family = VP.Safe(GetContainerNumFreeSlots, bag)
+  return (tonumber(family) or 0) ~= 0
+end
+B.IsProfessionBag = isProfBag
+
 local EXTRA = {
   [20815] = true, [36923] = true, [42225] = true, [42154] = true, [41596] = true,
 }
@@ -283,7 +294,8 @@ local function nextMove(state, prof, items)
 
   local sources = {}
   for _, bag in ipairs(state.order) do
-    if bag ~= target then
+    -- Never pull items out of a profession bag (gem/mining/herb/etc., bagType ~= 0).
+    if bag ~= target and not isProfBag(bag) then
       for _, s in ipairs(state.bags[bag]) do
         if s.id and items[s.id] and accepts(prof, target, s.id) then
           sources[#sources + 1] = s
@@ -337,6 +349,20 @@ local function nextMove(state, prof, items)
   end
 
   -- 3. Make room by moving a non-profession item into a free slot elsewhere.
+  -- Only when explicitly enabled in options, and never out of a profession bag.
+  if not B.EvictEnabled() or isProfBag(target) then
+    local anyFree = false
+    for _, bag in ipairs(state.order) do
+      if bag ~= target and not isProfBag(bag) then
+        for _, b in ipairs(state.bags[bag]) do
+          if empty(b) then anyFree = true; break end
+        end
+        if anyFree then break end
+      end
+    end
+    if not anyFree then return nil, { target = target, full = true } end
+    return nil, { target = target, targetFull = true }
+  end
   -- Prefer non-equipment items and preserve equipment as long as possible.
   local candidates = {}
   for _, s in ipairs(dest) do
@@ -540,6 +566,20 @@ local function execute(m)
   moving = false
   lastAction = now()
   inflight = { move = m, at = now(), linkA = a.link, linkB = b.link }
+  local prof = profession()
+  local itemName = (VP.Planner and VP.Planner.ItemName and prof and VP.Planner.ItemName(prof, m.id))
+    or (a.link and a.link:match("%[(.-)%]")) or ("#" .. tostring(m.id))
+  if VP.Debug and VP.Debug.Add then
+    VP.Debug.Add("сумки (" .. tostring(m.kind) .. "): " .. tostring(itemName) .. " x" .. tostring(m.amount)
+      .. " (сумка " .. tostring(m.fromBag) .. " -> " .. tostring(m.toBag) .. ")")
+  end
+  if VP.UI and VP.UI.ShowHint then
+    if m.kind == "evict" then
+      VP.UI.ShowHint("Освобождаю место в сумке с набором: переношу " .. tostring(itemName) .. " x" .. tostring(m.amount))
+    else
+      VP.UI.ShowHint("Перекладываю в сумку с набором: " .. tostring(itemName) .. " x" .. tostring(m.amount))
+    end
+  end
   return true
 end
 
@@ -636,6 +676,14 @@ function B.SetEnabled(on)
   else
     stop()
     B.full = false
+  end
+end
+
+function B.SetEvict(on)
+  VP.InitDB().autoBagsEvict = on and true or false
+  if on and B.Enabled() then
+    B.failed = nil
+    B.Start(false)
   end
 end
 

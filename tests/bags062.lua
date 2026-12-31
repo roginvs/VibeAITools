@@ -136,7 +136,8 @@ run()
 check(MOCK.bags[1][2].count == 20 and MOCK.bags[1][3] and MOCK.bags[1][3].count == 3, "split stacking executed")
 check(totals()[WIRE] == 23 and cursor == nil, "stacking preserves item count")
 
--- Full kit bag: move unrelated non-equipment out before equipment.
+-- Full kit bag: move unrelated non-equipment out before equipment (opt-in).
+B.SetEvict(true)
 layout({
   [0] = bag(3, { I(COPPER, 5) }),
   [1] = bag(3, { I(KIT), I(SWORD), I(FOOD, 1) }),
@@ -151,6 +152,7 @@ for i = 1, 3 do
   if MOCK.bags[0][i] and MOCK.bags[0][i].id == FOOD then evicted = true end
 end
 check(evicted, "evicted item stored elsewhere")
+B.SetEvict(false)
 
 -- Everything full.
 layout({
