@@ -259,6 +259,8 @@ function UI.TaskView(d, plan)
   if blocked then
     -- Keep the full-bag and splitting instructions unchanged.
     view.main = tostring(d.instruction or d.label or VP.Sell.FullBagsText(plan))
+  elseif d and (d.click == "post" or d.click == "sellscan") and VP.Auction.IsOpen() and VP.Sell and VP.Sell.SellFirst() then
+    view.main = "Главное: " .. tostring(d.label or original or "")
   elseif plan.state == "done" then
     view.main = "Главное: " .. tostring(original)
   elseif #main > 1 then

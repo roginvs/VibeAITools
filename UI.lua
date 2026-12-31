@@ -155,6 +155,7 @@ function UI.CreateButton()
     if not ok then
       VP.RecordError("клик", err)
       VP.Print("|cffff4040Ошибка клика:|r " .. tostring(err))
+      UI.ShowHint("Ошибка клика: " .. tostring(err))
     end
   end)
   btn:SetScript("OnEnter", function(self)

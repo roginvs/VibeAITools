@@ -649,6 +649,12 @@ function S.SellFirst()
   return db.sellFirst ~= false
 end
 
+local function sellPrice(id)
+  local _, _, _, _, _, _, _, _, _, _, price = VP.Safe(GetItemInfo, id)
+  return tonumber(price) or 0
+end
+S.VendorPrice = sellPrice
+
 -- All AH-destined surplus across modes: JC leftovers, cut gems, unreserved enchanting mats, scrolls.
 function S.AllAHStacks(plan)
   if not S.AHEnabled() then return {} end
@@ -695,12 +701,6 @@ function S.AllAHStacks(plan)
 
   return out
 end
-
-local function sellPrice(id)
-  local _, _, _, _, _, _, _, _, _, _, price = VP.Safe(GetItemInfo, id)
-  return tonumber(price) or 0
-end
-S.VendorPrice = sellPrice
 
 -- Deposit for one stack of count items for 24h.
 function S.Deposit(id, count, vendor)

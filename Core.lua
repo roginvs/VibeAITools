@@ -336,6 +336,10 @@ function VP.InitDB()
     VibeProfDB.autoBagsEvict = true
     VibeProfDB.evictDefault108 = true
   end
+  if not VibeProfDB.sellFirstDefault109 then
+    VibeProfDB.sellFirst = true
+    VibeProfDB.sellFirstDefault109 = true
+  end
   -- The launcher is the only way into the window, so restore it if an older version hid it.
   if not VibeProfDB.launcherShown041 then
     VibeProfDB.hidden = false

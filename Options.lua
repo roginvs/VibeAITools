@@ -755,9 +755,9 @@ function UI.CreateOptions(f)
     d.enchDEConfirmed = not d.enchDEConfirmed or nil
   end, "Переключить: подтверждать распыление перед использованием или разрешить его сразу.")
 
-  button("sellFirstToggle", "Сначала выставить излишки: вкл", function(d)
+  button("sellFirstToggle", "На аукционе сначала продавать излишки: вкл", function(d)
     d.sellFirst = not VP.Sell.SellFirst()
-  end, "При открытом аукционе сначала выставлять все излишки для аукциона (остатки прокачки, материалы чар, огранённые камни и свитки), и только потом покупать или делать новое.")
+  end, "При открытом аукционе сначала продавать все излишки (остатки прокачки, материалы чар, огранённые камни и свитки), а потом покупать для профессии. Выключи, чтобы сначала покупать.")
 
   button("dailyToggle", "Ежедневки ювелира: вкл", function()
     if VP.Daily then VP.Daily.SetEnabled(not VP.Daily.Enabled()) end
@@ -1090,8 +1090,8 @@ function UI.LayoutOptions(f)
     text(f.capInfo, "Потолок цены - единственный предел: лоты дороже потолка не покупаются.")
 
     section("Продажа и сумки")
-    buttons({ f.sellFirstToggle, f.sellPriceMode })
-    buttons({ f.sellToggle })
+    buttons({ f.sellFirstToggle })
+    buttons({ f.sellToggle, f.sellPriceMode })
     buttons({ f.bagToggle, f.bagNow })
     buttons({ f.bagEvictToggle })
     local rows = f.sellRows or {}
@@ -1238,7 +1238,7 @@ function UI.RefreshSections()
     f.sellToggle:SetText("Продавать излишки на аукционе: " .. (VP.Sell.AHEnabled() and "вкл" or "выкл"))
   end
   if f.sellFirstToggle then
-    f.sellFirstToggle:SetText("Сначала выставить излишки: " .. (VP.Sell.SellFirst() and "вкл" or "выкл"))
+    f.sellFirstToggle:SetText("На аукционе сначала продавать излишки: " .. (VP.Sell.SellFirst() and "вкл" or "выкл"))
   end
   if f.sellPriceMode then
     f.sellPriceMode:SetText("Цена продажи: " .. (VP.Auction.SellPriceMode() == "high" and "дороже" or "быстро продать"))
