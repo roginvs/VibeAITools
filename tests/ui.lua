@@ -74,7 +74,7 @@ check(UI.ahPanel == nil and VibeProfAHPanel == nil, "no AH side panel")
 local above = tipText()
 check(above:find("5з/шт", 1, true) ~= nil, "cheapest unit price shown")
 check(above:find("1з выше потолка", 1, true) ~= nil, "excess over cap shown")
-check(above:find("/vibeprof cap 250", 1, true) ~= nil, "suggested cap shown")
+check(above:find("Поднять потолок до 250%: ПКМ по кнопке -> Опции", 1, true) ~= nil, "suggested cap shown")
 check(#MOCK.bids == 0, "nothing bought above cap")
 check(tipText():find("потолка", 1, true) ~= nil, "tooltip shows cap info")
 

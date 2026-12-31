@@ -7,7 +7,7 @@ local VP = {}
 _G.VibeProf = VP
 
 VP.name = ADDON_NAME
-VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.4.0"
+VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.4.1"
 VP.professions = {}   -- data modules register here (Data_JC.lua, later others)
 VP.profOrder = {}
 
@@ -304,6 +304,11 @@ function VP.InitDB()
     if VibeProfDB.capPercent == 130 then VibeProfDB.capPercent = 200 end
     VibeProfDB.capMigrated200 = true
   end
+  -- The launcher is the only way into the window, so restore it if an older version hid it.
+  if not VibeProfDB.launcherShown041 then
+    VibeProfDB.hidden = false
+    VibeProfDB.launcherShown041 = true
+  end
   if VibeProfDB.mailMeta == nil then VibeProfDB.mailMeta = {} end
   if VP.db ~= VibeProfDB or VibeProfDB.schema ~= VP.SCHEMA or not VP.dbValidated then
     local ok, fixed = pcall(VP.ValidateDB, VibeProfDB)
@@ -558,14 +563,18 @@ SlashCmdList["VIBEPROF"] = function(msg)
     VP.FullReset()
   elseif cmd == "cap" then
     if not VP.SetCap(arg) then
-      VP.Print("Сейчас потолок цены: " .. tostring(db.capPercent) .. "%. Изменить: /vibeprof cap 200 (от 100 до 1000).")
+      VP.Print("Сейчас потолок цены: " .. tostring(db.capPercent) .. "%. Изменить: ПКМ по кнопке -> Опции (от 100 до 1000%).")
     end
   elseif cmd == "debug" then
-    if VP.Debug then VP.Debug.PrintLast(20) end
+    if VP.UI and VP.UI.ShowDetail then VP.UI.ShowDetail("debug") end
   elseif cmd == "resetspent" then
     VP.ResetSpent()
   elseif cmd == "help" then
-    VP.Print("/vibeprof - показать/скрыть окно; /vibeprof cap <процент> - потолок цены (100-1000, по умолчанию 200); /vibeprof resetspent - сбросить счётчик расходов; /vibeprof button - показать/скрыть кнопку; /vibeprof debug - последние 20 записей журнала; /vibeprof reset - полный сброс положения и состояния; /vibeprof help - эта справка.")
+    if VP.IsActive() and VP.UI and VP.UI.ShowDetail then
+      VP.UI.ShowDetail("help")
+    else
+      VP.Print("Все настройки VibeProf: ПКМ по кнопке -> Опции.")
+    end
   elseif cmd == "button" then
     db.hidden = not db.hidden
     VP.ApplyState()

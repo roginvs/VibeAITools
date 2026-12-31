@@ -993,7 +993,7 @@ local function auctionInstruction(d, plan)
         .. VP.Money(over.unit) .. "/шт): "
       if alternative then return base .. alternative end
       if over.needPercent <= 1000 then
-        return base .. "нажми ЛКМ позже, чтобы найти дешевле, или введи /vibeprof cap " .. over.needPercent
+        return base .. "нажми ЛКМ позже, чтобы найти дешевле, или подними потолок до " .. over.needPercent .. "%: ПКМ по кнопке -> Опции"
       end
       return base .. "нажми ЛКМ позже, чтобы найти другой лот"
     end
@@ -1406,7 +1406,7 @@ function UI.LauncherText(d, plan)
       local info = A.scanInfo
       local o = info and info.over
       if not (A.results and #A.results > 0) and o then
-        local cmd = o.needPercent <= 1000 and ("/vibeprof cap " .. o.needPercent) or "выше максимума /vibeprof cap 1000"
+        local cmd = o.needPercent <= 1000 and ("Поднять потолок до " .. o.needPercent .. "%: ПКМ по кнопке -> Опции") or "Цена выше максимального потолка 1000%: ПКМ по кнопке -> Опции"
         return "Дешевле всего: " .. VP.Money(o.unit) .. "/шт\nНа " .. VP.Money(o.excess) .. " выше потолка (+" .. o.excessPercent .. "%)\n" .. cmd
       end
       if d.click == "buy" and A.results and A.results[1] then
@@ -1790,6 +1790,7 @@ local function layoutWindow(f, content, tables)
   if type(screenH) ~= "number" or screenH <= 0 then screenH = 700 end
   local maxH = math.max(300, math.min(700, screenH - 60))
   local desired = y + 176
+  if f.detail and f.detail:IsShown() then desired = math.max(desired, 560) end
   local winH = math.min(maxH, math.max(340, desired))
   f:SetHeight(winH)
   f.contentHeight = y
@@ -1956,6 +1957,172 @@ local function optionsAllowed()
   return VP.IsActive() and true or false
 end
 
+-- Debug log and help are shown inside the main window.
+UI.HELP_TEXT = table.concat({
+  "Как пользоваться VibeProf",
+  "",
+  "ЛКМ по кнопке - выполнить текущее действие: найти или купить материалы на аукционе, изготовить предмет, выучиться у тренера, забрать почту или продать изделия.",
+  "ПКМ по кнопке -> Опции - открыть это окно. Внизу находятся все настройки.",
+  "Кнопку и окно можно перетаскивать мышью. Окно закрывается крестиком или клавишей Escape.",
+  "Оранжевая рамка с отсчётом означает, что нужно подождать.",
+  "",
+  "Потолок цены - максимальная цена покупки в процентах от цены Аукционатора (100-1000%, по умолчанию 200%). Кнопки - и + меняют его на 50, в поле можно ввести своё значение.",
+  "Сбросить потраченное - обнулить только счётчик расходов на прокачку.",
+  "Вернуть кнопку в угол - вернуть кнопку в правый нижний угол.",
+  "Журнал отладки - показать последнюю ошибку и события аддона. Текст можно выделить и скопировать через Ctrl+C.",
+  "Полный сброс - после подтверждения вернуть кнопку и окно на место и сбросить состояние аукциона и почты.",
+  "Другой рецепт - выбрать другой вариант для текущего шага.",
+}, "\n")
+
+local function setDetailText(p, text)
+  p.text = (text or ""):gsub("|", "||")
+  p.updating = true
+  p.edit:SetText(p.text)
+  p.updating = false
+end
+
+function UI.ScrollDetail(offset)
+  local f = UI.window
+  local p = f and f.detail
+  if not p then return end
+  local h = tonumber((p.edit:GetHeight())) or 0
+  local view = tonumber((p.scroll:GetHeight())) or 0
+  local max = math.max(0, h - view)
+  offset = math.max(0, math.min(max, tonumber(offset) or 0))
+  p.offset = offset
+  p.scroll:SetVerticalScroll(offset)
+end
+
+function UI.CloseDetail()
+  local f = UI.window
+  if not f or not f.detail then return end
+  f.detail.edit:ClearFocus()
+  f.detail:Hide()
+  f.detail.kind = nil
+  f.scroll:Show()
+  f.scrollHint:Show()
+  if f.optDebug then f.optDebug:SetText("Журнал отладки") end
+end
+
+function UI.ShowDetail(kind)
+  if not VP.IsActive() then return end
+  local f = UI.CreateWindow()
+  f:Show()
+  local p = f.detail
+  if not p then
+    p = CreateFrame("Frame", "VibeProfDetailPanel", f)
+    p:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -30)
+    p:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 146)
+    local level = tonumber((f:GetFrameLevel())) or 1
+    p:SetFrameLevel(level + 10)
+    backdrop(p, 1)
+    p:EnableMouse(true)
+    f.detail = p
+
+    local title = p:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    title:SetPoint("TOPLEFT", p, "TOPLEFT", 10, -10)
+    p.title = title
+
+    local back = makeButton(p, "Назад", 80, 22)
+    back:SetPoint("TOPRIGHT", p, "TOPRIGHT", -8, -6)
+    back:SetScript("OnClick", function()
+      if not VP.IsActive() then return end
+      UI.CloseDetail()
+      VP.Refresh()
+    end)
+    p.back = back
+
+    local scroll = CreateFrame("ScrollFrame", nil, p)
+    scroll:SetPoint("TOPLEFT", p, "TOPLEFT", 10, -36)
+    scroll:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", -10, 10)
+    scroll:EnableMouseWheel(true)
+    p.scroll = scroll
+    p.offset = 0
+
+    local edit = CreateFrame("EditBox", "VibeProfDetailEdit", scroll)
+    edit:SetMultiLine(true)
+    edit:SetAutoFocus(false)
+    edit:SetMaxLetters(0)
+    local font = _G.ChatFontNormal or _G.GameFontHighlightSmall
+    if font then edit:SetFontObject(font) else edit:SetFont("Fonts\\FRIZQT__.TTF", 12, "") end
+    edit:SetTextColor(1, 1, 1)
+    edit:SetWidth(516)
+    edit:SetHeight(300)
+    edit:EnableMouse(true)
+    p.edit = edit
+    scroll:SetScrollChild(edit)
+
+    edit:SetScript("OnTextChanged", function(self)
+      if p.updating then return end
+      if (self:GetText() or "") ~= (p.text or "") then
+        p.updating = true
+        self:SetText(p.text or "")
+        p.updating = false
+      end
+    end)
+    edit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    edit:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+    edit:SetScript("OnCursorChanged", function(self, x, y, w, h)
+      if p.updating or type(y) ~= "number" then return end
+      local top = -y
+      local bottom = top + (tonumber(h) or 12)
+      local view = tonumber((scroll:GetHeight())) or 0
+      local offset = p.offset or 0
+      if top < offset then UI.ScrollDetail(top)
+      elseif view > 0 and bottom > offset + view then UI.ScrollDetail(bottom - view) end
+    end)
+
+    local function wheel(_, delta)
+      UI.ScrollDetail((p.offset or 0) - (delta or 0) * 42)
+    end
+    scroll:SetScript("OnMouseWheel", wheel)
+    edit:SetScript("OnMouseWheel", wheel)
+    p:SetScript("OnMouseWheel", wheel)
+    p:EnableMouseWheel(true)
+    if edit.EnableMouseWheel then edit:EnableMouseWheel(true) end
+    p:SetScript("OnMouseDown", function() edit:SetFocus() end)
+
+    local selectAll = makeButton(p, "Выделить всё", 110, 22)
+    selectAll:SetPoint("RIGHT", back, "LEFT", -6, 0)
+    selectAll:SetScript("OnClick", function()
+      if not VP.IsActive() then return end
+      UI.ScrollDetail(0)
+      edit:SetFocus()
+      edit:HighlightText()
+    end)
+    p.selectAll = selectAll
+
+    local refresh = makeButton(p, "Обновить", 90, 22)
+    refresh:SetPoint("RIGHT", selectAll, "LEFT", -6, 0)
+    refresh:SetScript("OnClick", function()
+      if VP.IsActive() then UI.ShowDetail(p.kind or "debug") end
+    end)
+    p.refresh = refresh
+    f:SetScript("OnHide", function() UI.CloseDetail() end)
+  end
+
+  p.kind = kind
+  f.scroll:Hide()
+  f.scrollHint:Hide()
+  p:Show()
+  if kind == "help" then
+    p.title:SetText("|cffffd100Справка|r")
+    setDetailText(p, UI.HELP_TEXT)
+    p.refresh:Hide()
+  else
+    p.title:SetText("|cffffd100Журнал отладки|r")
+    setDetailText(p, VP.Debug and VP.Debug.Report() or "")
+    p.refresh:Show()
+  end
+  local screenH = tonumber((UIParent:GetHeight())) or 700
+  local maxH = math.max(300, math.min(700, screenH - 60))
+  local want = math.min(maxH, 560)
+  if (tonumber((f:GetHeight())) or 0) < want then f:SetHeight(want) end
+  f.viewHeight = (tonumber((f:GetHeight())) or want) - 176
+  p.edit:ClearFocus()
+  UI.ScrollDetail(0)
+end
+
 function UI.RefreshOptions()
   local f = UI.window
   if not f or not f.optCap then return end
@@ -1963,6 +2130,19 @@ function UI.RefreshOptions()
   f.optCap:SetText("Потолок цены: " .. tostring(db.capPercent or 200) .. "% от цены Аукционатора")
   if f.optEdit and f.optEdit:HasFocus() ~= true then
     f.optEdit:SetText(tostring(db.capPercent or 200))
+  end
+  if f.optRaise then
+    local A = VP.Auction
+    local over = A and A.IsOpen() and A.scanInfo and A.scanInfo.over
+    if over and A.itemID and not (A.results and #A.results > 0) and over.needPercent <= 1000
+        and over.needPercent > (db.capPercent or 200) then
+      f.optRaise.value = over.needPercent
+      f.optRaise:SetText("Поднять потолок до " .. tostring(over.needPercent) .. "%")
+      f.optRaise:Show()
+    else
+      f.optRaise.value = nil
+      f.optRaise:Hide()
+    end
   end
 end
 
@@ -2046,8 +2226,14 @@ function UI.CreateOptions(f)
   dbg:SetPoint("LEFT", corner, "RIGHT", 6, 0)
   dbg:SetScript("OnClick", function()
     if not optionsAllowed() then return end
-    if VP.Debug then VP.Debug.PrintLast(20) end
+    if f.detail and f.detail:IsShown() and f.detail.kind == "debug" then
+      UI.CloseDetail()
+      VP.Refresh()
+    else
+      UI.ShowDetail("debug")
+    end
   end)
+  f.optDebug = dbg
 
   local reset = makeButton(box, "Полный сброс", 120, 22)
   reset:SetPoint("TOPLEFT", box, "TOPLEFT", 2, -66)
@@ -2055,6 +2241,28 @@ function UI.CreateOptions(f)
     if not optionsAllowed() then return end
     if StaticPopup_Show then StaticPopup_Show("VIBEPROF_FULL_RESET") else VP.FullReset() end
   end)
+
+  local help = makeButton(box, "Справка", 90, 22)
+  help:SetPoint("LEFT", reset, "RIGHT", 6, 0)
+  help:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    if f.detail and f.detail:IsShown() and f.detail.kind == "help" then
+      UI.CloseDetail()
+      VP.Refresh()
+    else
+      UI.ShowDetail("help")
+    end
+  end)
+  f.optHelp = help
+
+  local raise = makeButton(box, "Поднять потолок", 200, 22)
+  raise:SetPoint("LEFT", help, "RIGHT", 6, 0)
+  raise:SetScript("OnClick", function(self)
+    if not optionsAllowed() or not self.value then return end
+    UI.ApplyCapFromOptions(self.value)
+  end)
+  raise:Hide()
+  f.optRaise = raise
 
   if StaticPopupDialogs and not StaticPopupDialogs["VIBEPROF_FULL_RESET"] then
     StaticPopupDialogs["VIBEPROF_FULL_RESET"] = {

@@ -31,3 +31,35 @@ function D.PrintLast(n)
     VP.Print(b[i])
   end
 end
+
+-- Full report for the read-only panel inside the main window.
+function D.Report()
+  local db = VP.InitDB()
+  local out = { "VibeProf " .. tostring(VP.version or "") }
+  local err = db.lastError or VP.lastError
+  if type(err) == "string" and err ~= "" then
+    local at = tonumber(db.lastErrorAt or VP.lastErrorAt)
+    local when = ""
+    if at and at > 0 and date then when = " (" .. date("%d.%m %H:%M:%S", at) .. ")" end
+    out[#out + 1] = ""
+    out[#out + 1] = "Последняя ошибка" .. when .. ": " .. err
+    local stack = db.lastErrorStack
+    if type(stack) == "string" and stack ~= "" then
+      out[#out + 1] = "Стек вызовов:"
+      out[#out + 1] = stack
+    end
+  else
+    out[#out + 1] = ""
+    out[#out + 1] = "Сохранённых ошибок нет."
+  end
+  local b = buf()
+  out[#out + 1] = ""
+  out[#out + 1] = "Последние события: " .. tostring(#b) .. " (сначала новые)"
+  if #b == 0 then out[#out + 1] = "Записей пока нет." end
+  for i = #b, 1, -1 do
+    if type(b[i]) == "string" then out[#out + 1] = b[i] end
+  end
+  local text = VP.Clean(table.concat(out, "\n"))
+  text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+  return text
+end

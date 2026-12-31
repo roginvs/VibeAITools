@@ -245,7 +245,7 @@ function T.Build(d, plan)
         add(col(RED, string.format("Самый дешёвый лот дороже потолка: %d шт. за %s (%s/шт)",
           o.lot.count, VP.Money(o.lot.buyout), VP.Money(o.unit))))
         add(col(RED, "На " .. VP.Money(o.excess) .. " выше потолка (+" .. o.excessPercent .. "%)"))
-        add(col(YELLOW, "Поднять потолок: /vibeprof cap " .. math.min(o.needPercent, 1000)))
+        add(col(YELLOW, "Поднять потолок до " .. math.min(o.needPercent, 1000) .. "%: ПКМ по кнопке -> Опции"))
       elseif same and A.waiting then
         add(col(YELLOW, "Идёт поиск..."))
       else
