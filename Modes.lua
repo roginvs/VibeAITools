@@ -35,6 +35,7 @@ function M.Set(id)
   local db = VP.InitDB()
   db.tab = id
   db.workMode = (id == "earn") and "earn" or "level"
+  if VP.Store then VP.Store.Bind() end
   if VP.Debug then VP.Debug.Add("вкладка: " .. tostring(M.byId[id].title)) end
   VP.RequestUpdate()
   return true

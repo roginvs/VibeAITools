@@ -77,7 +77,7 @@ end
 
 function SP.Reset()
   local d = VP.InitDB()
-  d.spent = { purchases = 0, training = 0, sales = 0, steps = {} }
+  if VP.Store then VP.Store.ResetSpent() else d.spent = { purchases = 0, training = 0, sales = 0, steps = {} } end
   SP.trainPending = nil
   SP.moneyDelta = nil
   SP.bagDelta = nil

@@ -7,6 +7,7 @@
 ## SavedVariablesPerCharacter: VibeProfDB
 
 Core.lua
+Store.lua
 Prices.lua
 Inventory.lua
 Trade.lua

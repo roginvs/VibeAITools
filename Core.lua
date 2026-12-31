@@ -346,6 +346,7 @@ function VP.InitDB()
     end
   end
   VP.db = VibeProfDB
+  if VP.Store then VP.Store.Bind() end
   if VP.lastError == nil and type(VibeProfDB.lastError) == "string" then
     VP.lastError = VibeProfDB.lastError
     VP.lastErrorAt = VibeProfDB.lastErrorAt
