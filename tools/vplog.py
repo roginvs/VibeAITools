@@ -17,7 +17,7 @@ import os
 import re
 import sys
 
-WTF = "/media/vasilii/externalssd/WorldOfWarcraft/WTF/Account/*/*/SavedVariables/VibeProf.lua"
+WTF = "/media/vasilii/externalssd/WorldOfWarcraft/WTF/Account/*/*/*/SavedVariables/VibeProf.lua"
 GAP_SECONDS = 10 * 60
 MAX_LINES = 60
 
