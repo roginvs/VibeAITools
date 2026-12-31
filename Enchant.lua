@@ -296,6 +296,221 @@ end
 
 local function main(text) return "Главное: " .. text end
 
+
+-- 0.11.0: «Чарить свои вещи» ------------------------------------------------
+-- Leveling enchants go onto the character's own equipped items instead of vellum.
+
+function EN.OwnGearOn()
+  return db().enchOwnGear ~= false
+end
+
+local SLOT_BY_INVTYPE = {
+  [512] = { 9 },        -- wrists
+  [65536] = { 15 },     -- cloak
+  [1048608] = { 5 },    -- chest / robe
+  [1024] = { 10 },      -- hands
+  [256] = { 8 },        -- feet
+  [2048] = { 11, 12 },  -- rings (enchanter-only)
+}
+local SLOT_NAMES = {
+  [5] = "Нагрудник", [8] = "Обувь", [9] = "Наручи", [10] = "Перчатки",
+  [11] = "Кольцо 1", [12] = "Кольцо 2", [15] = "Плащ", [16] = "Оружие", [17] = "Левая рука",
+}
+-- Weapon subclasses that weapon enchants with mask 189939 cannot take.
+local NOT_WEAPON_SUB = {
+  ["Лук"] = true, ["Огнестрельное"] = true, ["Жезл"] = true, ["Метательное"] = true,
+  ["Арбалет"] = true, ["Удочка"] = true,
+}
+
+local function equipped(slot)
+  local link = VP.Safe(GetInventoryItemLink, "player", slot)
+  if type(link) ~= "string" then return nil end
+  local id, ench = VP.Inventory.LinkParts(link)
+  local name, _, _, _, _, _, sub, _, equipLoc = VP.Safe(GetItemInfo, link)
+  return { slot = slot, link = link, id = id, ench = ench or 0, name = name or link, sub = sub, equipLoc = equipLoc }
+end
+
+-- Enchant ids produced by enchanting recipes this character knows.
+function EN.KnownEnchantIDs()
+  local set = {}
+  for spell, info in pairs(EN.Prof().enchantSpells or {}) do
+    if EN.Knows(spell) then set[info[1]] = true end
+  end
+  return set
+end
+
+local function fits(info, it)
+  if not it then return false end
+  local class, subMask, invMask = info[2], info[3], info[4]
+  if class == 2 then
+    if it.slot ~= 16 and it.slot ~= 17 then return false end
+    if it.equipLoc == "INVTYPE_SHIELD" or it.equipLoc == "INVTYPE_HOLDABLE" then return false end
+    if it.slot == 17 and not (it.equipLoc == "INVTYPE_WEAPON" or it.equipLoc == "INVTYPE_WEAPONOFFHAND") then return false end
+    if subMask == 189939 and it.sub and NOT_WEAPON_SUB[it.sub] then return false end
+    if subMask == 1024 and it.sub ~= "Посох" then return false end
+    return true
+  end
+  if class == 4 and subMask == 64 then
+    return it.slot == 17 and it.equipLoc == "INVTYPE_SHIELD"
+  end
+  return true
+end
+
+-- Choose an equipped slot for the recipe.
+-- Returns target or nil, reason.
+-- target = { slot, slotName, item, ench, foreign, approved }
+function EN.OwnTarget(spell)
+  local info = (EN.Prof().enchantSpells or {})[spell]
+  if not info then return nil, "для этого рецепта нет данных о слоте" end
+  local slots
+  if info[2] == 2 then slots = { 16, 17 }
+  elseif info[2] == 4 and info[3] == 64 then slots = { 17 }
+  else slots = SLOT_BY_INVTYPE[info[4]] end
+  if not slots then return nil, "для этого рецепта нет подходящего слота" end
+  local known = EN.KnownEnchantIDs()
+  local candidates, foreign = {}, nil
+  local anyEquipped = false
+  for _, slot in ipairs(slots) do
+    local it = equipped(slot)
+    if it then
+      anyEquipped = true
+      if fits(info, it) then
+        local c = { slot = slot, slotName = SLOT_NAMES[slot] or ("слот " .. slot), item = it.name, link = it.link,
+          ench = it.ench, newEnch = info[1] }
+        if it.ench == 0 or known[it.ench] then
+          candidates[#candidates + 1] = c
+        else
+          c.foreign = true
+          foreign = foreign or c
+        end
+      end
+    end
+  end
+  -- Prefer an empty slot, then one with an enchant this character can craft.
+  table.sort(candidates, function(a, b)
+    local ae, be = a.ench == 0, b.ench == 0
+    if ae ~= be then return ae end
+    return a.slot < b.slot
+  end)
+  if candidates[1] then return candidates[1] end
+  if foreign then
+    local key = foreign.link .. ">" .. tostring(spell)
+    local d = db()
+    if d.enchOwnDeclined and d.enchOwnDeclined[key] then
+      return nil, "на " .. foreign.slotName .. " (" .. foreign.item .. ") стоят чары, которые ты сам сделать не можешь, и замена отклонена"
+    end
+    foreign.approved = d.enchOwnApproved and d.enchOwnApproved[key] or false
+    foreign.key = key
+    return foreign
+  end
+  if anyEquipped then return nil, "надетая вещь в этом слоте не подходит для рецепта" end
+  return nil, "в подходящем слоте ничего не надето"
+end
+
+function EN.EnchantText(slot, ench)
+  if not ench or ench == 0 then return "без чар" end
+  if EN.tooltipText then
+    local t = EN.tooltipText(slot)
+    if t then return t end
+  end
+  if CreateFrame and UIParent then
+    local tip = EN.scanTip
+    if not tip then
+      tip = CreateFrame("GameTooltip", "VibeProfEnchantScanTip", nil, "GameTooltipTemplate")
+      EN.scanTip = tip
+    end
+    tip:SetOwner(UIParent, "ANCHOR_NONE")
+    tip:ClearLines()
+    local ok = pcall(tip.SetInventoryItem, tip, "player", slot)
+    if ok then
+      for i = 2, (tip:NumLines() or 0) do
+        local fs = _G["VibeProfEnchantScanTipTextLeft" .. i]
+        local text = fs and fs:GetText()
+        local _, _, r, g, b = fs and fs.GetTextColor and fs:GetTextColor()
+        if text and r and g and b and g > 0.9 and r < 0.2 and b < 0.2 then
+          return text
+        end
+      end
+    end
+  end
+  return "чары #" .. tostring(ench)
+end
+
+local function newEnchantText(spell)
+  local info = (EN.Prof().enchantSpells or {})[spell]
+  local r = EN.Prof().recipes[spell]
+  return (r and r.name) or (VP.Safe(GetSpellInfo, spell)) or ("рецепт " .. tostring(spell))
+end
+EN.NewEnchantText = newEnchantText
+
+-- Decision for the own-gear path. Returns decision or nil, fallbackReason.
+function EN.OwnDecision(plan, main)
+  local spell = plan.spell
+  local t, why = EN.OwnTarget(spell)
+  if not t then return nil, why end
+  local what = t.slotName .. " (" .. t.item .. ") — " .. newEnchantText(spell)
+  if t.foreign and not t.approved then
+    return { click = "enchownask", spell = spell, target = t,
+      label = main("Чарю: " .. what .. ". Там стоят чужие чары: " .. EN.EnchantText(t.slot, t.ench) .. ". ЛКМ: спросить, заменять ли") }
+  end
+  return { click = "enchown", spell = spell, target = t, invSlot = t.slot, secureSpell = VP.Safe(GetSpellInfo, spell) or plan.recipe.name,
+    replace = t.ench ~= 0,
+    label = main("Чарю: " .. what .. " (ЛКМ)") }
+end
+
+function EN.AskReplace(t, spell)
+  if not StaticPopupDialogs or not StaticPopup_Show then return false end
+  if not StaticPopupDialogs["VIBEPROF_ENCH_REPLACE"] then
+    StaticPopupDialogs["VIBEPROF_ENCH_REPLACE"] = {
+      text = "%s",
+      button1 = "Заменить",
+      button2 = "Не заменять",
+      timeout = 0,
+      whileDead = true,
+      hideOnEscape = true,
+      OnAccept = function(self)
+        local req = EN.replaceRequest
+        EN.replaceRequest = nil
+        if not req then return end
+        local d = db()
+        d.enchOwnApproved = d.enchOwnApproved or {}
+        d.enchOwnApproved[req.key] = true
+        if VP.UI and VP.UI.ShowHint then VP.UI.ShowHint("Замена разрешена: " .. req.slotName .. ". Нажми ЛКМ по VibeProf, чтобы зачарить.") end
+        VP.RequestUpdate()
+      end,
+      OnCancel = function(self, data, reason)
+        local req = EN.replaceRequest
+        EN.replaceRequest = nil
+        if not req or reason ~= "clicked" then return end
+        local d = db()
+        d.enchOwnDeclined = d.enchOwnDeclined or {}
+        d.enchOwnDeclined[req.key] = true
+        if VP.UI and VP.UI.ShowHint then VP.UI.ShowHint("Не заменяю чужие чары на " .. req.slotName .. ". Буду делать свиток.") end
+        VP.RequestUpdate()
+      end,
+    }
+  end
+  EN.replaceRequest = t
+  local text = "На " .. t.slotName .. " (" .. t.item .. ") стоят чары, которые ты сам сделать не можешь:\n"
+    .. EN.EnchantText(t.slot, t.ench) .. "\n\nЗаменить их на:\n" .. newEnchantText(spell) .. "?"
+  StaticPopup_Show("VIBEPROF_ENCH_REPLACE", text)
+  return true
+end
+
+-- Auto-accept the game's replace confirmation only for our own safe replacement.
+EN.autoReplace = nil
+if hooksecurefunc then
+  hooksecurefunc("StaticPopup_Show", function(which)
+    local ar = EN.autoReplace
+    if which ~= "REPLACE_ENCHANT" or not ar then return end
+    if GetTime and GetTime() - ar.at > 10 then EN.autoReplace = nil; return end
+    EN.autoReplace = nil
+    if ReplaceEnchant then ReplaceEnchant() end
+    if StaticPopup_Hide then StaticPopup_Hide("REPLACE_ENCHANT") end
+    if VP.Debug then VP.Debug.Add("ench own: replace confirmed automatically") end
+  end)
+end
+
 function EN.Decide(plan)
   local prof = plan.prof
   local d
@@ -379,6 +594,17 @@ function EN.Decide(plan)
 
   -- Vellum for enchants.
   local vellum
+  local ownTarget, ownFallback
+  if step.kind == "enchant" and EN.OwnGearOn() then
+    local od, why = EN.OwnDecision(plan, main)
+    if od then
+      if VP.InCombat() then
+        return done({ click = "window", label = main("выйди из боя: чары на свои вещи накладываются вне боя") })
+      end
+      return done(od)
+    end
+    ownFallback = why
+  end
   if step.kind == "enchant" then
     vellum = vellumFor(step)
     if n(plan.bags, vellum) < 1 then
@@ -388,7 +614,8 @@ function EN.Decide(plan)
       if n(plan.bank, vellum) > 0 then
         return done({ click = "window", label = main("забери " .. EN.Name(vellum) .. " из банка") })
       end
-      return done({ click = "window", label = main("иди к торговцу реагентами или хозяйственными товарами: купи " .. EN.Name(vellum) .. " x" .. math.min(20, plan.crafts)) })
+      local why = ownFallback and ("свои вещи не подходят: " .. ownFallback .. ". ") or ""
+      return done({ click = "window", label = main(why .. "купи " .. EN.Name(vellum) .. " x" .. math.min(20, plan.crafts) .. " на аукционе (в 3.3.5 торговцы его не продают)") })
     end
   end
 
@@ -427,6 +654,11 @@ function EN.Decide(plan)
   end
 
   -- Do the step.
+  if step.kind == "enchant" and ownFallback then
+    local count = math.min(plan.crafts, n(plan.bags, vellum))
+    return done({ click = "enchenchant", spell = spell, vellum = vellum, secureSpell = recipe.name,
+      label = main("свои вещи не подходят: " .. ownFallback .. ". сделай " .. recipe.name .. " x" .. count .. " на " .. EN.Name(vellum) .. " (ЛКМ)") })
+  end
   if step.kind == "enchant" then
     local count = math.min(plan.crafts, n(plan.bags, vellum))
     return done({ click = "enchenchant", spell = spell, vellum = vellum, secureSpell = recipe.name,
@@ -502,6 +734,32 @@ function EN.Perform(d)
     return "Ищу зеленые и синие вещи для распыления: " .. EN.Name(d.mat)
   elseif d.click == "enchgreenbuy" then
     return EN.BuyGreen(d.lot)
+  elseif d.click == "enchownask" then
+    if VP.InCombat() then return "В бою чары не накладываются." end
+    local t = d.target
+    if t and EN.AskReplace(t, d.spell) then
+      return "На " .. t.slotName .. " стоят чары, которые ты сам сделать не можешь. Подтверди замену в окне."
+    end
+    return "Не могу показать вопрос о замене чар."
+  elseif d.click == "enchown" then
+    if VP.InCombat() then return "В бою чары не накладываются." end
+    local t = d.target
+    -- Re-check the slot right before the secure click applies the enchant.
+    local fresh = EN.OwnTarget(d.spell)
+    if not fresh or not t or fresh.slot ~= t.slot or fresh.link ~= t.link or fresh.ench ~= t.ench then
+      EN.autoReplace = nil
+      return "Вещь в слоте изменилась. Нажми ЛКМ ещё раз."
+    end
+    if fresh.foreign and not fresh.approved then
+      EN.autoReplace = nil
+      return "На этой вещи чужие чары. Нажми ЛКМ ещё раз, чтобы ответить на вопрос о замене."
+    end
+    EN.autoReplace = fresh.ench ~= 0 and { at = GetTime and GetTime() or 0 } or nil
+    if fresh.key and fresh.approved then
+      local dd = db()
+      if dd.enchOwnApproved then dd.enchOwnApproved[fresh.key] = nil end
+    end
+    return "Чарю: " .. t.slotName .. " (" .. t.item .. "). Если ничего не произошло, нажми ЛКМ ещё раз."
   elseif d.click == "enchde" or d.click == "enchenchant" then
     return "Применяю. Если ничего не произошло, нажми ЛКМ ещё раз."
   end
@@ -532,6 +790,10 @@ function EN.Macro(d)
   elseif d.click == "enchenchant" then
     bag, slot = VP.UI.FindDesign(d.vellum)
     spell = d.secureSpell
+  elseif d.click == "enchown" and d.invSlot then
+    spell = d.secureSpell
+    if not spell then return nil end
+    return "/cast " .. spell .. "\n/use " .. tostring(d.invSlot)
   end
   if not bag or not spell then return nil end
   return "/cast " .. spell .. "\n/use " .. tostring(bag) .. " " .. tostring(slot)

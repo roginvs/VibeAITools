@@ -742,6 +742,11 @@ function UI.CreateOptions(f)
   strategyButton("prospectToggle", "prospect", "Просеивание руды")
   strategyButton("enchMatsToggle", "enchmats", "Продажа материалов для чар")
 
+  button("ownGearToggle", "Чарить свои вещи: вкл", function(d)
+    d.enchOwnGear = not VP.Enchant.OwnGearOn()
+    d.enchOwnDeclined = nil
+    d.enchOwnApproved = nil
+  end, "При прокачке накладывать чары на свои надетые вещи вместо свитков. Чужие чары, которые ты сам сделать не можешь, без вопроса не заменяются.")
   button("deToggle", "Распыление: вкл", function(d)
     d.enchDEOff = not d.enchDEOff
   end, "Распылять купленные и помеченные зелёные и синие вещи, если не хватает материалов.")
@@ -897,7 +902,7 @@ function UI.LayoutOptions(f)
     "rebuy", "clearTransit", "bulkReauth", "sellToggle", "sellPriceMode", "sellPreview",
     "bagToggle", "bagNow", "bagEvictToggle", "emblemToggle", "emblemMinus", "emblemPlus", "emblemReserveLabel",
     "mailStop", "cutToggle", "prospectToggle", "enchMatsToggle",
-    "deToggle", "deBuyToggle", "deClear", "deConfirm", "materialsToggle",
+    "ownGearToggle", "deToggle", "deBuyToggle", "deClear", "deConfirm", "materialsToggle",
     "sellFirstToggle", "dailyToggle",
   }
   for _, key in ipairs(controls) do
@@ -1074,6 +1079,9 @@ function UI.LayoutOptions(f)
     f.emblemReserveLabel:SetText("Оставить без обмена: Эмблема триумфа - " .. VP.Emblem.Reserve())
     stepper(f.emblemReserveLabel, f.emblemMinus, nil, f.emblemPlus)
   elseif view == "ench" then
+    section("Прокачка")
+    f.ownGearToggle:SetText("Чарить свои вещи: " .. onoff(VP.Enchant.OwnGearOn()))
+    buttons({ f.ownGearToggle })
     section("Распыление")
     f.deToggle:SetText("Распыление: " .. onoff(not db.enchDEOff))
     f.deBuyToggle:SetText("Покупка зелёнок для распыления: " .. onoff(not db.enchBuyGreensOff))

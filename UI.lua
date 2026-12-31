@@ -253,7 +253,7 @@ function UI.UpdateSecure(d, plan)
     end
   end
   -- Enchanting: targeted spells via a secure macro, applied to a bag slot.
-  if d and (d.click == "enchde" or d.click == "enchenchant") and VP.IsActive() and VP.Enchant then
+  if d and (d.click == "enchde" or d.click == "enchenchant" or d.click == "enchown") and VP.IsActive() and VP.Enchant then
     local macro = VP.Enchant.Macro(d)
     if macro then
       btn:SetAttribute("item1", nil)

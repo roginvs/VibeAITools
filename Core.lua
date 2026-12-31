@@ -340,6 +340,11 @@ function VP.InitDB()
     VibeProfDB.sellFirst = true
     VibeProfDB.sellFirstDefault109 = true
   end
+  -- 0.11.0: enchant own equipped items by default (once).
+  if not VibeProfDB.enchOwnDefault110 then
+    VibeProfDB.enchOwnGear = true
+    VibeProfDB.enchOwnDefault110 = true
+  end
   -- The launcher is the only way into the window, so restore it if an older version hid it.
   if not VibeProfDB.launcherShown041 then
     VibeProfDB.hidden = false
