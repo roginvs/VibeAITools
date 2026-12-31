@@ -60,7 +60,7 @@ function E.ItemName(prof, id)
   if type(name) == "string" and name ~= "" then return name end
   if E.Enchanting[id] then return E.Enchanting[id] end
   if VP.EarnGemNames and VP.EarnGemNames[id] then return VP.EarnGemNames[id] end
-  for _, c in ipairs(VP.EarnCuts or {}) do
+  for _, c in ipairs(E.AllCuts()) do
     if c.item == id then return c.name end
   end
   return VP.Planner.ItemName(prof, id)
@@ -205,7 +205,7 @@ function E.Plan(plan)
   local skill = plan.skill or 0
   local limit = E.Limit()
   local known, designs = {}, {}
-  for _, cut in ipairs(VP.EarnCuts or {}) do
+  for _, cut in ipairs(E.AllCuts()) do
     local have = count(total, cut.gem)
     local profit, cost, info = E.CraftProfit(prof, cut, have)
     local row = { cut = cut, profit = profit, cost = cost, info = info, gems = have }
@@ -260,7 +260,7 @@ end
 -- Crafted cuts in bags that belong to earning.
 function E.CutStacks(prof)
   local cuts = {}
-  for _, c in ipairs(VP.EarnCuts or {}) do cuts[c.item] = c end
+  for _, c in ipairs(E.AllCuts()) do cuts[c.item] = c end
   local out = {}
   for bag = 0, (NUM_BAG_SLOTS or 4) do
     local slots = tonumber((VP.Safe(GetContainerNumSlots, bag))) or 0
@@ -281,7 +281,7 @@ end
 function E.IsEarnSale(id)
   if not E.On() then return false end
   if E.Enchanting[id] then return true end
-  for _, c in ipairs(VP.EarnCuts or {}) do if c.item == id then return true end end
+  for _, c in ipairs(E.AllCuts()) do if c.item == id then return true end end
   return false
 end
 
@@ -589,3 +589,25 @@ function E.SaleStacks(plan, ah)
   end
   return ah
 end
+
+-- Pluggable earning strategies ---------------------------------------------
+-- A strategy: { id, title, Cuts() -> list of cut rows (same shape as VP.EarnCuts),
+--   Candidates(plan) -> optional list of generic candidates:
+--   { strategy, spell, name, reagents = {{id, n}}, products = {{id, n, chance}}, cost, profit, source } }
+-- Buying, mail, crafting and selling stay shared; a strategy only supplies what to make.
+E.Strategies = {}
+function E.RegisterStrategy(s)
+  for _, x in ipairs(E.Strategies) do if x.id == s.id then return end end
+  E.Strategies[#E.Strategies + 1] = s
+end
+
+-- All cuts from all strategies (gem cuts today).
+function E.AllCuts()
+  local out = {}
+  for _, s in ipairs(E.Strategies) do
+    for _, c in ipairs(s.Cuts and s.Cuts() or {}) do out[#out + 1] = c end
+  end
+  return out
+end
+
+E.RegisterStrategy({ id = "cuts", title = "Огранка камней", Cuts = function() return VP.EarnCuts or {} end })
