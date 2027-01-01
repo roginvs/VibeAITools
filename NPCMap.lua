@@ -63,6 +63,7 @@ function N.Clear()
   target = nil
   N.target = nil
   if N.worldPin then N.worldPin:Hide() end
+  if N.RemoveMiniPin then N.RemoveMiniPin() end
   if N.miniPin then N.miniPin:Hide() end
   if N.frame then N.frame:Hide() end
 end
@@ -106,14 +107,6 @@ local function ensurePins()
     p:Hide()
     N.worldPin = p
   end
-  if not N.miniPin and Minimap and Minimap.CreateTexture then
-    local p = Minimap:CreateTexture(nil, "OVERLAY")
-    p:SetSize(12, 12)
-    p:SetTexture("Interface\\Minimap\\Tracking\\None")
-    p:SetVertexColor(1, 0.3, 0.9)
-    p:Hide()
-    N.miniPin = p
-  end
 end
 
 local function playerZoneMap()
@@ -134,49 +127,83 @@ local function updateWorldPin()
   p:Show()
 end
 
--- Minimap zoom radii in yards (outdoors), index from GetZoom 0..5.
-local OUTDOOR = { [0] = 466.6, 400, 333.3, 266.6, 200, 133.3 }
-local INDOOR = { [0] = 300, 240, 180, 120, 80, 50 }
+local UI_MAP = {
+  Ashenvale = 1440, Stormwind = 1453, Darnassus = 1457, Dalaran = 125,
+  Winterspring = 1452, Moonglade = 1450, ShattrathCity = 1955, Hellfire = 1944, Wetlands = 1437,
+}
+local miniHBD, miniPins, miniTarget
+
+local function lib(name)
+  if type(LibStub) ~= "function" and type(LibStub) ~= "table" then return nil end
+  local ok, l = pcall(LibStub, name, true)
+  if ok and type(l) == "table" then return l end
+end
+
+local function libraries()
+  local q = _G.QuestieCompat
+  if type(q) == "table" and type(rawget(q, "HBD")) == "table" and type(rawget(q, "HBDPins")) == "table" then
+    return q.HBD, q.HBDPins
+  end
+  local h = lib("HereBeDragons-2.0")
+  local hp = lib("HereBeDragons-Pins-2.0")
+  if h and hp then return h, hp end
+  return nil, nil
+end
+
+local function removeMiniPin()
+  if miniPins and N.miniPin then pcall(miniPins.RemoveMinimapIcon, miniPins, N, N.miniPin) end
+  miniPins, miniHBD, miniTarget = nil, nil, nil
+  if N.miniPin then N.miniPin:Hide() end
+end
+
+N.RemoveMiniPin = removeMiniPin
+
+local function ensureMiniPin()
+  if N.miniPin or not Minimap then return N.miniPin end
+  local f = CreateFrame("Frame", "VibeAIToolsNPCMinimapPin", Minimap)
+  f:SetSize(12, 12)
+  f:EnableMouse(false)
+  local t = f:CreateTexture(nil, "OVERLAY")
+  t:SetAllPoints(f)
+  t:SetTexture("Interface\\Minimap\\Tracking\\None")
+  t:SetVertexColor(1, 0.3, 0.9)
+  f:Hide()
+  N.miniPin = f
+  return f
+end
 
 local function updateMiniPin()
-  local p = N.miniPin
-  if not p then return end
-  if not target or playerZoneMap() ~= target.zone then p:Hide(); return end
-  if GetCurrentMapAreaID and SetMapToCurrentZone then
-    -- Player position on the zone map.
-  end
-  local px, py = VP.Safe(GetPlayerMapPosition, "player")
-  px, py = tonumber(px), tonumber(py)
-  if not px or (px == 0 and py == 0) then p:Hide(); return end
-  -- Zone size in yards is unknown here; use the world map size if available via Questie? Skip:
-  -- place by relative offset scaled with a nominal yards-per-percent is not reliable, so use
-  -- the difference in percent mapped onto the minimap proportionally to its zoom via zone size.
-  -- No zone sizes available: work in map percent.
-  local dx = (target.x - px * 100)
-  local dy = (target.y - py * 100)
-  local pct = math.sqrt(dx * dx + dy * dy)
-  if pct <= 0.15 then
-    arrived = target
-    N.Clear()
+  if not target then return end
+  local hbd, pins = libraries()
+  local uiMap = UI_MAP[target.map]
+  if hbd and pins and uiMap then
+    local tx, ty, ti = hbd:GetWorldCoordinatesFromZone(target.x / 100, target.y / 100, uiMap)
+    local px, py, pi = hbd:GetPlayerWorldPosition()
+    if tx and ty and px and py and ti == pi then
+      local dx, dy = tx - px, ty - py
+      if math.sqrt(dx * dx + dy * dy) <= 5 then
+        arrived = target
+        N.Clear()
+        return
+      end
+    end
+    if miniTarget ~= target or miniPins ~= pins then
+      removeMiniPin()
+      local p = ensureMiniPin()
+      if p and tx and ty and type(ti) == "number" then
+        -- The library positions the fixed world point relative to the player,
+        -- accounting for zoom, indoor/outdoor and minimap rotation.
+        pins:AddMinimapIconMap(N, p, uiMap, target.x / 100, target.y / 100, false, true)
+        miniPins, miniHBD, miniTarget = pins, hbd, target
+      end
+    end
     return
   end
-  local mx, my = dx, -dy
-  local len = math.sqrt(mx * mx + my * my)
-  local half = (Minimap:GetWidth() or 140) / 2 - 6
-  local view = 8 -- map percent across the minimap radius (approx.)
-  local scale = half / view
-  if len > view then mx, my = mx / len * view, my / len * view end
-  p:ClearAllPoints()
-  p:SetPoint("CENTER", Minimap, "CENTER", mx * scale, my * scale)
-  p:Show()
+  if miniPins then removeMiniPin() end
+  if N.miniPin then N.miniPin:Hide() end
 end
 N.UpdateMiniPin = updateMiniPin
 N.UpdateWorldPin = updateWorldPin
-
--- Zone map sizes in yards (width, height). Only zones used above; unknown -> no minimap pin.
-local ZONE_YARDS = {}
-N.ZONE_YARDS = ZONE_YARDS
-function N.ZoneYards(map) return ZONE_YARDS[map] end
 
 function N.SetTarget(n)
   target = n

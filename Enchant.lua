@@ -1099,6 +1099,8 @@ end
 -- 0.13.17: buy every missing route formula sold by the open merchant, one per click.
 local formulaPending = {}
 local formulaBought = {}
+local formulaSoldOut = {}
+local lastFormulaBuy
 
 local function formulaNow() return GetTime and GetTime() or 0 end
 
@@ -1127,6 +1129,14 @@ local function formulaVendorDecision(plan)
       local id = VP.Inventory.ItemID(VP.Safe(GetMerchantItemLink, i))
       if id then
         local price = formulaMerchantInfo(i)
+        local _, _, _, _, available = VP.Safe(GetMerchantItemInfo, i)
+        if tonumber(available) == 0 then
+          formulaSoldOut[id] = "stock"
+          price = nil
+        elseif formulaSoldOut[id] == "stock" then
+          formulaSoldOut[id] = nil
+        end
+        if formulaSoldOut[id] then price = nil end
         if price then
           sold[id] = { index = i, price = price }
           d.enchFormulaPrices = type(d.enchFormulaPrices) == "table" and d.enchFormulaPrices or {}
@@ -1190,9 +1200,32 @@ local VENDOR_GENITIVE = {
   ["Дальрия"] = "Дальрии",
   ["Митрин'дир"] = "Митрин'дира",
   ["Лорелея Песнь Зимы"] = "Лорелеи Песнь Зимы",
+  ["Кийя"] = "Кийи",
   ["Мадам Рубина"] = "мадам Рубины",
   ["Водесиин"] = "Водесиина",
 }
+
+VP.On("UI_ERROR_MESSAGE", function(_, a, b)
+  local last = lastFormulaBuy
+  if not last or formulaNow() - last.at > 5 then return end
+  local msg = type(a) == "string" and a or b
+  if type(msg) ~= "string" then return end
+  local low = msg:lower()
+  if low:find("нет в наличии", 1, true) or low:find("out of stock", 1, true)
+    or low:find("sold out", 1, true)
+    or (_G.ERR_VENDOR_SOLD_OUT and msg == _G.ERR_VENDOR_SOLD_OUT) then
+    formulaSoldOut[last.id] = "error"
+    formulaPending[last.id] = nil
+    formulaBought[last.id] = nil
+    lastFormulaBuy = nil
+    if VP.Debug and VP.Debug.Add then VP.Debug.Add("формула распродана: " .. EN.Name(last.id)) end
+    if VP.RequestUpdate then VP.RequestUpdate() end
+  end
+end)
+VP.On("MERCHANT_SHOW", function()
+  formulaSoldOut = {}
+  lastFormulaBuy = nil
+end)
 
 function EN.Decide(plan)
   local prof = plan.prof
@@ -1264,7 +1297,16 @@ function EN.Decide(plan)
       if f then
         local buy = ahBuy(plan, f, 1, "(или " .. tostring(step.where) .. ")")
         local elsewhere = n(plan.bank, f) + n(plan.mail, f) + n(plan.transit, f) > 0
-        if step.where and not elsewhere and not formulaAHCheaper(plan, f) then
+        if formulaSoldOut[f] and not elsewhere then
+          local npc = tostring(step.where or "торговец"):match("^(.-),") or tostring(step.where or "торговец")
+          local text = main(EN.Name(f) .. " распродана у " .. (VENDOR_GENITIVE[npc] or npc) .. ", появится позже — или купи на аукционе")
+          if not (VP.Auction and VP.Auction.IsOpen and VP.Auction.IsOpen()) then
+            buy = { click = "window", label = text }
+          else
+            buy.label = text
+            buy.todo = text
+          end
+        elseif step.where and not elsewhere and not formulaAHCheaper(plan, f) then
           local npc = tostring(step.where):match("^(.-),") or tostring(step.where)
           local loc = VP.NPCMap and VP.NPCMap.Find(step.where)
           local coords = loc and (" (" .. VP.NPCMap.Format(loc) .. ")") or ""
@@ -1454,12 +1496,13 @@ function EN.Perform(d)
     for i = 1, tonumber((VP.Safe(GetMerchantNumItems))) or 0 do
       if VP.Inventory.ItemID(VP.Safe(GetMerchantItemLink, i)) == f then
         local price = formulaMerchantInfo(i)
-        if not price then return "Этот торговец сейчас не продаёт " .. EN.Name(f) end
+        if formulaSoldOut[f] or not price then return "Этот торговец сейчас не продаёт " .. EN.Name(f) end
         if price ~= d.price then return "Цена изменилась: нажми ЛКМ ещё раз." end
         if (tonumber((VP.Safe(GetMoney))) or 0) < price then return "Не хватает денег: " .. EN.Name(f) .. " стоит " .. VP.Money(price) end
-        BuyMerchantItem(i, 1)
+        lastFormulaBuy = { id = f, at = formulaNow() }
         formulaPending[f] = formulaNow()
         formulaBought[f] = true
+        BuyMerchantItem(i, 1)
         local text = "формула куплена: " .. EN.Name(f) .. " за " .. VP.Money(price)
         if VP.Debug and VP.Debug.Add then VP.Debug.Add(text) end
         return text
