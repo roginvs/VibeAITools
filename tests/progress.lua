@@ -310,15 +310,18 @@ t = tipText()
 check(has(t, "Кольцо с тигровым глазом x4"), "vendor tooltip: " .. t)
 MerchantFrame:Hide()
 
--- Tooltip updater stops in combat
+-- Tooltip updater runs only during a wait countdown and stops in combat
 VP.Refresh()
 btn.hovered = false
+local origWait = UI.WaitState
+UI.WaitState = function() return { left = 3, why = "идёт поиск" } end
 btn._scripts.OnEnter(btn)
-check(VibeAIToolsTooltipUpdater and VibeAIToolsTooltipUpdater:IsShown(), "tooltip live updater runs while hovering")
+check(VibeAIToolsTooltipUpdater and VibeAIToolsTooltipUpdater:IsShown(), "tooltip live updater runs while waiting and hovering")
 MOCK.combat = true
 MOCK.fire("PLAYER_REGEN_DISABLED")
 check(not VibeAIToolsTooltipUpdater:IsShown(), "tooltip updater stops in combat")
 if UI.hint then check(not UI.hint:IsShown(), "hint hidden in combat") end
+UI.WaitState = origWait
 MOCK.combat = false
 MOCK.fire("PLAYER_REGEN_ENABLED")
 

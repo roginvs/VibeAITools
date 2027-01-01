@@ -167,10 +167,15 @@ function UI.CreateButton()
     end
   end)
   btn:SetScript("OnEnter", function(self)
+    local t0 = VP.Debug and VP.Debug.NowMs and VP.Debug.NowMs() or nil
+    if VP.Debug and VP.Debug.NoteEnter then VP.Debug.NoteEnter() end
     self.hovered = true
-    -- 0.12.16: use the cached decision; recompute at most once per second on hover.
-    if VP.IsActive() and VP.RefreshIfStale then VP.RefreshIfStale(1) elseif VP.IsActive() then VP.Refresh() end
+    -- 0.13.2: hover does O(1) cached display; events drive VP.Refresh(), never hover.
+    if VP.IsActive() and not VP.decision and VP.Refresh then VP.Refresh() end
     UI.ShowLauncherTooltip(self)
+    if t0 and VP.Debug and VP.Debug.NoteSlow then
+      VP.Debug.NoteSlow("OnEnter", VP.Debug.NowMs() - t0)
+    end
   end)
   btn:SetScript("OnLeave", function(self)
     if UI.HideLauncherTooltip then UI.HideLauncherTooltip() end
@@ -388,6 +393,7 @@ function UI.UpdateLauncher(d, plan)
     if not btn.waitPulse then
       btn.waitPulse = true
       btn:SetScript("OnUpdate", function(self)
+        local t0 = VP.Debug and VP.Debug.NowMs and VP.Debug.NowMs() or nil
         if VP.InGroupInstance() then
           self.waitPulse = nil
           self.waiting = nil
@@ -412,6 +418,9 @@ function UI.UpdateLauncher(d, plan)
         if self.waitText then self.waitText:SetText(tostring(w.left)) end
         local pulse2 = 0.55 + 0.45 * math.abs(math.sin((GetTime and GetTime() or 0) * 4))
         self.border:SetVertexColor(1, 0.45 * pulse2 + 0.2, 0.05)
+        if t0 and VP.Debug and VP.Debug.NoteSlow then
+          VP.Debug.NoteSlow("Launcher.OnUpdate", VP.Debug.NowMs() - t0)
+        end
       end)
     end
     return
@@ -439,6 +448,7 @@ function UI.UpdateLauncher(d, plan)
     if not btn.doneFlashTimer then
       btn.doneFlashTimer = true
       btn:SetScript("OnUpdate", function(self)
+        local t0 = VP.Debug and VP.Debug.NowMs and VP.Debug.NowMs() or nil
         if VP.InGroupInstance() then
           self.doneFlashTimer = nil
           self.doneFlash = nil
@@ -449,6 +459,9 @@ function UI.UpdateLauncher(d, plan)
           self.doneFlashTimer = nil
           self:SetScript("OnUpdate", nil)
           UI.UpdateLauncher(VP.decision, VP.plan)
+        end
+        if t0 and VP.Debug and VP.Debug.NoteSlow then
+          VP.Debug.NoteSlow("Launcher.OnUpdate", VP.Debug.NowMs() - t0)
         end
       end)
     end

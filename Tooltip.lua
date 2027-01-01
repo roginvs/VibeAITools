@@ -1297,6 +1297,18 @@ function UI.RenderLauncherTooltip(initial)
   local f = createTooltip()
   local sw = screenSize()
   local width = math.min(TIP_WIDTH, math.max(100, sw - 2 * TIP_MARGIN))
+  local seq = VP.refreshSeq or 0
+  local wait = UI.WaitState and UI.WaitState(VP.decision)
+  -- 0.13.2: O(1) fast path when the cached tooltip already matches current decision/plan/width.
+  if f.renderedSeq == seq and f.renderedDecision == VP.decision and f.renderedPlan == VP.plan
+      and f.tipWidth == width and f.fullText ~= nil and not wait then
+    positionTooltip(f, btn)
+    if GameTooltip:IsShown() and GameTooltip.IsOwned and GameTooltip:IsOwned(btn) then
+      GameTooltip:Hide()
+    end
+    f:Show()
+    return
+  end
   local inner = width - 2 * TIP_PAD
   if not f.measureFont then
     f.measureFont = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -1323,7 +1335,10 @@ function UI.RenderLauncherTooltip(initial)
   end
   local signature = key .. "\n" .. count .. "\n" .. table.concat(lines, "\n")
 
-  if initial or signature ~= btn.tooltipSignature or f.tipWidth ~= width then
+  f.renderedSeq = seq
+  f.renderedDecision = VP.decision
+  f.renderedPlan = VP.plan
+  if signature ~= btn.tooltipSignature or f.tipWidth ~= width or f.fullText == nil then
     btn.tooltipSignature = signature
     f.tipWidth = width
     f:SetWidth(width)
@@ -1385,31 +1400,45 @@ function UI.ShowLauncherTooltip()
     updater = CreateFrame("Frame", "VibeAIToolsTooltipUpdater")
     updater.elapsed = 0
     updater:SetScript("OnUpdate", function(self, elapsed)
+      local t0 = VP.Debug and VP.Debug.NowMs and VP.Debug.NowMs() or nil
       if not VP.IsActive() or not visible(UI.button) then
         self:Hide()
         if UI.button and not VP.IsActive() then UI.HideLauncherTooltip() end
         return
       end
+      -- 0.13.2: only tick while a wait countdown is active; never call VP.Refresh() on hover timer.
+      if not (UI.WaitState and UI.WaitState(VP.decision)) then
+        self:Hide()
+        return
+      end
       self.elapsed = self.elapsed + (elapsed or 0)
       if self.elapsed < 0.5 then return end
       self.elapsed = 0
-      -- 0.12.16: the tooltip shows the cached decision; events refresh it.
-      -- Recompute at most once per second while hovered, never every frame.
-      local ok, err = pcall(VP.RefreshIfStale or VP.Refresh, 1)
+      local ok, err = pcall(UI.RenderLauncherTooltip, false)
       if not ok then
         self:Hide()
         VP.Print("|cffff4040Ошибка обновления подсказки:|r " .. tostring(err))
-      else
-        UI.RenderLauncherTooltip(false)
+      end
+      if t0 and VP.Debug and VP.Debug.NoteSlow then
+        VP.Debug.NoteSlow("Tooltip.OnUpdate", VP.Debug.NowMs() - t0)
       end
     end)
   end
   btn.hovered = true
   updater.elapsed = 0
   UI.RenderLauncherTooltip(true)
-  updater:Show()
+  if UI.WaitState and UI.WaitState(VP.decision) then
+    updater:Show()
+  else
+    updater:Hide()
+  end
 end
 
 function UI.RefreshLauncherTooltip()
-  if visible(UI.button) then UI.RenderLauncherTooltip(false) end
+  if visible(UI.button) then
+    UI.RenderLauncherTooltip(false)
+    if updater then
+      if UI.WaitState and UI.WaitState(VP.decision) then updater:Show() else updater:Hide() end
+    end
+  end
 end

@@ -1797,8 +1797,12 @@ function VP.Refresh()
   -- 0.12.17: never re-enter a refresh that is still running (event storms).
   if VP.refreshing then VP.refreshSkipped = (VP.refreshSkipped or 0) + 1; return end
   VP.refreshing = true
+  local t0 = VP.Debug and VP.Debug.NowMs and VP.Debug.NowMs() or nil
   local ok, err = pcall(VP.RefreshBody)
   VP.refreshing = false
+  if t0 and VP.Debug and VP.Debug.NoteSlow then
+    VP.Debug.NoteSlow("Refresh", VP.Debug.NowMs() - t0)
+  end
   if not ok then error(err, 0) end
 end
 
@@ -1881,6 +1885,7 @@ function VP.RefreshBody()
     local text = "У персонажа нет наложения чар"
     local ed = { click = "window", ench = true, done = true, label = text, todo = text }
     VP.decision = ed
+    VP.refreshSeq = (VP.refreshSeq or 0) + 1
     UI.UpdateLauncher(ed, ep)
     UI.UpdateSecure(ed, ep)
     if UI.window and UI.window:IsShown() then UI.UpdateWindow(ed, ep) end
@@ -1927,6 +1932,7 @@ function VP.RefreshBody()
     if VP.Auction.pendingPost and (ed.click == "post" or ed.click == "sellscan" or ed.click == "wait") then ed.ench = true end
     ed.nextActions = {}
     VP.decision = ed
+    VP.refreshSeq = (VP.refreshSeq or 0) + 1
     UI.UpdateLauncher(ed, ep)
     UI.UpdateSecure(ed, ep)
     if UI.window and UI.window:IsShown() then UI.UpdateWindow(ed, ep) end
@@ -2150,6 +2156,7 @@ function VP.RefreshBody()
     if plan then plan.tasks = nil end
   end
   VP.decision = d
+  VP.refreshSeq = (VP.refreshSeq or 0) + 1
   UI.WatchDesignLock(d)
   UI.UpdateLauncher(d, plan)
   UI.UpdateSecure(d, plan)

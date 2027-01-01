@@ -63,3 +63,52 @@ function D.Report()
   text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
   return text
 end
+
+-- 0.13.2: lightweight in-game profiler for slow handlers (> 30ms) and hover storms (> 10 OnEnter/s).
+D.SLOW_MS = 30
+D.ENTER_LIMIT = 10
+D.PERF_THROTTLE = 5
+
+local slowLast = {}
+local enterTimes = {}
+local enterStormLast = -1e9
+
+function D.NowMs()
+  if debugprofilestop then return debugprofilestop() end
+  return (GetTime and GetTime() or 0) * 1000
+end
+
+function D.ResetPerf()
+  slowLast = {}
+  enterTimes = {}
+  enterStormLast = -1e9
+end
+
+function D.NoteSlow(tag, ms)
+  if type(ms) ~= "number" or ms <= D.SLOW_MS then return false end
+  local now = GetTime and GetTime() or 0
+  local key = tostring(tag or "handler")
+  if slowLast[key] and (now - slowLast[key]) < D.PERF_THROTTLE then return false end
+  slowLast[key] = now
+  D.Add(string.format("perf slow %s: %.1fms", key, ms))
+  return true
+end
+
+function D.NoteEnter()
+  local now = GetTime and GetTime() or 0
+  local keep = 1
+  for i = 1, #enterTimes do
+    if (now - enterTimes[i]) <= 1 then
+      enterTimes[keep] = enterTimes[i]
+      keep = keep + 1
+    end
+  end
+  for i = keep, #enterTimes do enterTimes[i] = nil end
+  enterTimes[#enterTimes + 1] = now
+  if #enterTimes > D.ENTER_LIMIT and (now - enterStormLast) >= D.PERF_THROTTLE then
+    enterStormLast = now
+    D.Add(string.format("perf hover storm: OnEnter %d/s", #enterTimes))
+    return true
+  end
+  return false
+end
