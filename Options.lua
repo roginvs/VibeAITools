@@ -825,6 +825,11 @@ function UI.CreateOptions(f)
     d.sellFirst = not VP.Sell.SellFirst()
   end, "При открытом аукционе сначала продавать все излишки (остатки прокачки, материалы чар, огранённые камни и свитки), а потом покупать для профессии. Выключи, чтобы сначала покупать.")
 
+  check("npcMapToggle", "Точка на карте для NPC", function(d)
+    d.npcMapPin = d.npcMapPin == false
+    if d.npcMapPin == false and VP.NPCMap then VP.NPCMap.Clear() end
+  end, "Показывать координаты NPC в подсказке и точку на карте и миникарте, когда нужно идти к NPC.")
+
   check("auction48hToggle", "Выставлять на 48 часов", function(d)
     d.auction48h = VP.AuctionDuration() ~= 3
   end, "Включено: выставлять и перевыставлять лоты на 48 часов. Выключено: на 24 часа. Залог за 48 часов вдвое больше.")
@@ -1039,7 +1044,7 @@ function UI.LayoutOptions(f)
     "bagToggle", "bagNow", "bagEvictToggle", "emblemToggle", "emblemMinus", "emblemPlus", "emblemReserveLabel",
     "mailStop", "cutToggle", "prospectToggle", "enchMatsToggle",
     "ownGearToggle", "deToggle", "deBlueToggle", "deEpicToggle", "deBuyToggle", "deClear", "deConfirm", "materialsToggle",
-    "sellFirstToggle", "auction48hToggle", "sellKeepToggle", "dailyToggle", "necklaceToggle", "liqToggle", "cookDailyToggle", "scrollToggle", "cookToggle",
+    "sellFirstToggle", "auction48hToggle", "npcMapToggle", "sellKeepToggle", "dailyToggle", "necklaceToggle", "liqToggle", "cookDailyToggle", "scrollToggle", "cookToggle",
   }
   for _, key in ipairs(controls) do
     local w = f[key]
@@ -1345,6 +1350,7 @@ function UI.LayoutOptions(f)
     section("Продажа и сумки")
     checks({ f.sellFirstToggle })
     checks({ f.auction48hToggle })
+    checks({ f.npcMapToggle })
     checks({ f.sellKeepToggle })
     checks({ f.sellToggle, f.sellPriceMode })
     checks({ f.bagToggle })
@@ -1539,6 +1545,9 @@ function UI.RefreshSections()
       end
     end
     if f.sellFirstToggle.SetChecked then f.sellFirstToggle:SetChecked(VP.Sell.SellFirst()) end
+  end
+  if f.npcMapToggle and f.npcMapToggle.SetChecked then
+    f.npcMapToggle:SetChecked(VP.InitDB().npcMapPin ~= false)
   end
   if f.auction48hToggle and f.auction48hToggle.SetChecked then
     f.auction48hToggle:SetChecked(VP.AuctionDuration() == 3)

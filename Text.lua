@@ -395,6 +395,10 @@ function UI.Instruction(d, plan)
       and not t:find(hint, 1, true) then
     t = t .. "\nМожно заодно: " .. hint
   end
+  if VP.NPCMap and VP.NPCMap.Apply then
+    local ok, r = pcall(VP.NPCMap.Apply, t)
+    if ok and type(r) == "string" then t = r end
+  end
   return t
 end
 
