@@ -241,6 +241,8 @@ function E.Plan(plan)
     if #planned >= E.TOP then break end
     if row.qty > 0 then planned[#planned + 1] = row end
   end
+  -- 0.12.13: rotate raw gems and prefer cuts that actually sell.
+  if E.ApplyLiquidity then planned = E.ApplyLiquidity(known, planned, limit) end
   return { known = known, planned = planned, designs = designs, limit = limit }
 end
 
@@ -870,4 +872,351 @@ function CK.Decide(plan)
     return { click = kind == "buy" and "buy" or "search", buy = { id = m.id, count = m.count }, earn = true, label = text, todo = text }
   end
   return { click = "window", earn = true, cook = true, plannedBuy = { id = m.id, count = m.count }, label = "Иди к аукционеру: купить " .. mname .. " x" .. m.count .. " для " .. r.name, todo = "Купи " .. mname .. "." }
+end
+
+-- VibeProf 0.12.13: liquidity of cuts. Tracks posted / sold / returned lots per cut item,
+-- rotates raw epic gem purchases and prefers cuts that actually sell.
+-- Stored in the account DB per realm: the auction house is shared by the account's characters.
+-- Sources: own auctions list (posted lots), mailbox auction invoices and subjects
+-- (ruRU 3.3.5: "Аукцион состоялся: %s" sold, "Аукцион не состоялся: %s" expired,
+-- "Аукцион отменен: %s" cancelled by the seller).
+
+E.LIQ_DAYS = 14
+E.LIQ_RETEST = 4         -- a cut that does not sell is tried again every 4th gem purchase
+E.EpicRaw = { 36928, 36922, 36919, 36931, 36934, 36925 }  -- Страхолит, Царский янтарь, Багровый рубин, Аметрин, Око Зула, Величественный циркон
+
+local function wallNow() return time and time() or 0 end
+
+function E.LiquidityOn()
+  return db().earnLiquidity ~= false
+end
+
+function E.SetLiquidity(v) db().earnLiquidity = v and true or false end
+
+local function liq()
+  if type(VibeProfAccountDB) ~= "table" then VibeProfAccountDB = {} end
+  local a = VibeProfAccountDB
+  if type(a.liquidity) ~= "table" then a.liquidity = {} end
+  local realm = VP.Safe(GetRealmName)
+  if type(realm) ~= "string" or realm == "" then realm = "?" end
+  local r = a.liquidity[realm]
+  if type(r) ~= "table" then r = {}; a.liquidity[realm] = r end
+  if type(r.items) ~= "table" then r.items = {} end
+  if type(r.lots) ~= "table" then r.lots = {} end
+  if type(r.mail) ~= "table" then r.mail = {} end
+  if type(r.rot) ~= "table" then r.rot = { buys = 0 } end
+  return r
+end
+E.LiquidityDB = liq
+
+local cutByItem, rawOfCut
+local function cutIndex()
+  if cutByItem then return end
+  cutByItem, rawOfCut = {}, {}
+  for _, c in ipairs(E.AllCuts()) do
+    cutByItem[c.name] = c.item
+    rawOfCut[c.item] = c.gem
+  end
+end
+
+function E.IsCutItem(id)
+  cutIndex()
+  return rawOfCut[id] ~= nil
+end
+
+local function itemEvents(r, id, create)
+  local it = r.items[id]
+  if not it and create then it = { ev = {} }; r.items[id] = it end
+  if it and type(it.ev) ~= "table" then it.ev = {} end
+  return it
+end
+
+local function addEvent(id, kind, n, t)
+  if not id or not n or n <= 0 then return end
+  local r = liq()
+  local it = itemEvents(r, id, true)
+  it.ev[#it.ev + 1] = { t = t or wallNow(), k = kind, n = n }
+end
+E.AddLiquidityEvent = addEvent
+
+-- Counts within the last E.LIQ_DAYS days. Also trims old events.
+function E.LiquidityCounts(id)
+  local r = liq()
+  local it = itemEvents(r, id)
+  local out = { posted = 0, sold = 0, expired = 0, cancelled = 0 }
+  if not it then return out end
+  local cutoff = wallNow() - E.LIQ_DAYS * 86400
+  local keep = {}
+  for _, e in ipairs(it.ev) do
+    if (tonumber(e.t) or 0) >= cutoff then
+      keep[#keep + 1] = e
+      local key = ({ p = "posted", s = "sold", e = "expired", c = "cancelled" })[e.k]
+      if key then out[key] = out[key] + (tonumber(e.n) or 0) end
+    end
+  end
+  it.ev = keep
+  return out
+end
+
+-- Lots of this cut still listed by us: owner list if known, otherwise posted minus resolved.
+function E.LiquidityActive(id)
+  local r = liq()
+  local a = tonumber(r.lots[id])
+  if a then return a end
+  local c = E.LiquidityCounts(id)
+  return math.max(0, c.posted - c.sold - c.expired - c.cancelled)
+end
+
+-- Liquidity factor for a cut, 0.1 .. 1.0, and a state: "unknown", "good", "mid", "bad", "waiting".
+function E.LiquidityFactor(id)
+  local c = E.LiquidityCounts(id)
+  local active = E.LiquidityActive(id)
+  local resolved = c.sold + c.expired
+  if resolved == 0 then
+    if active >= 3 then return 0.5, "waiting", c, active end
+    return 1, "unknown", c, active
+  end
+  local rate = (c.sold + 0.5) / (resolved + 1)
+  if c.sold == 0 and c.expired >= 2 then return 0.1, "bad", c, active end
+  if rate < 0.3 then return 0.3, "bad", c, active end
+  if rate < 0.55 then return 0.6, "mid", c, active end
+  return 1, "good", c, active
+end
+
+-- Own auctions: count lots per cut. Posting is credited when the listed lots grow.
+function E.LiquidityOwnScan(emptyOK)
+  if not GetNumAuctionItems or not GetAuctionItemInfo then return end
+  local n = tonumber((VP.Safe(GetNumAuctionItems, "owner"))) or 0
+  -- An empty list outside the owned-list event may just mean the list is not loaded.
+  if n <= 0 and not emptyOK then return end
+  cutIndex()
+  local lots = {}
+  for i = 1, n do
+    local _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, sold = VP.Safe(GetAuctionItemInfo, "owner", i)
+    local link = VP.Safe(GetAuctionItemLink, "owner", i)
+    local id = type(link) == "string" and tonumber((link:match("item:(%d+)"))) or nil
+    if id and rawOfCut[id] and not (sold and sold == 1) then lots[id] = (lots[id] or 0) + 1 end
+  end
+  local r = liq()
+  local ids = {}
+  for id in pairs(lots) do ids[id] = true end
+  for id in pairs(r.lots) do ids[tonumber(id) or id] = true end
+  for id in pairs(rawOfCut) do if r.lots[id] ~= nil or lots[id] then ids[id] = true end end
+  for id in pairs(ids) do
+    if rawOfCut[id] then
+      local prev = tonumber(r.lots[id]) or 0
+      local cur = lots[id] or 0
+      if cur > prev then
+        addEvent(id, "p", cur - prev)
+        if VP.Debug then VP.Debug.Add("ликвидность: выставлено " .. E.ItemName(nil, id) .. " x" .. (cur - prev)) end
+      end
+      r.lots[id] = cur
+    end
+  end
+end
+
+local function prefixes(key, fallbacks)
+  local out = {}
+  local fmt = _G[key]
+  if type(fmt) == "string" then
+    local p = fmt:match("^(.-)%%s")
+    if p and p ~= "" then out[#out + 1] = p end
+  end
+  for _, f in ipairs(fallbacks) do out[#out + 1] = f end
+  return out
+end
+
+local function subjectItem(subject, list)
+  for _, p in ipairs(list) do
+    if subject:sub(1, #p) == p then
+      local rest = subject:sub(#p + 1):gsub("^%s+", ""):gsub("%s+$", "")
+      rest = rest:gsub("%s*%(%d+%)$", "")
+      return rest
+    end
+  end
+  return nil
+end
+
+-- Mailbox: sold / expired / cancelled auction mails about cuts. Each mail is counted once.
+function E.LiquidityMailScan()
+  if not GetInboxNumItems or not GetInboxHeaderInfo then return end
+  local shown, total = GetInboxNumItems()
+  shown = tonumber(shown) or 0
+  total = tonumber(total) or shown
+  if shown < total then return end
+  cutIndex()
+  local soldP = prefixes("AUCTION_SOLD_MAIL_SUBJECT", { "Аукцион состоялся:", "Auction successful:", "Аукцион успешно проведен:" })
+  local expP = prefixes("AUCTION_EXPIRED_MAIL_SUBJECT", { "Аукцион не состоялся:", "Auction expired:" })
+  local cancP = prefixes("AUCTION_REMOVED_MAIL_SUBJECT", { "Аукцион отменен:", "Auction cancelled:" })
+  local r = liq()
+  local now = wallNow()
+  local current = {}
+  for i = 1, shown do
+    local _, _, sender, subject, money, _, daysLeft = VP.Safe(GetInboxHeaderInfo, i)
+    subject = tostring(subject or "")
+    local kind, name
+    local invType, invName
+    if GetInboxInvoiceInfo then invType, invName = VP.Safe(GetInboxInvoiceInfo, i) end
+    name = subjectItem(subject, soldP)
+    if name then kind = "s" end
+    if not kind and invType == "seller" and type(invName) == "string" then kind, name = "s", invName end
+    if not kind then name = subjectItem(subject, expP); if name then kind = "e" end end
+    if not kind then name = subjectItem(subject, cancP); if name then kind = "c" end end
+    local id = name and cutByItem[name] or nil
+    if not id and kind and kind ~= "s" then
+      local link = VP.Safe(GetInboxItemLink, i, 1)
+      local lid = type(link) == "string" and tonumber((link:match("item:(%d+)"))) or nil
+      if lid and rawOfCut[lid] then id = lid end
+    end
+    if kind and id then
+      local units = 1
+      if kind ~= "s" then
+        local _, _, cnt = VP.Safe(GetInboxItem, i, 1)
+        units = 1  -- one mail = one lot, same as posted lots
+      end
+      -- Arrival time distinguishes a later mail with the same subject and money.
+      local arrived = math.floor(now + (tonumber(daysLeft) or 0) * 86400 + 0.5)
+      arrived = math.floor(arrived / 600) * 600
+      local fp = kind .. "|" .. subject .. "|" .. tostring(money or 0) .. "|" .. arrived
+      current[fp] = (current[fp] or 0) + 1
+      local before = tonumber(r.mail[fp] and r.mail[fp].n) or 0
+      if current[fp] > before then
+        addEvent(id, kind, current[fp] - before)
+        local word = ({ s = "продано", e = "не продано, вернулось", c = "снято продавцом" })[kind]
+        if VP.Debug then VP.Debug.Add("ликвидность: " .. word .. " " .. E.ItemName(nil, id) .. " x" .. (current[fp] - before)) end
+      end
+      r.mail[fp] = { n = math.max(before, current[fp]), at = now }
+    end
+  end
+  -- Forget mails no longer in the inbox (taken), and very old fingerprints.
+  for fp, m in pairs(r.mail) do
+    if not current[fp] or (now - (tonumber(m.at) or 0)) > 40 * 86400 then r.mail[fp] = nil end
+  end
+end
+
+VP.On("AUCTION_OWNED_LIST_UPDATE", function() pcall(E.LiquidityOwnScan, true) end)
+VP.On("MAIL_SHOW", function() pcall(E.LiquidityMailScan) end)
+VP.On("MAIL_INBOX_UPDATE", function() pcall(E.LiquidityMailScan) end)
+
+-- Raw gem bought: remember it so the next purchase moves to the next gem.
+local function noteBuy(id)
+  if not E.On() or not E.LiquidityOn() then return end
+  local r = liq()
+  r.rot.lastGem = id
+  r.rot.buys = (tonumber(r.rot.buys) or 0) + 1
+  if VP.Debug then VP.Debug.Add("ликвидность: куплен " .. E.ItemName(nil, id) .. ", покупок камней " .. r.rot.buys) end
+end
+
+if VP.Mail and VP.Mail.BeginPurchase then
+  local origBegin = VP.Mail.BeginPurchase
+  VP.Mail.BeginPurchase = function(id, lot)
+    local raw = false
+    for _, c in ipairs(E.AllCuts()) do if c.gem == id then raw = true; break end end
+    if raw then pcall(noteBuy, id) end
+    return origBegin(id, lot)
+  end
+end
+
+-- Reorder planned cuts: one best cut per raw gem, gems in rotation after the last bought one,
+-- cuts that do not sell are skipped except a rare re-test.
+function E.ApplyLiquidity(known, planned, limit)
+  if not E.LiquidityOn() then return planned end
+  cutIndex()
+  local r = liq()
+  local gems, byGem = {}, {}
+  for _, row in ipairs(known) do
+    if row.qty > 0 then
+      local f, state, c, active = E.LiquidityFactor(row.cut.item)
+      row.liq, row.liqState, row.liqCounts, row.active = f, state, c, active
+      row.score = row.profit * f
+      -- Many of our own lots of this cut are still up and nothing sold yet: do not add more.
+      if active >= limit and c.sold == 0 then row.score = row.score * 0.5; row.overposted = true end
+      local g = row.cut.gem
+      if not byGem[g] then byGem[g] = {}; gems[#gems + 1] = g end
+      table.insert(byGem[g], row)
+    end
+  end
+  if #gems == 0 then return planned end
+  local order = {}
+  local seen = {}
+  for _, g in ipairs(E.EpicRaw) do
+    if byGem[g] then order[#order + 1] = g; seen[g] = true end
+  end
+  for _, g in ipairs(gems) do if not seen[g] then order[#order + 1] = g end end
+  for _, g in ipairs(order) do
+    table.sort(byGem[g], function(a, b)
+      if a.score ~= b.score then return a.score > b.score end
+      return a.cut.spell < b.cut.spell
+    end)
+  end
+  -- Start after the last bought raw gem.
+  local start = 1
+  for i, g in ipairs(order) do if g == r.rot.lastGem then start = i % #order + 1 end end
+  local rotated = {}
+  for k = 0, #order - 1 do rotated[#rotated + 1] = order[(start + k - 1) % #order + 1] end
+  local buys = tonumber(r.rot.buys) or 0
+  local retest = (buys % E.LIQ_RETEST) == (E.LIQ_RETEST - 1)
+  local good, bad = {}, {}
+  for _, g in ipairs(rotated) do
+    local best = byGem[g][1]
+    if best.liqState == "bad" or best.overposted then bad[#bad + 1] = g else good[#good + 1] = g end
+  end
+  local out, used = {}, {}
+  local function push(row)
+    if row and not used[row] and #out < E.TOP then used[row] = true; out[#out + 1] = row end
+  end
+  -- Owned raw gems first: cutting what is already bought does not spend gold.
+  for _, row in ipairs(planned) do
+    if row.gems and row.gems > 0 and row.liqState ~= "bad" then push(row) end
+  end
+  if #good == 0 then
+    for _, g in ipairs(bad) do push(byGem[g][1]) end
+  else
+    if retest and #bad > 0 then push(byGem[bad[1]][1]) end
+    for _, g in ipairs(good) do push(byGem[g][1]) end
+    if not retest then for _, g in ipairs(bad) do push(byGem[bad[1]][1]); break end end
+  end
+  for _, row in ipairs(planned) do push(row) end
+  local sig = {}
+  for _, row in ipairs(out) do sig[#sig + 1] = row.cut.name .. "(" .. tostring(row.liqState or "-") .. ")" end
+  sig = table.concat(sig, ", ")
+  if sig ~= E.liqLogSig and VP.Debug then
+    E.liqLogSig = sig
+    VP.Debug.Add("ликвидность: план огранки " .. sig .. ", покупок " .. buys .. (retest and ", проверка непродающихся" or ""))
+  end
+  return out
+end
+
+local STATE_TEXT = { unknown = "нет данных", good = "продаётся", mid = "средне", bad = "не продаётся", waiting = "ждём продаж" }
+
+-- Short lines for the earning tab.
+function E.LiquidityLines()
+  cutIndex()
+  local r = liq()
+  local lines = {}
+  local gems, byGem = {}, {}
+  for id, raw in pairs(rawOfCut) do
+    local c = E.LiquidityCounts(id)
+    local active = E.LiquidityActive(id)
+    if c.posted + c.sold + c.expired > 0 or active > 0 then
+      if not byGem[raw] then byGem[raw] = { posted = 0, sold = 0, expired = 0, active = 0 }; gems[#gems + 1] = raw end
+      local g = byGem[raw]
+      g.posted, g.sold, g.expired, g.active = g.posted + c.posted, g.sold + c.sold, g.expired + c.expired, g.active + active
+    end
+  end
+  local order = {}
+  for _, g in ipairs(E.EpicRaw) do for _, x in ipairs(gems) do if x == g then order[#order + 1] = g end end end
+  for _, x in ipairs(gems) do
+    local found = false
+    for _, g in ipairs(order) do if g == x then found = true end end
+    if not found then order[#order + 1] = x end
+  end
+  for _, g in ipairs(order) do
+    local s = byGem[g]
+    lines[#lines + 1] = E.ItemName(nil, g) .. ": выставлено " .. s.posted .. ", продано " .. s.sold
+      .. ", вернулось " .. s.expired .. ", сейчас на аукционе " .. s.active
+  end
+  if #lines == 0 then lines[1] = "Данных пока нет: они появятся после выставления огранок и проверки почты." end
+  if r.rot.lastGem then lines[#lines + 1] = "Последний купленный камень: " .. E.ItemName(nil, r.rot.lastGem) end
+  return lines
 end

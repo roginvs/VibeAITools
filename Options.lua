@@ -857,6 +857,10 @@ function UI.CreateOptions(f)
     f.dailyLabels[qid] = lbl
   end
 
+  check("liqToggle", "Учитывать, что продаётся", function()
+    if VP.Earn then VP.Earn.SetLiquidity(not VP.Earn.LiquidityOn()) end
+  end, "Покупать сырые камни (Страхолит, Царский янтарь, Багровый рубин и другие) по очереди и реже брать огранки, которые выставлялись, но не продавались. Статистика берётся из своих лотов на аукционе и писем аукциона на почте за 14 дней.")
+
   check("necklaceToggle", "Починка ожерелья", function()
     if VP.Necklace then VP.Necklace.SetEnabled(not VP.Necklace.Enabled()) end
   end, "Покупать недостающие камни (Кальцедоний) для задания «Починка ожерелья» и подсказывать, как починить ожерелье и сдать его Тимоти Джонсу (от 375).")
@@ -1015,7 +1019,7 @@ function UI.LayoutOptions(f)
     "bagToggle", "bagNow", "bagEvictToggle", "emblemToggle", "emblemMinus", "emblemPlus", "emblemReserveLabel",
     "mailStop", "cutToggle", "prospectToggle", "enchMatsToggle",
     "ownGearToggle", "deToggle", "deBlueToggle", "deEpicToggle", "deBuyToggle", "deClear", "deConfirm", "materialsToggle",
-    "sellFirstToggle", "sellKeepToggle", "dailyToggle", "necklaceToggle", "cookDailyToggle", "scrollToggle", "cookToggle",
+    "sellFirstToggle", "sellKeepToggle", "dailyToggle", "necklaceToggle", "liqToggle", "cookDailyToggle", "scrollToggle", "cookToggle",
   }
   for _, key in ipairs(controls) do
     local w = f[key]
@@ -1242,6 +1246,11 @@ function UI.LayoutOptions(f)
   elseif view == "earn" then
     section("Огранка")
     stepper(f.earnLimitLabel, f.earnMinus, nil, f.earnPlus)
+    if f.liqToggle and VP.Earn and VP.Earn.LiquidityLines then
+      f.liqToggle:SetChecked(VP.Earn.LiquidityOn())
+      checks({ f.liqToggle })
+      for _, line in ipairs(VP.Earn.LiquidityLines()) do extra(line) end
+    end
     section("Способы заработка")
     local hasJC = VP.Planner.GetSkill(VP.professions.jc) and true or false
     local hasEnch = VP.professions.ench and VP.Planner.GetSkill(VP.professions.ench) and true or false
