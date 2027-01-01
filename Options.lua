@@ -851,6 +851,46 @@ function UI.CreateOptions(f)
     f.dailyLabels[qid] = lbl
   end
 
+  check("cookDailyToggle", "Ежедневки кулинарии", function()
+    if VP.CookDaily then VP.CookDaily.SetEnabled(not VP.CookDaily.Enabled()) end
+  end, "Включить или выключить ежедневные задания кулинарии Даларана в режиме зарабатывания (Альянс, кулинария от 350). Награда: Даларанская кулинарная награда.")
+  f.cookDailyChecks = {}
+  f.cookDailyLabels = {}
+  for _, qid in ipairs(VP.CookDaily and VP.CookDaily.QuestOrder or {}) do
+    local CD = VP.CookDaily
+    local q = CD.quests[qid]
+    local cb = CreateFrame("CheckButton", nil, box, "UICheckButtonTemplate")
+    cb:SetSize(22, 22)
+    cb:SetScript("OnClick", function()
+      if not optionsAllowed() then return end
+      CD.SetQuestEnabled(qid, not CD.QuestEnabled(qid))
+      UI.RefreshOptions()
+      VP.Refresh()
+    end)
+    local lbl = label(box, q.short, 0, 0, (UI.CONTENT_W or UI.INNER) - 30)
+    if lbl.SetWordWrap then lbl:SetWordWrap(false) end
+    lbl.compact = q.short
+    cb:SetScript("OnEnter", function(self)
+      if not GameTooltip then return end
+      GameTooltip:SetOwner(self, "ANCHOR_TOP")
+      GameTooltip:AddLine(q.name, 1, 0.82, 0)
+      for _, g in ipairs(q.gather or {}) do
+        GameTooltip:AddLine(CD.items[g.id] .. " x" .. g.count .. " - " .. g.where, 1, 1, 1, true)
+      end
+      if q.direct then GameTooltip:AddLine(CD.items[q.direct.id] .. " x" .. q.direct.count .. " - " .. q.direct.where, 1, 1, 1, true) end
+      if q.cook then GameTooltip:AddLine(CD.items[q.cook.id] .. " x" .. q.cook.count .. " - " .. CD.items[q.cook.reagent] .. " x" .. q.cook.count .. ", " .. q.cook.where, 1, 1, 1, true) end
+      GameTooltip:AddLine("Сдать: " .. q.endWhere, 1, 1, 1, true)
+      GameTooltip:AddLine("Награда: " .. CD.tokenName .. " x" .. q.reward, 1, 1, 1, true)
+      if not CD.QuestEnabled(qid) then GameTooltip:AddLine("Пропущено по настройке", 0.7, 0.7, 0.7, true) end
+      GameTooltip:Show()
+    end)
+    cb:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    cb:Hide()
+    lbl:Hide()
+    f.cookDailyChecks[qid] = cb
+    f.cookDailyLabels[qid] = lbl
+  end
+
   f.materialsToggle = UI._makeButton(box, "Материалы до 450: показать", 240, BH)
   f.materialsToggle:SetScript("OnClick", function()
     local tb = f.toggles and f.toggles.total
@@ -965,7 +1005,7 @@ function UI.LayoutOptions(f)
     "bagToggle", "bagNow", "bagEvictToggle", "emblemToggle", "emblemMinus", "emblemPlus", "emblemReserveLabel",
     "mailStop", "cutToggle", "prospectToggle", "enchMatsToggle",
     "ownGearToggle", "deToggle", "deBuyToggle", "deClear", "deConfirm", "materialsToggle",
-    "sellFirstToggle", "sellKeepToggle", "dailyToggle", "scrollToggle", "cookToggle",
+    "sellFirstToggle", "sellKeepToggle", "dailyToggle", "cookDailyToggle", "scrollToggle", "cookToggle",
   }
   for _, key in ipairs(controls) do
     local w = f[key]
@@ -979,6 +1019,8 @@ function UI.LayoutOptions(f)
   for _, w in ipairs(f.extraTexts or {}) do w:Hide() end
   for _, w in pairs(f.dailyChecks or {}) do w:Hide() end
   for _, w in pairs(f.dailyLabels or {}) do w:Hide() end
+  for _, w in pairs(f.cookDailyChecks or {}) do w:Hide() end
+  for _, w in pairs(f.cookDailyLabels or {}) do w:Hide() end
   for _, sec in pairs(f.sectionHeads or f.sections) do
     sec.title:Hide()
     sec.title.line:Hide()
@@ -1209,6 +1251,32 @@ function UI.LayoutOptions(f)
     if VP.Emblem.Enabled() then
       f.emblemReserveLabel:SetText("Оставить без обмена: Эмблема триумфа - " .. VP.Emblem.Reserve())
       stepper(f.emblemReserveLabel, f.emblemMinus, nil, f.emblemPlus)
+    end
+    if VP.CookDaily and VP.CookDaily.Alliance() and VP.CookDaily.Skill() then
+      local CD = VP.CookDaily
+      section("Ежедневки кулинарии")
+      f.cookDailyToggle:SetChecked(CD.Enabled())
+      checks({ f.cookDailyToggle })
+      gap()
+      local cols, spacing = 3, 8
+      local colW = math.floor((W - spacing * (cols - 1)) / cols)
+      for i, qid in ipairs(CD.QuestOrder) do
+        local cb, lbl = f.cookDailyChecks[qid], f.cookDailyLabels[qid]
+        local x = ((i - 1) % cols) * (colW + spacing)
+        local yy = y + math.floor((i - 1) / cols) * 26
+        local on = CD.QuestEnabled(qid)
+        if cb.SetChecked then cb:SetChecked(on) end
+        UI.Place(cb, box, x, yy, 22, 22)
+        cb:Show()
+        local short = lbl.compact
+        UI.Place(lbl, box, x + 26, yy + 4, colW - 26, 15)
+        lbl:SetText(VP.Clean(on and short or ("|cff888888" .. short .. "|r")))
+        lbl:Show()
+        if cb.SetHitRectInsets then cb:SetHitRectInsets(0, -(colW - 22), 0, 0) end
+      end
+      y = y + math.ceil(#CD.QuestOrder / cols) * 26 - 4
+      local _, cookSkill = CD.Skill()
+      if cookSkill < CD.skill then extra("Ежедневки кулинарии доступны с навыка " .. CD.skill .. ".") end
     end
   elseif view == "ench" then
     section("Прокачка")

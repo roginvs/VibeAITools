@@ -358,7 +358,7 @@ function DL.Decide(plan)
     end
     return nil
   end
-  if questOpen() then
+  if questOpen() and not (VP.CookDaily and VP.CookDaily.IsCookingDialog()) then
     return { click = "dailyaccept", daily = true, label = "ЛКМ: взять ежедневку ювелира (" .. tok .. ")", todo = "Возьми ежедневку." }
   end
   local text = "Ежедневка ювелира на сегодня: иди к " .. D.where .. " и возьми её (" .. tok .. ")"
@@ -366,6 +366,7 @@ function DL.Decide(plan)
 end
 
 function DL.Perform(d)
+  if d.cookDaily and VP.CookDaily then return VP.CookDaily.Perform(d) end
   if d.click == "dailyaccept" then
     if AcceptQuest then AcceptQuest() end
     return "Беру ежедневку ювелира."
@@ -397,3 +398,587 @@ VP.On("QUEST_TURNED_IN", function(_, questID)
   questID = tonumber(questID)
   if questID and VP.JCDaily.quests[questID] then db().jcDailyDone = today() end
 end)
+
+-- VibeProf 0.12.5: Dalaran cooking dailies (Alliance), earning mode.
+-- Data: Wowhead WotLK, Russian.
+do
+local CD = {}
+VP.CookDaily = CD
+CD.skill = 350
+CD.npc = "Катерина Ли"
+CD.where = "Катерина Ли, Даларан, кухня таверны Альянса (40.4, 65.8)"
+CD.token = 43016
+CD.tokenName = "Даларанская кулинарная награда"
+CD.QuestOrder = { 13100, 13101, 13102, 13103, 13107 }
+CD.items = {
+  [43100] = "Странный гриб",
+  [43101] = "Мясной рулет",
+  [43099] = "Мясной рулет в странногрибном соусе",
+  [43013] = "Охлажденное мясо",
+  [34747] = "Северная похлебка",
+  [43128] = "Кувшин с вином",
+  [43149] = "Овощное рагу",
+  [43147] = "Казанок для жаркого",
+  [43148] = "Морковь из леса Хрустальной Песни",
+  [43136] = "Вино и сыр",
+  [43139] = "Пустая сырная тарелочка",
+  [43137] = "Зрелый даларанский камамбер",
+  [43138] = "Полупустой бокал с даларанским вином",
+  [43144] = "Корзинка сосисок с горчицей!",
+  [43142] = "Пустая корзинка для пикника",
+  [43143] = "Полевая горчица",
+  [34752] = "Сосиски из люторога",
+  [43012] = "Мясо люторога",
+  [43016] = "Даларанская кулинарная награда",
+}
+local FIRE = "у открытого огня (есть на кухне рядом с Катериной Ли, Даларан, 40.4, 65.8)"
+CD.quests = {
+  [13100] = {
+    name = "Мясной рулет в странногрибном соусе", en = "Infused Mushroom Meatloaf", short = "Мясной рулет",
+    endNpc = "Ортон Беннет", endEn = "Orton Bennet", endWhere = "Ортон Беннет, Даларан, лавка \"Диковины и редкости\", верхний этаж (52, 55.2)",
+    products = { { id = 43099, count = 1 } }, tool = 43101, fire = true,
+    gather = {
+      { id = 43100, count = 4, where = "Стоки Даларана (например, 30.3, 51.5 или 35.3, 35.6)" },
+    },
+    direct = { id = 43013, count = 2, where = "выпадает с животных Нордскола" },
+    reward = 1,
+  },
+  [13101] = {
+    name = "Сбор в Приюте фокусника", en = "Convention at the Legerdemain", short = "Приют фокусника",
+    endNpc = "Арилль Лазурный Взгляд", endEn = "Arille Azuregaze", endWhere = "Арилль Лазурный Взгляд, Даларан, \"Приют фокусника\" (49, 38)",
+    products = { { id = 34747, count = 4 }, { id = 43128, count = 1 } },
+    cook = { id = 34747, count = 4, spell = 57421, reagent = 43013, where = "выпадает с животных Нордскола", buyFood = true },
+    gather = {
+      { id = 43128, count = 1, where = "Даларан, сырная лавка \"Еще по сто\" (около 53.4, 32.4)" },
+    },
+    reward = 1,
+  },
+  [13102] = {
+    name = "Рагу для завсегдатаев Стоков", en = "Sewer Stew", short = "Рагу для Стоков",
+    endNpc = "Аджай Грин", endEn = "Ajay Green", endWhere = "Аджай Грин, Стоки Даларана (35.6, 57)",
+    products = { { id = 43149, count = 1 } }, tool = 43147, fire = true,
+    gather = {
+      { id = 43148, count = 4, where = "лес Хрустальной Песни (например, 25.6, 40.3); портал в восточном углу площади Руноплета в Даларане" },
+    },
+    direct = { id = 43013, count = 4, where = "выпадает с животных Нордскола" },
+    reward = 1,
+  },
+  [13103] = {
+    name = "Сыр для Златоплава", en = "Cheese for Glowergold", short = "Сыр для Златоплава",
+    endNpc = "Ранид Златоплав", endEn = "Ranid Glowergold", endWhere = "Ранид Златоплав, Даларан, кожевенная лавка в Торговой палате волшебников (36.4, 28.4)",
+    products = { { id = 43136, count = 1 } }, tool = 43139,
+    gather = {
+      { id = 43137, count = 1, where = "Даларан, сырная лавка \"Еще по сто\" (около 53, 32)" },
+      { id = 43138, count = 6, where = "полупустые бокалы на столах в тавернах Даларана" },
+    },
+    reward = 1,
+  },
+  [13107] = {
+    name = "Сосиски с горчицей!", en = "Mustard Dogs!", short = "Сосиски с горчицей",
+    endNpc = "Верховный маг Пентарус", endEn = "Archmage Pentarus", endWhere = "Верховный маг Пентарус, Даларан, площадка Краса (68.2, 42)",
+    products = { { id = 43144, count = 1 } }, tool = 43142,
+    cook = { id = 34752, count = 4, spell = 45553, reagent = 43012, buyFood = true, where = "выпадает с люторогов Нордскола; ближайшие - в Грозовой Гряде (около 43, 58)" },
+    gather = {
+      { id = 43143, count = 4, where = "зеленые участки Даларана (например, 33.1, 59.9 или 33.4, 35.9)" },
+    },
+    reward = 2,
+  },
+}
+
+local function norm(s)
+  s = tostring(s or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+  s = s:gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s+", " ")
+  return s
+end
+local function num(t, id) return tonumber(t and t[id]) or 0 end
+local function name(id)
+  local n = VP.Safe(GetItemInfo, id)
+  if type(n) == "string" and n ~= "" then return n end
+  return CD.items[id] or ("item:" .. tostring(id))
+end
+CD.ItemName = function(id) return CD.items[id] end
+local function shown(f) return f and f.IsShown and f:IsShown() and true or false end
+
+function CD.Skill()
+  local n = VP.Safe(GetNumSkillLines) or 0
+  for i = 1, n do
+    local sname, isHeader, _, rank = VP.Safe(GetSkillLineInfo, i)
+    if sname and not isHeader and (sname == "Кулинария" or sname == "Cooking") then
+      return true, tonumber(rank) or 0
+    end
+  end
+  return false, 0
+end
+
+function CD.Alliance()
+  local f = VP.Safe(UnitFactionGroup, "player")
+  return f == nil or f == "Alliance"
+end
+
+function CD.Enabled() return db().cookDailyOn ~= false end
+function CD.SetEnabled(v) db().cookDailyOn = v and true or false end
+function CD.QuestEnabled(qid)
+  local t = db().cookDailyQuests
+  return not (type(t) == "table" and t[qid] == false)
+end
+function CD.SetQuestEnabled(qid, v)
+  local d = db()
+  if type(d.cookDailyQuests) ~= "table" then d.cookDailyQuests = {} end
+  d.cookDailyQuests[qid] = v and true or false
+end
+
+local function byTitle(title)
+  title = norm(title)
+  if title == "" then return nil end
+  for _, qid in ipairs(CD.QuestOrder) do
+    local q = CD.quests[qid]
+    if title == q.name or title == q.en then return qid end
+  end
+end
+
+local function scan()
+  if not GetNumQuestLogEntries or not GetQuestLogTitle then return nil end
+  for i = 1, (tonumber((GetNumQuestLogEntries())) or 0) do
+    local title, _, _, _, isHeader, _, isComplete = GetQuestLogTitle(i)
+    if not isHeader then
+      local rawID = select(9, GetQuestLogTitle(i))
+        local id = rawID and tonumber(rawID) or nil
+      if not (id and CD.quests[id]) then
+        local link = VP.Safe(GetQuestLink, i)
+        id = type(link) == "string" and tonumber(link:match("quest:(%d+)")) or nil
+      end
+      if not (id and CD.quests[id]) then id = byTitle(title) end
+      if id and CD.quests[id] then return id, isComplete == 1 or isComplete == true, i end
+    end
+  end
+end
+
+function CD.ActiveQuest()
+  local qid, complete, index = scan()
+  if qid then return qid, complete, index end
+  if type(ExpandQuestHeader) ~= "function" or type(CollapseQuestHeader) ~= "function" then return nil end
+  if not GetNumQuestLogEntries or not GetQuestLogTitle then return nil end
+  local collapsed, any = {}, false
+  for i = 1, (tonumber((GetNumQuestLogEntries())) or 0) do
+    local title, _, _, _, isHeader, isCollapsed = GetQuestLogTitle(i)
+    if isHeader and isCollapsed then collapsed[title or ""] = true; any = true end
+  end
+  if not any then return nil end
+  ExpandQuestHeader(0)
+  qid, complete, index = scan()
+  for i = (tonumber((GetNumQuestLogEntries())) or 0), 1, -1 do
+    local title, _, _, _, isHeader = GetQuestLogTitle(i)
+    if isHeader and collapsed[title or ""] then CollapseQuestHeader(i) end
+  end
+  return qid, complete, index
+end
+
+local function inventory(plan, id)
+  local bags = num(plan and plan.bags, id)
+  if type(GetItemCount) == "function" then
+    local live = VP.Safe(GetItemCount, id, false)
+    if type(live) == "number" then bags = live end
+  end
+  local pending = 0
+  for _, p in ipairs(db().mailPending or {}) do
+    if p.id == id then pending = pending + (tonumber(p.count) or 0) end
+  end
+  local mail = num(plan and plan.mail, id)
+  local transit = num(plan and plan.transit, id)
+  if VP.Mail and VP.Mail.InboxCounts then mail = num(VP.Mail.InboxCounts(), id) end
+  if VP.Mail and VP.Mail.TransitPending then transit = num(VP.Mail.TransitPending(), id) end
+  local bank = num(plan and plan.bank, id)
+  return { bags = bags, bank = bank, mail = mail, transit = transit, pending = pending,
+    total = bags + bank + mail + transit + pending }
+end
+
+local function recipeIndex(c)
+  if not (VP.Cook and VP.Cook.WindowOpen()) then return nil end
+  local wanted = name(c.id)
+  for i = 1, (VP.Safe(GetNumTradeSkills) or 0) do
+    local rn, kind = VP.Safe(GetTradeSkillInfo, i)
+    if rn and kind ~= "header" and kind ~= "subheader" then
+      local link = VP.Safe(GetTradeSkillItemLink, i)
+      local id = type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+      if id == c.id or (not id and (rn == wanted or rn == CD.items[c.id])) then return i end
+    end
+  end
+end
+
+local function recipe(c)
+  local r = { spell = c.spell, id = c.reagent, per = 1, made = 1 }
+  local known = VP.Safe(IsSpellKnown, c.spell) and true or false
+  if recipeIndex(c) then known = true end
+  for _, x in ipairs(db().cookRecipes or {}) do
+    if x.item == c.id then
+      -- The live spell check is authoritative when available.
+      if type(IsSpellKnown) ~= "function" then known = true end
+      if x.reagents and #x.reagents == 1 and x.reagents[1].id == c.reagent then
+        r.per = math.max(1, tonumber(x.reagents[1].count) or 1)
+        r.made = math.max(1, tonumber(x.made) or 1)
+      end
+    end
+  end
+  r.known = known
+  return r
+end
+
+local function allProducts(q, plan)
+  for _, p in ipairs(q.products) do
+    if inventory(plan, p.id).bags < p.count then return false end
+  end
+  return true
+end
+
+-- Purchasable items and the quantity still missing everywhere.
+local function purchases(q, plan)
+  local out = {}
+  if q.direct then
+    local g = q.direct
+    local inv = inventory(plan, g.id)
+    local product = inventory(plan, q.products[1].id)
+    if product.total < q.products[1].count then
+      out[#out + 1] = { id = g.id, count = g.count, where = g.where }
+    end
+  end
+  local c = q.cook
+  if c then
+    local food = inventory(plan, c.id)
+    local deficit = c.count - food.total
+    if deficit > 0 then
+      local r = recipe(c)
+      if r.known then
+        local crafts = math.ceil(deficit / r.made)
+        out[#out + 1] = { id = c.reagent, count = crafts * r.per, where = c.where }
+      elseif c.buyFood then
+        out[#out + 1] = { id = c.id, count = c.count, where = "можно приготовить самому, изучив рецепт" }
+      end
+    end
+  end
+  for _, p in ipairs(out) do
+    p.inv = inventory(plan, p.id)
+    p.missing = math.max(0, p.count - p.inv.total)
+  end
+  return out
+end
+
+function CD.Need(itemID)
+  if not itemID or not CD.items[itemID] or not CD.Enabled() or not CD.Alliance() then return 0 end
+  if not (VP.Earn and VP.Earn.On()) or not CD.Skill() then return 0 end
+  local plan = VP.plan
+  if not plan then return 0 end
+  local qid, complete = CD.ActiveQuest()
+  if not qid or complete or not CD.QuestEnabled(qid) then return 0 end
+  local q = CD.quests[qid]
+  if allProducts(q, plan) then return 0 end
+  for _, p in ipairs(purchases(q, plan)) do
+    if p.id == itemID then return p.missing end
+  end
+  return 0
+end
+
+-- Stacks needed by an active cooking daily must not be sold.
+function CD.Reserved()
+  local out = {}
+  if not CD.Enabled() then return out end
+  local qid = CD.ActiveQuest()
+  if not qid or not CD.QuestEnabled(qid) then return out end
+  local q = CD.quests[qid]
+  for _, p in ipairs(q.products) do out[p.id] = true end
+  for _, g in ipairs(q.gather or {}) do out[g.id] = true end
+  if q.direct then out[q.direct.id] = true end
+  if q.cook then out[q.cook.id] = true; out[q.cook.reagent] = true end
+  if q.tool then out[q.tool] = true end
+  return out
+end
+
+function CD.IsCookingDialog()
+  return CD.AtNPC() or (questOpen() and byTitle(VP.Safe(GetTitleText)) ~= nil) or false
+end
+
+function CD.AtNPC()
+  local interacting = questOpen() or shown(GossipFrame)
+  if not interacting then return false end
+  local n = VP.Safe(UnitName, "npc")
+  if n == CD.npc or n == "Katherine Lee" then return true end
+  local qid = CD.ActiveQuest()
+  local q = qid and CD.quests[qid]
+  return q ~= nil and (n == q.endNpc or n == q.endEn)
+end
+
+local function stored(id, inv)
+  if inv.mail > 0 then return { click = "window", label = "Забери с почты: " .. name(id) .. " x" .. inv.mail } end
+  if inv.bank > 0 then return { click = "window", label = "Забери из банка: " .. name(id) .. " x" .. inv.bank } end
+  if inv.transit > 0 or inv.pending > 0 then
+    return { click = "window", label = "Дождись письма и забери с почты: " .. name(id) .. " x" .. (inv.transit + inv.pending) }
+  end
+end
+
+function CD.Decide(plan)
+  if not plan or not CD.Enabled() or not CD.Alliance() then return nil end
+  if not (VP.Earn and VP.Earn.On()) then return nil end
+  local learned, skill = CD.Skill()
+  if not learned then return nil end
+  local qid, complete = CD.ActiveQuest()
+  local tokens = tonumber((VP.Safe(GetItemCount, CD.token, false))) or 0
+  local tok = CD.tokenName .. ": " .. tokens
+
+  if not qid then
+    if db().cookDailyDone == today() or skill < CD.skill then return nil end
+    local enabled = false
+    for _, id in ipairs(CD.QuestOrder) do if CD.QuestEnabled(id) then enabled = true end end
+    if not enabled then return nil end
+    if questOpen() then
+      local offered = byTitle(VP.Safe(GetTitleText))
+      if offered then
+        local isDetail = (not QuestFrameDetailPanel) or shown(QuestFrameDetailPanel)
+        if isDetail then
+          if not CD.QuestEnabled(offered) then
+            local text = "Ежедневка кулинарии «" .. CD.quests[offered].name .. "»: пропущено по настройке. Не бери это задание."
+            return { click = "window", daily = true, cookDaily = true, dailySkipped = true, label = text, todo = text }
+          end
+          local text = "ЛКМ: взять ежедневку кулинарии «" .. CD.quests[offered].name .. "» (" .. tok .. ")"
+          return { click = "dailyaccept", daily = true, cookDaily = true, cookQuest = offered, label = text, todo = text }
+        end
+      end
+    end
+    local text = "Ежедневка кулинарии на сегодня: возьми у NPC " .. CD.where .. " (" .. tok .. ")"
+    return { click = "window", daily = true, cookDaily = true, dailyReminder = true, label = text, todo = text }
+  end
+
+  local q = CD.quests[qid]
+  if not CD.QuestEnabled(qid) then
+    local text = "Ежедневка кулинарии «" .. q.name .. "»: пропущено по настройке"
+    return { click = "window", daily = true, cookDaily = true, dailySkipped = true, activeDaily = true, label = text, todo = text }
+  end
+
+  local parts, listed = {}, {}
+  local function addPart(id, need)
+    if listed[id] then return end
+    listed[id] = true
+    local inv = inventory(plan, id)
+    parts[#parts + 1] = name(id) .. " x" .. need .. " (в сумках " .. inv.bags .. ")"
+  end
+  local function finish(dec)
+    dec.daily = true
+    dec.cookDaily = true
+    dec.cookQuest = qid
+    dec.activeDaily = true
+    dec.dailyAction = dec.label
+    dec.dailyReagents = (#parts > 0 and ("Нужно: " .. table.concat(parts, ", ") .. ". ") or "")
+      .. "Награда: " .. CD.tokenName .. " x" .. q.reward
+    dec.label = dec.dailyAction
+    dec.todo = dec.label
+    return dec
+  end
+  local function hint(text) return finish({ click = "window", label = text }) end
+
+  if complete or allProducts(q, plan) then
+    local npc = VP.Safe(UnitName, "npc")
+    local title = questOpen() and VP.Safe(GetTitleText) or nil
+    local rightTitle = title == nil or byTitle(title) == qid
+    if questOpen() and (npc == q.endNpc or npc == q.endEn) and rightTitle then
+      if shown(QuestFrameRewardPanel) or (not QuestFrameRewardPanel and not QuestFrameProgressPanel) then
+        return finish({ click = "dailyturnin", dailyTurnIn = true, label = "ЛКМ: сдать «" .. q.name .. "» - " .. q.endNpc .. " (" .. tok .. ")" })
+      elseif shown(QuestFrameProgressPanel) then
+        return finish({ click = "dailyturnin", dailyTurnIn = true, label = "ЛКМ: продолжить сдачу «" .. q.name .. "» - " .. q.endNpc })
+      end
+    end
+    return finish({ click = "window", dailyTurnIn = true, label = "Сдай «" .. q.name .. "»: " .. q.endWhere .. " (" .. tok .. ")" })
+  end
+
+  local buys = purchases(q, plan)
+  for _, p in ipairs(buys) do addPart(p.id, p.count) end
+  if q.cook then addPart(q.cook.id, q.cook.count) end
+  for _, g in ipairs(q.gather) do addPart(g.id, g.count) end
+
+  local A = VP.Auction
+  local function buyDecision(p, forcedOff)
+    local inv = p.inv or inventory(plan, p.id)
+    local missing = p.missing or math.max(0, p.count - inv.total)
+    local cap = q.name
+    if A.IsOpen() and not forcedOff then
+      local kind = A.NextClickKind(p.id)
+      if kind == "unavailable" then
+        local u = A.UnavailableInfo(p.id)
+        local status = (u and u.status) or ("На аукционе нет подходящего лота: " .. name(p.id))
+        return finish({ click = "unavailable", buy = { id = p.id, count = missing }, unavailable = u,
+          label = status .. ". Дождись лота в пределах потолка цены или добудь сам: " .. name(p.id) .. " x" .. missing .. " - " .. p.where })
+      end
+      local text = "ЛКМ: найти на аукционе " .. name(p.id) .. " x" .. missing .. " для ежедневки «" .. cap .. "» (в пределах потолка цены)"
+      if kind == "buy" and A.results and A.results[1] then
+        local lot = A.results[1]
+        text = "ЛКМ: купить " .. name(p.id) .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout) .. " для ежедневки «" .. cap .. "» (в пределах потолка цены)"
+      end
+      return finish({ click = kind == "buy" and "buy" or "search", buy = { id = p.id, count = missing }, label = text })
+    end
+    local off = hint("Иди к аукционеру: купи " .. name(p.id) .. " x" .. missing .. " для ежедневки «" .. cap .. "» в пределах потолка цены, или добудь сам - " .. p.where)
+    off.plannedBuy = { id = p.id, count = missing }
+    return off
+  end
+
+  local function gathering()
+    for _, g in ipairs(q.gather) do
+      local inv = inventory(plan, g.id)
+      if inv.bags < g.count then
+        local s = stored(g.id, inv)
+        if s then return finish(s) end
+        return hint("Собери: " .. name(g.id) .. " x" .. (g.count - inv.bags) .. " - " .. g.where .. " (" .. inv.bags .. "/" .. g.count .. ")")
+      end
+    end
+  end
+
+  -- Final products stored outside the bags.
+  for _, p in ipairs(q.products) do
+    local inv = inventory(plan, p.id)
+    if inv.bags < p.count then
+      if q.tool and inv.total > inv.bags then
+        local s = stored(p.id, inv)
+        if s then return finish(s) end
+      elseif q.cook and p.id == q.cook.id then
+        local s = stored(p.id, inv)
+        if s then return finish(s) end
+      end
+    end
+  end
+
+  if q.tool and inventory(plan, q.tool).bags < 1 then
+    local s = stored(q.tool, inventory(plan, q.tool))
+    if s then return finish(s) end
+    return hint("В сумках нет предмета задания: " .. name(q.tool) .. ". Проверь банк и сумки; если предмета нет, откажись от задания и возьми его снова у NPC " .. CD.where)
+  end
+
+  -- At the auction house, buy everything needed before sending the player elsewhere.
+  if A.IsOpen() then
+    for _, p in ipairs(buys) do
+      if p.missing > 0 and not (A.IsUnavailable and A.IsUnavailable(p.id)) then
+        return buyDecision(p)
+      end
+    end
+  end
+
+  local c = q.cook
+  if c then
+    local food = inventory(plan, c.id)
+    if food.bags < c.count then
+      local r = recipe(c)
+      if not r.known then
+        if c.buyFood then
+          for _, p in ipairs(buys) do if p.missing > 0 then return buyDecision(p) end end
+        end
+        return hint("Выучи рецепт «" .. name(c.id) .. "» (кулинария), затем открой окно кулинарии для ежедневки «" .. q.name .. "»")
+      end
+      local need = c.count - food.total
+      if need > 0 then
+        for _, p in ipairs(buys) do
+          if p.missing > 0 then
+            -- Away from the auction house, gather quest items first.
+            local g = gathering()
+            if g then return g end
+            return buyDecision(p)
+          end
+          if p.inv.bags < p.count then
+            local s = stored(p.id, p.inv)
+            if s then return finish(s) end
+          end
+        end
+        local raw = inventory(plan, c.reagent)
+        local crafts = math.min(math.ceil(need / r.made), math.floor(raw.bags / r.per))
+        if crafts > 0 then
+          local idx = recipeIndex(c)
+          if idx then
+            return finish({ click = "cookdaily", cookCount = crafts,
+              label = "ЛКМ: приготовить у открытого огня " .. name(c.id) .. " x" .. crafts })
+          end
+          return finish({ click = "cookdaily", cookOpen = true,
+            label = "ЛКМ: открыть кулинарию и приготовить у открытого огня " .. name(c.id) .. " x" .. crafts })
+        end
+      end
+    end
+  end
+
+  if q.direct then
+    for _, p in ipairs(buys) do
+      if p.inv.bags < p.count then
+        local s = stored(p.id, p.inv)
+        if s and p.missing == 0 then return finish(s) end
+        if p.missing > 0 then
+          local g = gathering()
+          if g then return g end
+          return buyDecision(p)
+        end
+        if s then return finish(s) end
+      end
+    end
+  end
+
+  local g = gathering()
+  if g then return g end
+
+  -- Deliver gathered items together with cooked food (no combining tool).
+  if not q.tool then
+    return finish({ click = "window", dailyTurnIn = true, label = "Сдай «" .. q.name .. "»: " .. q.endWhere .. " (" .. tok .. ")" })
+  end
+
+  local st = findSlot(q.tool)
+  if st then
+    return finish({ click = "dailycombine", combine = { bag = st.bag, slot = st.slot, id = q.tool },
+      label = "ЛКМ: используй «" .. name(q.tool) .. "»" .. (q.fire and (" " .. FIRE) or "") .. " и сделай «" .. name(q.products[1].id) .. "»" })
+  end
+  return hint("Предмет «" .. name(q.tool) .. "» в сумках занят. Подожди и нажми ЛКМ ещё раз.")
+end
+
+local lastAction = {}
+function CD.Perform(d)
+  if VP.IsActive and not VP.IsActive() then return nil end
+  local now = GetTime and GetTime() or 0
+  -- Recompute so a stale or repeated click cannot use the wrong quest or item.
+  local fresh = CD.Decide(VP.plan)
+  if not fresh or fresh.click ~= d.click or fresh.cookQuest ~= d.cookQuest then
+    return "Задание изменилось. Посмотри новую подсказку и нажми ЛКМ ещё раз."
+  end
+  if d.click == "dailyaccept" then
+    if lastAction.accept and now - lastAction.accept < 1 then return "Жду принятия задания." end
+    if AcceptQuest then AcceptQuest() end
+    lastAction.accept = now
+    return "Беру ежедневку кулинарии."
+  elseif d.click == "dailyturnin" then
+    if lastAction.turnin and now - lastAction.turnin < 1 then return "Жду окна задания." end
+    lastAction.turnin = now
+    if shown(QuestFrameProgressPanel) and not shown(QuestFrameRewardPanel) then
+      if CompleteQuest then CompleteQuest() end
+      return "Продолжаю сдачу ежедневки кулинарии."
+    end
+    if GetNumQuestChoices and (GetNumQuestChoices() or 0) > 0 then return "Выбери награду в окне задания." end
+    if GetQuestReward then GetQuestReward(1)
+    elseif CompleteQuest then CompleteQuest() end
+    return "Сдаю ежедневку кулинарии."
+  elseif d.click == "cookdaily" then
+    if fresh.cookOpen then return "Открываю кулинарию." end
+    if type(UnitCastingInfo) == "function" and VP.Safe(UnitCastingInfo, "player") then return "Уже готовлю. Дождись окончания." end
+    if lastAction.cook and now - lastAction.cook < 1 then return "Уже готовлю. Дождись окончания." end
+    local q = CD.quests[fresh.cookQuest]
+    local idx = q and q.cook and recipeIndex(q.cook)
+    if not idx then return "Открой окно кулинарии." end
+    lastAction.cook = now
+    VP.Safe(DoTradeSkill, idx, fresh.cookCount or 1)
+    return "Готовлю: " .. name(q.cook.id) .. " x" .. tostring(fresh.cookCount or 1) .. "."
+  elseif d.click == "dailycombine" then
+    return "Использую предмет задания. Если ничего не произошло, нажми ЛКМ ещё раз."
+  end
+end
+
+function CD.Macro(d)
+  if d and d.click == "cookdaily" and d.cookOpen then
+    local loc = VP.Safe(GetLocale)
+    if loc and loc ~= "ruRU" then return "/cast Cooking" end
+    return "/cast Кулинария"
+  end
+  return nil
+end
+
+VP.On("QUEST_TURNED_IN", function(_, questID)
+  questID = tonumber(questID)
+  if questID and CD.quests[questID] then db().cookDailyDone = today() end
+end)
+end

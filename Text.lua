@@ -328,7 +328,7 @@ function UI.Instruction(d, plan)
     return t
   end
   if d.activeDaily and d.dailyAction then
-    local t = "Главное: ежедневка ювелира - " .. d.dailyAction .. "\n" .. d.dailyReagents
+    local t = "Главное: " .. (d.cookDaily and "ежедневка кулинарии" or "ежедневка ювелира") .. " - " .. d.dailyAction .. "\n" .. d.dailyReagents
     if plan.tasks and plan.tasks.optional then
       local optional = {}
       for _, task in ipairs(plan.tasks.optional) do

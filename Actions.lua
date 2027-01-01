@@ -124,6 +124,15 @@ performAction = function(d)
       return
     end
   end
+  if d and d.cookDaily and (d.click == "search" or d.click == "buy") then
+    local want = d.buy
+    if not want or not VP.CookDaily or VP.CookDaily.Need(want.id) <= 0 then
+      VP.Auction.StopScan()
+      VP.Refresh()
+      UI.ShowHint(UI.Instruction(VP.decision, VP.plan))
+      return
+    end
+  end
   local busy = UI.BusyStatus(d)
   if busy and VP.IsActive() then
     -- Repeated clicks while the addon is busy are absorbed: no cancel, no second action.
@@ -265,6 +274,8 @@ performAction = function(d)
     msg = VP.Account.SendToOwl(d.stacks, d.to)
   elseif d.click == "emblemexchange" or d.click == "emblemgem" then
     msg = VP.Emblem.Perform(d)
+  elseif d.click == "cookdaily" then
+    msg = VP.CookDaily.Perform(d)
   elseif d.click == "dailyaccept" or d.click == "dailyturnin" or d.click == "dailycombine" then
     msg = VP.Daily.Perform(d)
   elseif d.click == "prospect" then

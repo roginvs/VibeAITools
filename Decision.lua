@@ -1239,6 +1239,17 @@ function UI.EarnPriority(d, plan, post)
     result.activeDaily = nil
   end
 
+  if result ~= d and d.cookDaily and not d.dailySkipped and not funds then
+    result.optionalCookDaily = d
+    if result.optionalDaily and result.optionalDaily.cookDaily then result.optionalDaily = nil end
+    if d.optionalDaily and not result.optionalDaily then result.optionalDaily = d.optionalDaily end
+  elseif result ~= d and d.optionalCookDaily then
+    result.optionalCookDaily = d.optionalCookDaily
+  end
+  if funds and result.optionalCookDaily and E.Funds(result.optionalCookDaily, plan) then
+    result.optionalCookDaily = nil
+  end
+
   if emblem and not result.emblemStep and result.click ~= "emblemgem" and result.click ~= "emblemexchange" and not result.optionalEmblem then
     result.optionalEmblem = emblem
   end
@@ -1877,6 +1888,34 @@ function VP.Refresh()
       end
     end
   end
+  -- Dalaran cooking dailies: earning mode only.
+  if VP.CookDaily and d and VP.Earn and VP.Earn.On() then
+    local cd = VP.CookDaily.Decide(plan)
+    if cd then
+      local atNPC = VP.CookDaily.AtNPC()
+      local busy = d.click == "wait" or d.click == "mail"
+      local jcActive = d.daily and d.activeDaily and not d.dailySkipped and not d.cookDaily
+      if cd.dailySkipped then
+        if d.done then
+          -- Do not block other earning; the skipped daily remains informational only.
+        end
+      elseif cd.activeDaily then
+        if not busy and (not jcActive or atNPC) then
+          if jcActive then cd.optionalDaily = d
+          elseif d.optionalDaily and d.optionalDaily ~= d then cd.optionalDaily = d.optionalDaily end
+          d = cd
+        else
+          d.optionalCookDaily = cd
+        end
+      elseif not busy and (atNPC or d.done) then
+        d = cd
+      elseif not busy and d.daily and d.dailyReminder then
+        d.optionalCookDaily = cd
+      elseif not busy and d.click == "window" then
+        d.optionalCookDaily = cd
+      end
+    end
+  end
   if VP.Emblem and d and VP.Sell.IsOpen() and d.click ~= "sell" and d.click ~= "earnvendor" and not d.emblem then
     local od = VP.Emblem.Optional(plan)
     if od then d.optionalEmblem = od end
@@ -1897,6 +1936,12 @@ function VP.Refresh()
       local od = d.optionalDaily
       local text = od.dailyAction and (od.dailyAction .. ". " .. od.dailyReagents) or od.label
       table.insert(plan.tasks.optional, 1, { kind = "extra", priority = "optional", action = text, text = text, label = text, available = true })
+    end
+    if d.optionalCookDaily then
+      local od = d.optionalCookDaily
+      local text = od.dailyAction and (od.dailyAction .. ". " .. od.dailyReagents) or od.label
+      table.insert(plan.tasks.optional, #plan.tasks.optional >= 1 and 2 or 1,
+        { kind = "extra", priority = "optional", action = text, text = text, label = text, available = true })
     end
     if d.optionalEmblem then
       local od = d.optionalEmblem

@@ -247,8 +247,11 @@ function UI.UpdateSecure(d, plan)
   if VP.InCombat() then return end
 
   -- 0.10.0: prospecting and combining daily quest items via a secure macro.
-  if d and (d.click == "prospect" or d.click == "dailycombine") and VP.IsActive() then
-    local macro = d.click == "prospect" and VP.Prospect and VP.Prospect.Macro(d) or (VP.Daily and VP.Daily.Macro(d))
+  if d and (d.click == "prospect" or d.click == "dailycombine" or (d.click == "cookdaily" and d.cookOpen)) and VP.IsActive() then
+    local macro
+    if d.click == "cookdaily" then macro = VP.CookDaily and VP.CookDaily.Macro(d)
+    elseif d.click == "prospect" then macro = VP.Prospect and VP.Prospect.Macro(d)
+    else macro = VP.Daily and VP.Daily.Macro(d) end
     if macro then
       btn:SetAttribute("item1", nil)
       btn:SetAttribute("spell1", nil)

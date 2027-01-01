@@ -407,8 +407,11 @@ function SR.Filter(list, noExtra)
   end
   -- Kept marks apply in every mode.
   local final = {}
+  local cookReserved = VP.CookDaily and VP.CookDaily.Reserved() or {}
   for _, st in ipairs(out) do
-    if SR.Kept(st.id) then logKeep(st, "отмечен «не продавать»") else final[#final + 1] = st end
+    if SR.Kept(st.id) then logKeep(st, "отмечен «не продавать»")
+    elseif cookReserved[st.id] then logKeep(st, "нужно для ежедневки кулинарии")
+    else final[#final + 1] = st end
   end
   return final
 end

@@ -146,6 +146,7 @@ function P.ItemName(prof, id)
     end
   end
   if VP.Earn and VP.Earn.Enchanting and VP.Earn.Enchanting[id] then return VP.Earn.Enchanting[id] end
+  if VP.CookDaily and VP.CookDaily.ItemName(id) then return VP.CookDaily.ItemName(id) end
   return "item:" .. tostring(id)
 end
 

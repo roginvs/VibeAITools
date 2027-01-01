@@ -972,6 +972,10 @@ function A.RemainingNeed(prof, itemID)
     local dneed = VP.Daily.Need(itemID)
     if dneed > 0 then return dneed end
   end
+  if VP.CookDaily then
+    local cneed = VP.CookDaily.Need(itemID)
+    if cneed > 0 then return cneed end
+  end
   if VP.Earn and VP.Earn.On() then return VP.Earn.Need(prof, itemID) end
   local plan = VP.Planner.Build(prof.key)
   if not plan or not plan.current then return 0 end

@@ -17,7 +17,7 @@ ST.OWNERS = {
   Earn = { "earnLimit", "earnStats", "earnStrategies" },
   Auction = { "ahPosted" },
   Enchant = { "enchBought", "enchJunk", "enchDEConfirmed", "enchDEOff", "enchBuyGreensOff" },
-  Daily = { "jcDailyDone", "jcDailyReminded", "jcDailyOn", "jcDailyQuests" },
+  Daily = { "jcDailyDone", "jcDailyReminded", "jcDailyOn", "jcDailyQuests", "cookDailyOn", "cookDailyQuests", "cookDailyDone" },
   Debug = { "debug", "lastError" },
   Account = { "VibeProfAccountDB.enchNeeds" },
 }

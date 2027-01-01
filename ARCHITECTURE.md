@@ -69,7 +69,7 @@
 | `spentByProf`, `bulkByProf`, `spent`, `bulk` | VibeProfDB | персонаж |
 | `earnLimit`, `earnStats`, `earnStrategies` | VibeProfDB | персонаж |
 | `ahPosted`, `enchBought`, `enchJunk`, `enchDEConfirmed`, `enchDEOff`, `enchBuyGreensOff` | VibeProfDB | персонаж |
-| `daily`, `jcDaily*` | VibeProfDB | персонаж |
+| `daily`, `jcDaily*`, `cookDaily*` | VibeProfDB | персонаж |
 | `emblemOn` | VibeProfDB | персонаж |
 | `debug`, `lastError`, `lastErrorAt`, `lastErrorStack` | VibeProfDB | персонаж |
 | `capPercent`, `prof`, `sellAH`, `sellFirst`, `sellPriceMode`, `autoBags`, `autoBagsEvict`, `enchOwnGear`, `sellKeep`, `button`, `window`, `hidden` | VibeProfDB | персонаж (настройки и положение окна тоже свои у каждого) |
@@ -88,3 +88,5 @@
 ## 0.10.0
 
 Новые модули: `Data_Extra.lua` (данные просеивания, ежедневок, эмблем), `Prospect.lua`, `Daily.lua`, `Emblem.lua`, `Repost.lua`, `Summary.lua`. Они подключаются в конце `VP.Refresh` в `Decision.lua`: в режиме зарабатывания после «Хватит» пробуются просеивание, перевыставление и эмблемы; ежедневки ювелира — на вкладках ювелирки и зарабатывания. Защищённые макросы просеивания и объединения предметов ежедневки задаются в `UI.UpdateSecure`. Настройки эмблем и сводка — внизу окна ПКМ (`Options.lua`).
+
+Ежедневки кулинарии Даларана для Альянса: VP.CookDaily в конце Daily.lua. Работают только в режиме зарабатывания; настраиваются в окне ПКМ, вкладка «Зарабатывание», и показываются только персонажам с кулинарией. Продажа излишков и проверка золота имеют приоритет (UI.EarnPriority); предметы активной ежедневки не продаются.
