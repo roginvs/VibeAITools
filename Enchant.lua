@@ -2,6 +2,7 @@
 -- Builds a plan, decides the next action and performs enchanting-specific clicks.
 
 local VP = _G.VibeProf
+local preferOrange -- 0.13.12, defined below EN.Build
 local EN = {}
 VP.Enchant = EN
 
@@ -227,8 +228,187 @@ function EN.Build()
 
   plan.needFull = needFull
   plan.need = need
+  preferOrange(plan)
   return plan
 end
+
+
+-- 0.13.12: leveling prefers an available orange recipe over a yellow route step.
+-- Colours of recipes outside the route come from the open enchanting window or the
+-- export snapshot, stored together with the skill at that moment (db.enchColours).
+local TRADE_COLOUR = { optimal = "orange", medium = "medium", easy = "easy", trivial = "trivial" }
+
+local function recordColours(prof, skill)
+  local d = db()
+  local store = d.enchColours
+  if type(store) ~= "table" then store = {}; d.enchColours = store end
+  if TradeSkillFrame and TradeSkillFrame.IsShown and TradeSkillFrame:IsShown() and not VP.Safe(IsTradeSkillLinked) then
+    local line = VP.Safe(GetTradeSkillLine)
+    if line and prof.skillNames and prof.skillNames[line] then
+      for i = 1, (tonumber((VP.Safe(GetNumTradeSkills))) or 0) do
+        local _, kind = VP.Safe(GetTradeSkillInfo, i)
+        if kind and kind ~= "header" and kind ~= "subheader" then
+          local link = VP.Safe(GetTradeSkillRecipeLink, i)
+          local spell = type(link) == "string" and (tonumber((link:match("enchant:(%d+)"))) or tonumber((link:match("spell:(%d+)"))))
+          if spell and TRADE_COLOUR[kind] then store[spell] = { c = TRADE_COLOUR[kind], s = skill } end
+        end
+      end
+    end
+  end
+  local ext = VibeAIToolsExportDB
+  if type(ext) == "table" and type(ext.recipes) == "table" then
+    for name in pairs(prof.skillNames or {}) do
+      local e = ext.recipes[name]
+      if type(e) == "table" and type(e.recipes) == "table" and tonumber(e.rank) == skill then
+        for _, r in ipairs(e.recipes) do
+          local sid = type(r) == "table" and tonumber(r.spellID) or nil
+          if sid and TRADE_COLOUR[r.difficulty] and not (store[sid] and store[sid].s == skill) then
+            store[sid] = { c = TRADE_COLOUR[r.difficulty], s = skill }
+          end
+        end
+      end
+    end
+  end
+end
+
+local function colourOf(prof, spell, skill)
+  local live = VP.Planner.LiveColour and VP.Planner.LiveColour(prof, spell)
+  if live then return live end
+  local r = prof.recipes[spell]
+  if r and r.colors then
+    local c = r.colors
+    if skill < c[2] then return "orange" end
+    if skill < c[3] then return "medium" end
+    if skill < c[4] then return "easy" end
+    return "trivial"
+  end
+  local st = db().enchColours and db().enchColours[spell]
+  if type(st) ~= "table" or type(st.s) ~= "number" then return nil end
+  if st.s == skill then return st.c end
+  -- Skill only grows: a recipe that was not orange cannot become orange later.
+  if st.s < skill and st.c ~= "orange" then return st.c end
+  return nil
+end
+
+local function knowsAny(prof, spell)
+  if EN.Knows(spell) then return true end
+  if VP.ScrollEarn and VP.ScrollEarn.Knows and VP.ScrollEarn.Knows(spell) then return true end
+  local d = db()
+  return (d.scrollKnown and d.scrollKnown[spell]) and true or false
+end
+
+local function altRecipe(prof, spell)
+  if prof.recipes[spell] then return prof.recipes[spell] end
+  local s = prof.scrolls and prof.scrolls[spell]
+  if not s then return nil end
+  local name = VP.Safe(GetSpellInfo, spell)
+  local colors
+  local st = db().enchColours and db().enchColours[spell]
+  -- Synthetic thresholds are only used for tooltip colour text; refreshed every build.
+  colors = { 0, 0, 0, 0 }
+  return { name = type(name) == "string" and name or s.name, reagents = s.reagents, source = "scroll", colors = colors, altScroll = s }
+end
+
+-- Mats for one craft: owned (bags/bank/mail/transit) or buyable (not unavailable, affordable).
+local function matsObtainable(plan, recipe)
+  local money = GetMoney and tonumber((GetMoney())) or nil
+  for _, rg in ipairs(recipe.reagents or {}) do
+    local miss = rg[2] - countOwned(plan, rg[1])
+    if miss > 0 then
+      if VP.Auction and VP.Auction.IsUnavailable and VP.Auction.IsUnavailable(rg[1]) then return false end
+      local unit = VP.Prices and VP.Prices.ByID and VP.Prices.ByID(plan.prof, rg[1])
+      if (not unit or unit <= 0) and VP.Auction and VP.Auction.Reference then unit = VP.Auction.Reference(plan.prof, rg[1]) end
+      if unit and unit > 0 and money and money < unit * miss then return false end
+    end
+  end
+  return true
+end
+
+local function inBags(plan, recipe)
+  for _, rg in ipairs(recipe.reagents or {}) do
+    if n(plan.bags, rg[1]) < rg[2] then return false end
+  end
+  return true
+end
+
+local function routeStepFor(prof, spell)
+  for _, s in ipairs(prof.steps) do if s.spell == spell or s.alt == spell then return s end end
+  return nil
+end
+
+function preferOrange(plan)
+  if plan.state ~= "level" or not plan.recipe or not plan.step then return end
+  local prof, skill, step = plan.prof, plan.skill, plan.step
+  recordColours(prof, skill)
+  if gain(plan.recipe, skill) >= 1 then return end
+  local rodHave = rodTierOwned(plan)
+  local best, bestScore
+  local seen = {}
+  local function consider(spell)
+    if seen[spell] or spell == plan.spell then return end
+    seen[spell] = true
+    if not knowsAny(prof, spell) then return end
+    if colourOf(prof, spell, skill) ~= "orange" then return end
+    local recipe = altRecipe(prof, spell)
+    if not recipe or not recipe.reagents then return end
+    local rs = routeStepFor(prof, spell)
+    local isEnch = (prof.enchantSpells or {})[spell] ~= nil
+    local kind = rs and rs.kind or (isEnch and "enchant" or nil)
+    if not kind or kind == "shatter" then return end
+    local rod = rs and rs.rod or (step.rod or 0)
+    if rod > 0 and rodHave < rod then return end
+    if kind == "enchant" and not isEnch then return end
+    if not matsObtainable(plan, recipe) then return end
+    local score = (inBags(plan, recipe) and 2 or 0) + (rs and 1 or 0)
+    if not best or score > bestScore or (score == bestScore and spell < best.spell) then
+      best, bestScore = { spell = spell, recipe = recipe, rs = rs, kind = kind, rod = rod }, score
+    end
+  end
+  for spell in pairs(prof.recipes) do consider(spell) end
+  for spell in pairs(prof.scrolls or {}) do consider(spell) end
+  if not best then return end
+
+  local newStep
+  if best.rs then
+    newStep = best.rs
+  else
+    newStep = {}
+    for k, v in pairs(step) do newStep[k] = v end
+    newStep.spell, newStep.kind, newStep.rod = best.spell, best.kind, best.rod
+    newStep.formula, newStep.alt = nil, nil
+    if best.kind == "enchant" then
+      local sc = (prof.scrolls or {})[best.spell]
+      newStep.slot = (sc and sc.kind) or "armor"
+      newStep.req = (sc and sc.req) or 0
+    end
+  end
+  plan.routeStep, plan.routeSpell = step, plan.spell
+  plan.step, plan.spell, plan.recipe = newStep, best.spell, best.recipe
+  plan.gain = 1
+  plan.orangeAlt = true
+  if best.recipe.colors and best.recipe.colors[2] == 0 then
+    best.recipe.colors = { 0, skill + 1, skill + 2, skill + 3 }
+  end
+  -- Full batch for the orange recipe: crafts until it turns yellow (or the rank cap), minus owned.
+  local altCrafts = 1
+  local c = best.recipe.colors
+  if c and c[2] and c[2] > skill + 1 then
+    local limit = math.min(c[2], (plan.maxRank and plan.maxRank > skill) and plan.maxRank or c[2], prof.target or c[2])
+    altCrafts = math.max(1, math.floor(limit - skill))
+  end
+  plan.crafts = altCrafts
+  local need, order = {}, {}
+  for _, rg in ipairs(best.recipe.reagents) do
+    local miss = rg[2] * altCrafts - countOwned(plan, rg[1])
+    if miss > 0 then need[rg[1]] = miss; order[#order + 1] = rg[1] end
+  end
+  if best.kind == "enchant" and not (EN.OwnGearOn() and EN.OwnTarget(best.spell)) then
+    local v = vellumFor(newStep)
+    if v and countOwned(plan, v) < altCrafts then need[v] = altCrafts - countOwned(plan, v); order[#order + 1] = v end
+  end
+  plan.need, plan.needOrder = need, order
+end
+EN.PreferOrange = preferOrange
 
 -- Never disenchant jewelcrafting items the jewelcrafting plan may still need,
 -- enchanting rods, or items this character posted / queued for the auction house.
@@ -806,6 +986,7 @@ end
 function EN.BagShortage(plan, spell)
   local prof = EN.Prof()
   local recipe = prof and prof.recipes and prof.recipes[spell or plan.spell]
+  if not recipe and plan.orangeAlt and (spell or plan.spell) == plan.spell then recipe = plan.recipe end
   if not recipe or not recipe.reagents then return nil end
   for _, rg in ipairs(recipe.reagents) do
     local have = bagsNow(rg[1])
@@ -820,6 +1001,7 @@ end
 local function maxBagCrafts(plan, spell)
   local prof = EN.Prof()
   local recipe = prof and prof.recipes and prof.recipes[spell or plan.spell]
+  if not recipe and plan.orangeAlt and (spell or plan.spell) == plan.spell then recipe = plan.recipe end
   if not recipe or not recipe.reagents or #recipe.reagents == 0 then return 1 end
   local best
   for _, rg in ipairs(recipe.reagents) do
@@ -1159,7 +1341,7 @@ function EN.CacheTooltip(plan, decision)
   local prof, d = plan.prof, db()
   local c = { rows = {}, learn = {}, craft = {}, warnings = {} }
   plan.enchTip = c
-  c.gold = tonumber(VP.Safe(GetMoney)) or 0
+  c.gold = tonumber((VP.Safe(GetMoney))) or 0
   if VP.Spend then
     local t = VP.Spend.Totals()
     c.spend = { purchases = t.purchases, training = t.training, sales = t.sales, net = t.net }
@@ -1192,7 +1374,7 @@ function EN.CacheTooltip(plan, decision)
   if VP.Craft and VP.Craft.TrainerOpen() then
     for i = 1, VP.Safe(GetNumTrainerServices) or 0 do
       local name = VP.Safe(GetTrainerServiceInfo, i)
-      local cost = tonumber(VP.Safe(GetTrainerServiceCost, i))
+      local cost = tonumber((VP.Safe(GetTrainerServiceCost, i)))
       if name and cost and cost >= 0 then trainerCosts[name] = cost end
     end
   end
@@ -1215,7 +1397,7 @@ function EN.CacheTooltip(plan, decision)
   local step, recipe, skill = plan.step, plan.recipe, plan.skill
   local idx = 1
   for i, s in ipairs(prof.steps) do
-    if s == step then idx = i; break end
+    if s == step or (plan.routeStep and s == plan.routeStep) then idx = i; break end
   end
   c.index = idx
   local endSkill = plan.segmentTo or skill
@@ -1494,7 +1676,7 @@ function EN.DoCast(spell)
   EN.lastCastResult = nil
   local prof = EN.Prof()
   local recipe = prof and prof.recipes and prof.recipes[spell]
-  local n = tonumber(VP.Safe(GetNumTradeSkills)) or 0
+  local n = tonumber((VP.Safe(GetNumTradeSkills))) or 0
   local line = VP.Safe(GetTradeSkillLine)
   local isEnch = line and prof and prof.skillNames and prof.skillNames[line] and true or false
   if n == 0 or not isEnch then
@@ -1533,7 +1715,7 @@ function EN.DoCast(spell)
   local bags = {}
   if recipe and recipe.reagents then
     for _, rg in ipairs(recipe.reagents) do
-      local have = tonumber(VP.Safe(GetItemCount, rg[1], false)) or 0
+      local have = tonumber((VP.Safe(GetItemCount, rg[1], false))) or 0
       bags[#bags + 1] = tostring(rg[1]) .. "=" .. tostring(have) .. "/" .. tostring(rg[2])
     end
   end
@@ -1701,6 +1883,7 @@ end)
 -- Scroll list: Data_Enchant.lua E.scrolls (ru.wowhead wotlk).
 
 local VP = _G.VibeProf
+local preferOrange -- 0.13.12, defined below EN.Build
 local SE = {}
 VP.ScrollEarn = SE
 

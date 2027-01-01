@@ -98,8 +98,8 @@ check(VP.plan.segmentTo == 90 and VP.plan.need[10940] == 30,
 -- Now 7457 is known (7795 rod at 100-101 still unknown) -> spans 75->100: 30 + 10*3 = 60 dust.
 db.recipes = { ench = { [7457] = true } }
 VP.Refresh()
-check(VP.plan.segmentTo == 100 and VP.plan.need[10940] == 60,
-  "known 7457 extends segment to 100 (60 dust), got to=" .. tostring(VP.plan.segmentTo) .. " need=" .. tostring(VP.plan.need[10940]))
+check(VP.plan.segmentTo == 100 and VP.plan.need[10940] == 75,
+  "known 7457 extends segment to 100; 0.13.12: orange 7457 from 75 = 25 crafts x3 = 75 dust, got to=" .. tostring(VP.plan.segmentTo) .. " need=" .. tostring(VP.plan.need[10940]))
 
 -- 5. Gold cap: 60 dust at 2g each = 120g, player only has 30g -> capped to 15 dust.
 MOCK.skills = { { name = "Наложение чар", rank = 14, max = 75 } }
