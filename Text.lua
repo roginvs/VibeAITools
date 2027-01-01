@@ -456,7 +456,7 @@ function UI.ShowHint(text)
   end
   local f = UI.hint
   f.text:SetText(text)
-  f.remaining = 2.5
+  f.remaining = math.min(15, 6 + string.len(text) / 40)
   f.paused = not VP.IsActive()
   f:Show()
 end
