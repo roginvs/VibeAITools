@@ -312,8 +312,49 @@ function EM.Perform(d)
       return EM.VendorWarning() or ("Не покупаю: этот товар не продаётся за Эмблема героизма или ассортимент изменился. Иди к торговцу эмблемами героизма: " .. gemsVendorText())
     end
     if itemCount(40752) < cost then return "Не хватает Эмблема героизма: нужно " .. cost .. "." end
-    BuyMerchantItem(e.index, 1)
-    return "Покупаю " .. e.gem.name .. " за " .. cost .. " Эмблема героизма."
+    local _, _, _, quantity, available, purchasable = VP.Safe(GetMerchantItemInfo, e.index)
+    local problem
+    if tonumber(available) == 0 then
+      problem = "У торговца закончился " .. e.gem.name .. ". Купи другой камень в окне торговца."
+    elseif purchasable == false or purchasable == 0 then
+      problem = "Торговец сейчас не продаёт " .. e.gem.name .. " этому персонажу. Открой окно торговца и проверь товар."
+    end
+    local free = VP.Space and VP.Space.Capacity and VP.Space.Capacity(VP.professions.jc, e.gem.id)
+    local needed = tonumber(quantity) or 1
+    if not problem and free and free < math.max(1, needed) then
+      problem = "Не покупаю " .. e.gem.name .. ": в сумках нет места. Освободи место и нажми ЛКМ ещё раз."
+    end
+    if not problem and CursorHasItem and CursorHasItem() then
+      problem = "Не покупаю " .. e.gem.name .. ": положи предмет из курсора в сумку и нажми ЛКМ ещё раз."
+    end
+    if problem then
+      if VP.Debug then VP.Debug.Add("эмблемы: " .. problem) end
+      return problem
+    end
+    local now = GetTime and GetTime() or 0
+    local prev = EM.lastBuy
+    local note = ""
+    if prev and not prev.confirmed and itemCount(40752) < prev.emblems then prev.confirmed = true end
+    if prev and not prev.confirmed then
+      if now - prev.at < 1.5 then
+        if VP.Debug then VP.Debug.Add("эмблемы: жду подтверждения покупки " .. tostring(prev.name)) end
+        return "Жду подтверждения покупки " .. tostring(prev.name) .. ". Проверь, нет ли окна подтверждения на экране."
+      end
+      note = " Прошлая покупка не прошла: " .. tostring(prev.name)
+        .. ". Проверь окно подтверждения, место в сумках и ассортимент торговца."
+    end
+    EM.lastBuy = { id = e.gem.id, name = e.gem.name, emblems = itemCount(40752), at = now, cost = cost }
+    local ok, err = pcall(BuyMerchantItem, e.index, 1)
+    if VP.Debug then
+      VP.Debug.Add("эмблемы: запрос покупки " .. tostring(e.gem.name) .. " (строка " .. tostring(e.index)
+        .. "), эмблем " .. tostring(itemCount(40752)) .. ", у торговца доступно " .. tostring(available)
+        .. ", свободного места " .. tostring(free) .. (ok and "" or (", ошибка " .. tostring(err))))
+    end
+    if not ok then
+      EM.lastBuy = nil
+      return "Не удалось купить " .. e.gem.name .. ". Купи его вручную в окне торговца."
+    end
+    return "Покупаю " .. e.gem.name .. " за " .. cost .. " Эмблема героизма." .. note
   end
   return nil
 end
@@ -324,5 +365,19 @@ function EM.TooltipLines()
     .. ", можно потратить " .. EM.Spendable()
   return lines
 end
+
+local function confirmEmblemBuy()
+  local p = EM.lastBuy
+  if p and not p.confirmed and itemCount(40752) < p.emblems then
+    p.confirmed = true
+    if VP.Debug then
+      VP.Debug.Add("эмблемы: покупка подтверждена " .. tostring(p.name) .. ", эмблем " .. tostring(itemCount(40752)))
+    end
+  end
+end
+VP.On("BAG_UPDATE", confirmEmblemBuy)
+VP.On("MERCHANT_UPDATE", confirmEmblemBuy)
+VP.On("PLAYER_MONEY", confirmEmblemBuy)
+VP.On("MERCHANT_CLOSED", function() confirmEmblemBuy(); EM.lastBuy = nil end)
 
 VP.Earn.RegisterStrategy({ id = "emblems", title = "Эмблемы", Cuts = function() return {} end })

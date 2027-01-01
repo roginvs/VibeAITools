@@ -843,6 +843,9 @@ local function postDecision(d, plan)
     return { click = "wait", waitPost = true, label = "Выставляю " .. tostring(A.posting.stacks or 1) .. " лот(ов)", todo = "Выставляю лот." }
   end
   local ah = VP.Sell.SellFirst() and VP.Sell.AllAHStacks(plan) or VP.Sell.Surplus(plan)
+  local beforeIlliquid = #ah
+  if VP.SellRules and VP.SellRules.Postable then ah = VP.SellRules.Postable(ah) end
+  if #ah == 0 and beforeIlliquid > 0 then return nil end
   if #ah == 0 then
     local locked = VP.Sell.LockedAH and VP.Sell.LockedAH(plan)
     if locked then
@@ -894,7 +897,13 @@ local function postDecision(d, plan)
       end
     end
     local rejected = false
-    if scan and scan.scanned and scan.lowestUnit and scan.lowestUnit > 0 then
+    if scan and scan.scanned and scan.lowestUnit and scan.lowestUnit > 0 and o.rawEarn then
+      -- Raw gems are sold whenever the auction gives more than the vendor.
+      rejected = (scan.lowestUnit * 0.95) <= (tonumber(o.vendor) or 0)
+      if not rejected and A.SellFloorAboveMarket then
+        rejected = A.SellFloorAboveMarket(plan.prof, { id = o.id, count = totals[o.id], vendor = o.vendor })
+      end
+    elseif scan and scan.scanned and scan.lowestUnit and scan.lowestUnit > 0 then
       rejected = VP.Sell.Where(plan.prof, o.id, totals[o.id], o.vendor, scan.lowestUnit) ~= "ah"
       if not rejected and A.SellFloorAboveMarket then
         rejected = A.SellFloorAboveMarket(plan.prof, { id = o.id, count = totals[o.id], vendor = o.vendor })
@@ -1112,6 +1121,7 @@ local function findSale(plan, post)
   end
 
   local ah = VP.Sell.AllAHStacks(plan)
+  if VP.SellRules and VP.SellRules.Postable then ah = VP.SellRules.Postable(ah) end
   local depositBlocked
   if #ah > 0 then
     local affordable = {}
@@ -1280,7 +1290,22 @@ function UI.EarnPriority(d, plan, post)
     elseif result.emblemStep then
       result.label = prefix .. "сначала продаю: продавать нечего, обмениваю эмблемы. " .. tostring(result.label or "")
     else
-      result.label = prefix .. "сначала продаю: продавать нечего. " .. tostring(result.label or "")
+      local waiting, names = false, {}
+      if VP.SellRules and VP.Earn and VP.Earn.HasIlliquid and VP.Earn.HasIlliquid() then
+        for _, st in ipairs(VP.SellRules.AllPostCandidates(plan)) do
+          if VP.SellRules.IlliquidBlock(st.id) == "ask" then
+            waiting = true
+            names[#names + 1] = tostring(st.name or VP.SellRules.ItemLabel(st.id))
+          end
+        end
+      end
+      if waiting then
+        result.label = prefix .. "жду твоего решения по неликвиду: " .. table.concat(names, ", ")
+          .. (A.IsOpen() and ". Выбери действие в окне рядом с VibeProf. " or ". Иди к аукционеру и выбери, что с ним делать. ")
+          .. tostring(result.label or "")
+      else
+        result.label = prefix .. "сначала продаю: продавать нечего. " .. tostring(result.label or "")
+      end
     end
     if result.optionalDaily and E.Funds(result.optionalDaily, plan) then result.optionalDaily = nil end
     result.todo = result.label
@@ -1875,6 +1900,8 @@ function VP.Refresh()
       end
     end
     ed = UI.ApplyPendingScannedPost(ed, ep)
+    ed = UI.FinishSales(ed, ep)
+    if ed.ench == nil and (ed.illiquidVendor) then ed.ench = true end
     if VP.Auction.pendingPost and (ed.click == "post" or ed.click == "sellscan" or ed.click == "wait") then ed.ench = true end
     ed.nextActions = {}
     VP.decision = ed
@@ -2041,6 +2068,7 @@ function VP.Refresh()
     if preferred then d = preferred end
   end
   d = UI.ApplyPendingScannedPost(d, plan)
+  d = UI.FinishSales(d, plan)
   plan.tasks = VP.Planner.Tasks(plan, d)
   if plan.tasks and plan.tasks.optional then
     if d.optionalDaily then
@@ -2092,4 +2120,71 @@ function VP.Refresh()
   UI.UpdateSecure(d, plan)
   if UI.window and UI.window:IsShown() then UI.UpdateWindow(d, plan) end
   if UI.RefreshLauncherTooltip then UI.RefreshLauncherTooltip() end
+end
+
+-- VibeProf 0.12.14: final adjustments shared by all modes.
+function UI.FinishSales(d, plan)
+  if not d or not plan then return d end
+  local SR, S, A = VP.SellRules, VP.Sell, VP.Auction
+  if not SR then return d end
+  local busy = d.click == "wait" or d.click == "mail" or d.click == "sendowl"
+  local busyMail = VP.Mail and VP.Mail.IsOpen and VP.Mail.IsOpen()
+
+  -- Illiquid items marked for the vendor must be sellable in every mode, including enchanting.
+  local marked = SR.IlliquidVendorStacks(plan)
+  if #marked > 0 and not busy and not busyMail then
+    local names = {}
+    for _, st in ipairs(marked) do
+      names[#names + 1] = tostring(st.name or SR.ItemLabel(st.id)) .. " x" .. tostring(st.sell or st.count or 1)
+    end
+    if S.IsOpen() then
+      if d.click ~= "sell" then
+        local text = "ЛКМ: продать торговцу " .. table.concat(names, ", ")
+        d = { click = "sell", ench = d.ench, earn = d.earn, label = text, todo = text, illiquidVendor = true }
+      end
+    elseif (d.done or (d.click == "window" and not d.openJC and not d.plannedBuy and not d.daily))
+        or (VP.Earn and VP.Earn.On() and not A.IsOpen() and (d.click == "buy" or d.click == "search" or d.plannedBuy))
+        or d.noGold then
+      if not (d.daily and d.activeDaily) then
+        local text = "Иди к любому торговцу: продай неликвид " .. table.concat(names, ", ")
+        d = { click = "window", ench = d.ench, earn = d.earn, label = text, todo = text, illiquidVendor = true }
+      end
+    end
+  end
+
+  -- Owned raw gems that are better cut: use them before buying or stopping for lack of gold.
+  if VP.Earn and VP.Earn.On() and VP.Earn.RawCutDecision and not busy and not busyMail and not d.rawCut then
+    local buying = d.click == "buy" or d.click == "search" or d.plannedBuy or d.noGold
+      or d.click == "emblemgem" or d.click == "emblemexchange"
+    local idle = d.done or (d.click == "window" and not d.openJC and not d.space and not d.illiquidVendor)
+    if (buying or idle) and not (d.daily and d.activeDaily and not d.noGold) and not d.cookDaily then
+      local cut = VP.Earn.RawCutDecision(plan)
+      if cut then d = cut end
+    end
+  end
+
+  -- Ask about illiquid items at the auction house; the main action continues with other items.
+  local pending, more = nil, 0
+  if A.IsOpen() and S.AHEnabled() and VP.Earn and VP.Earn.HasIlliquid and VP.Earn.HasIlliquid() then
+    local seen = {}
+    for _, st in ipairs(SR.AllPostCandidates(plan)) do
+      if not seen[st.id] and SR.IlliquidBlock(st.id) == "ask" then
+        seen[st.id] = true
+        if not pending then pending = st.id else more = more + 1 end
+      end
+    end
+    local rp = VP.Repost and VP.Repost.pending
+    if not pending and rp and SR.IlliquidBlock(rp.id) == "ask" then pending = rp.id end
+  end
+  if pending then
+    if d ~= nil then
+      local copy = {}
+      for k, v in pairs(d) do copy[k] = v end
+      d = copy
+      d.illiquidAsk = pending
+    end
+  end
+  VP.illiquidPending = pending
+  if UI.UpdateIlliquid then UI.UpdateIlliquid(pending, more) end
+  return d
 end

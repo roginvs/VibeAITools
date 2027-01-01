@@ -408,6 +408,9 @@ function E.Decide(plan)
   -- Cuts and enchanting materials to sell.
   local sales = {}
   for _, s in ipairs(E.CutStacks(prof)) do sales[#sales + 1] = s end
+  if E.On() and E.RawPlan then
+    for _, s in ipairs(E.RawPlan(plan).sales) do sales[#sales + 1] = s end
+  end
   for _, s in ipairs(E.EnchantingStacks()) do
     local unit = E.SellUnit(prof, s.id)
     local floor = A.SellFloor(s.id, vendorPrice(s.id), s.count)
@@ -437,6 +440,7 @@ function E.Decide(plan)
       sales = kept
     end
   end
+  if VP.SellRules and VP.SellRules.Postable then sales = VP.SellRules.Postable(sales) end
   plan.earnSales = sales
 
   -- Bought reagents waiting in the mailbox.
@@ -483,8 +487,11 @@ function E.Decide(plan)
   end
 
   -- 2. Craft when reagents are in bags.
+  local rawCut = E.RawCutDecision and E.RawCutDecision(plan)
+  if rawCut then return rawCut end
+  local rawHandled = E.RawPlan and E.On() and E.RawPlan(plan).handled or {}
   for _, row in ipairs(ep.planned) do
-    if row.qty > 0 and count(plan.bags, row.cut.gem) >= 1 then
+    if row.qty > 0 and count(plan.bags, row.cut.gem) >= 1 and rawHandled[row.cut.gem] ~= "sell" then
       local n = math.min(row.qty, count(plan.bags, row.cut.gem))
       if VP.Craft.TradeSkillOpen(prof) then
         local text = "ЛКМ: сделать " .. row.cut.name .. " x" .. n .. " (прибыль ~" .. VP.Money(row.profit) .. " за шт.)"
@@ -680,6 +687,9 @@ function E.SaleStacks(plan, ah)
   for _, o in ipairs(ah) do seen[o.bag .. ":" .. o.slot] = true end
   local extra = {}
   for _, s in ipairs(E.CutStacks(plan.prof)) do extra[#extra + 1] = s end
+  if E.On() and E.RawPlan then
+    for _, s in ipairs(E.RawPlan(plan).sales) do extra[#extra + 1] = s end
+  end
   for _, s in ipairs(E.EnchantingStacks()) do
     local floor = VP.Auction.SellFloor(s.id, vendorPrice(s.id), s.count)
     local ref = E.Reference(plan.prof, s.id)
@@ -931,13 +941,67 @@ local function itemEvents(r, id, create)
   return it
 end
 
+-- 0.12.14: expired lots since the last sale or the last user decision, all items.
+local function illiq(r)
+  if type(r.illiquid) ~= "table" then
+    r.illiquid = {}
+    for id, it in pairs(r.items) do
+      local failed = 0
+      for _, e in ipairs(type(it) == "table" and type(it.ev) == "table" and it.ev or {}) do
+        if e.k == "e" then failed = failed + (tonumber(e.n) or 0)
+        elseif e.k == "s" then failed = 0 end
+      end
+      if failed > 0 then r.illiquid[id] = { failed = failed } end
+    end
+  end
+  return r.illiquid
+end
+
 local function addEvent(id, kind, n, t)
   if not id or not n or n <= 0 then return end
   local r = liq()
+  local states = illiq(r)
   local it = itemEvents(r, id, true)
   it.ev[#it.ev + 1] = { t = t or wallNow(), k = kind, n = n }
+  if kind == "e" then
+    local st = states[id]
+    if type(st) ~= "table" then st = { failed = 0 }; states[id] = st end
+    st.failed = (tonumber(st.failed) or 0) + n
+  elseif kind == "s" and type(states[id]) == "table" then
+    states[id].failed = 0
+  end
 end
 E.AddLiquidityEvent = addEvent
+
+function E.IlliquidStates()
+  local r = liq()
+  return illiq(r)
+end
+
+function E.TrackPosted(id, link)
+  if not id then return end
+  local r = liq()
+  if type(r.tracked) ~= "table" then r.tracked = {} end
+  local name = VP.Safe(GetItemInfo, link or id)
+  if type(name) ~= "string" or name == "" then name = VP.Planner and VP.Planner.ItemName(nil, id) or nil end
+  if type(name) == "string" and name ~= "" then r.tracked[name] = id end
+end
+
+-- Whether there is any recorded illiquid state; avoids work in the common case.
+function E.HasIlliquid()
+  local a = VibeProfAccountDB
+  if type(a) ~= "table" or type(a.liquidity) ~= "table" then return false end
+  local realm = VP.Safe(GetRealmName)
+  if type(realm) ~= "string" or realm == "" then realm = "?" end
+  local r = a.liquidity[realm]
+  if type(r) ~= "table" then return false end
+  if type(r.illiquid) == "table" and next(r.illiquid) == nil then return false end
+  r = liq()
+  for _, st in pairs(illiq(r)) do
+    if type(st) == "table" and (st.decision or (tonumber(st.failed) or 0) >= 3) then return true end
+  end
+  return false
+end
 
 -- Counts within the last E.LIQ_DAYS days. Also trims old events.
 function E.LiquidityCounts(id)
@@ -996,6 +1060,7 @@ function E.LiquidityOwnScan(emptyOK)
     local link = VP.Safe(GetAuctionItemLink, "owner", i)
     local id = type(link) == "string" and tonumber((link:match("item:(%d+)"))) or nil
     if id and rawOfCut[id] and not (sold and sold == 1) then lots[id] = (lots[id] or 0) + 1 end
+    if id and not rawOfCut[id] then E.TrackPosted(id, link) end
   end
   local r = liq()
   local ids = {}
@@ -1051,6 +1116,35 @@ function E.LiquidityMailScan()
   local r = liq()
   local now = wallNow()
   local current = {}
+  local knownNames
+  local function otherItem(itemName)
+    if not itemName then return nil end
+    if type(r.tracked) == "table" and r.tracked[itemName] then return r.tracked[itemName] end
+    if not knownNames then
+      knownNames = {}
+      local function remember(id)
+        id = tonumber(id)
+        if id then
+          local n = VP.Safe(GetItemInfo, id)
+          if type(n) == "string" and n ~= "" then knownNames[n] = id end
+        end
+      end
+      for _, prof in pairs(VP.professions or {}) do
+        for id, n in pairs(prof.items or {}) do
+          if type(n) == "string" then knownNames[n] = id end
+          remember(id)
+        end
+        for _, recipe in pairs(prof.recipes or {}) do
+          if type(recipe) == "table" and recipe.item then remember(recipe.item) end
+        end
+      end
+      for id in pairs(E.Enchanting) do remember(id) end
+      for id in pairs(VP.EarnGemNames or {}) do remember(id) end
+      for _, p in ipairs(VP.InitDB().ahPosted or {}) do remember(p.id) end
+      VP.Inventory.EachSlot(function(_, _, id) remember(id) end)
+    end
+    return knownNames[itemName]
+  end
   for i = 1, shown do
     local _, _, sender, subject, money, _, daysLeft = VP.Safe(GetInboxHeaderInfo, i)
     subject = tostring(subject or "")
@@ -1066,8 +1160,12 @@ function E.LiquidityMailScan()
     if not id and kind and kind ~= "s" then
       local link = VP.Safe(GetInboxItemLink, i, 1)
       local lid = type(link) == "string" and tonumber((link:match("item:(%d+)"))) or nil
-      if lid and rawOfCut[lid] then id = lid end
+      if lid then
+        id = lid
+        E.TrackPosted(lid, link)
+      end
     end
+    if not id and kind and name then id = otherItem(name) end
     if kind and id then
       local units = 1
       if kind ~= "s" then
@@ -1219,4 +1317,179 @@ function E.LiquidityLines()
   if #lines == 0 then lines[1] = "Данных пока нет: они появятся после выставления огранок и проверки почты." end
   if r.rot.lastGem then lines[#lines + 1] = "Последний купленный камень: " .. E.ItemName(nil, r.rot.lastGem) end
   return lines
+end
+
+-- VibeProf 0.12.14: raw gems already in bags (also bought for emblems).
+-- Cut them if a known cut nets more, otherwise post the raw gem.
+local rawIndex
+local function rawGems()
+  if not rawIndex then
+    rawIndex = {}
+    for _, c in ipairs(E.AllCuts()) do
+      if c.gem then
+        rawIndex[c.gem] = rawIndex[c.gem] or {}
+        table.insert(rawIndex[c.gem], c)
+      end
+    end
+    for _, g in ipairs(VP.EmblemGems or {}) do
+      rawIndex[g.id] = rawIndex[g.id] or {}
+    end
+  end
+  return rawIndex
+end
+
+function E.IsRawGem(id)
+  return id ~= nil and rawGems()[id] ~= nil
+end
+
+local function activeDailyReserve(id, bags)
+  local DL = VP.Daily
+  if not DL or not DL.Enabled or not DL.Enabled() or not DL.ActiveQuest or not VP.JCDaily then return 0 end
+  local qid, complete = DL.ActiveQuest()
+  local q = qid and not complete and VP.JCDaily.quests[qid]
+  if not q then return 0 end
+  if DL.QuestEnabled and not DL.QuestEnabled(qid) then return 0 end
+  if (tonumber(bags[q.product]) or 0) > 0 then return 0 end
+  local first
+  for _, g in ipairs(q.gems or {}) do
+    if (tonumber(bags[g]) or 0) > 0 then first = g; break end
+  end
+  return first == id and 1 or 0
+end
+
+local function weightedSale(prof, id)
+  local unit = E.SellUnit(prof, id)
+  local c = VP.Auction.CachedSellScan and VP.Auction.CachedSellScan(id)
+  if c and c.lowestUnit and c.lowestUnit > 0 then
+    unit = tonumber((VP.Auction.ChooseSellUnit(prof, { id = id, count = 1, vendor = vendorPrice(id) }))) or unit
+  end
+  if not unit then return nil, nil end
+  local net = E.NetSale(id, unit)
+  local factor = 1
+  if E.LiquidityOn() then factor = E.LiquidityFactor(id) or 1 end
+  return net, net * factor
+end
+
+-- Returns cuts to craft and raw stacks to sell/vendor for the current earn plan.
+function E.RawPlan(plan)
+  local res = { cuts = {}, sales = {}, vendor = {}, handled = {} }
+  if not plan or not E.On() then return res end
+  local jc = VP.professions.jc
+  local hasJC, skill = false, 0
+  if jc then
+    hasJC, skill = VP.Planner.GetSkill(jc)
+  end
+  local prof = jc or plan.prof
+  local index = rawGems()
+  local groups, order = {}, {}
+  VP.Inventory.EachSlot(function(bag, slot, id, n, locked)
+    if index[id] then
+      if not groups[id] then groups[id] = { total = 0, stacks = {} }; order[#order + 1] = id end
+      groups[id].total = groups[id].total + n
+      table.insert(groups[id].stacks, { bag = bag, slot = slot, count = n, locked = locked and locked ~= 0 })
+    end
+  end)
+  if #order == 0 then return res end
+  local prot = VP.Sell.Protected(prof)
+  local bags = VP.Inventory.BagCounts()
+  local SR = VP.SellRules
+
+  for _, id in ipairs(order) do
+    local g = groups[id]
+    if not prot[id] and not (SR and SR.Kept(id)) then
+      local reserved = activeDailyReserve(id, bags)
+      if VP.Necklace and VP.Necklace.Status then
+        local ns = VP.Necklace.Status(plan)
+        if ns and id == VP.Necklace.gem and ns.repairs > 0 then reserved = reserved + ns.repairs end
+      end
+      -- Route materials still needed by a jeweler who has not finished leveling stay reserved.
+      if hasJC then
+        local leveling = plan
+        if leveling and leveling.state == "level" and leveling.grossTotal then
+          local need = tonumber(leveling.grossTotal[id]) or 0
+          if need > reserved then reserved = need end
+        end
+      end
+      local avail = math.max(0, g.total - reserved)
+      local rawNet, rawScore = weightedSale(prof, id)
+      local vprice = vendorPrice(id)
+      local best, bestScore, bestNet
+      if hasJC and E.StrategyOn("cuts") then
+        for _, c in ipairs(index[id]) do
+          if (tonumber(skill) or 0) >= (c.req or 0) and E.Knows(jc, c.spell) then
+            local blocked = SR and SR.IlliquidBlock and SR.IlliquidBlock(c.item)
+            if blocked ~= "vendor" and blocked ~= "hold" then
+              local net, score = weightedSale(prof, c.item)
+              if blocked == "ask" and score then score = score * 0.1 end
+              if net and net > 0 and (not bestScore or score > bestScore) then
+                best, bestScore, bestNet = c, score, net
+              end
+            end
+          end
+        end
+      end
+      local rawBlocked = SR and SR.IlliquidBlock and SR.IlliquidBlock(id)
+      local cut = false
+      if avail > 0 and best then
+        if rawScore then
+          cut = bestScore > rawScore
+        else
+          cut = bestNet > vprice
+        end
+        -- The user decided to vendor or keep the raw gem itself: respect that decision.
+        if rawBlocked == "vendor" or rawBlocked == "hold" then cut = false end
+      end
+      res.handled[id] = cut and "cut" or "sell"
+      if avail > 0 and cut then
+        res.cuts[#res.cuts + 1] = { cut = best, qty = avail, profit = bestNet - (rawNet or 0), cost = 0,
+          info = { sell = E.SellUnit(prof, best.item), net = bestNet, owned = true }, gems = avail, rawOwned = true }
+      elseif avail > 0 then
+        local toVendor = false
+        if rawBlocked == "vendor" and vprice > 0 then toVendor = true
+        elseif not VP.Sell.AHEnabled() and vprice > 0 then toVendor = true
+        elseif vprice > 0 and rawNet and rawNet <= vprice then toVendor = true end
+        local left = avail
+        -- Whole stacks that fit the available quantity first; split only if needed.
+        local stacks = {}
+        for _, s in ipairs(g.stacks) do stacks[#stacks + 1] = s end
+        if reserved > 0 then
+          table.sort(stacks, function(a, b)
+            if a.count ~= b.count then return a.count < b.count end
+            if a.bag ~= b.bag then return a.bag < b.bag end
+            return a.slot < b.slot
+          end)
+        end
+        for _, s in ipairs(stacks) do
+          if left > 0 and not s.locked then
+            local n = math.min(left, s.count)
+            left = left - n
+            local st = { id = id, bag = s.bag, slot = s.slot, count = s.count, sell = n,
+              partial = n < s.count, rawEarn = true, name = E.ItemName(prof, id), vendor = vprice,
+              where = toVendor and "vendor" or "ah", ref = E.Reference(prof, id),
+              auctionator = VP.Planner.Price(prof, id), ahNet = rawNet and rawNet * n or nil,
+              sellWhy = best and "сырой камень выгоднее, чем огранка" or "сырой камень: известной выгодной огранки нет" }
+            if toVendor then res.vendor[#res.vendor + 1] = st else res.sales[#res.sales + 1] = st end
+          elseif left > 0 and s.locked then
+            left = math.max(0, left - s.count)
+          end
+        end
+      end
+    end
+  end
+  return res
+end
+
+function E.RawCutDecision(plan)
+  if not plan or not E.On() then return nil end
+  local rp = E.RawPlan(plan)
+  local row = rp.cuts[1]
+  if not row then return nil end
+  local jc = VP.professions.jc
+  local text
+  if VP.Craft.TradeSkillOpen(jc) then
+    text = "ЛКМ: огранить " .. E.ItemName(jc, row.cut.gem) .. " x" .. row.qty .. " -> " .. row.cut.name
+    return { click = "craft", earn = true, earnRow = row, rawCut = true, label = text, todo = text }
+  end
+  text = "Открой окно ювелирного дела: огранить " .. E.ItemName(jc, row.cut.gem) .. " x" .. row.qty .. " -> " .. row.cut.name
+  return { click = "window", openJC = true, earn = true, earnRow = row, rawCut = true, label = text, todo = text }
 end

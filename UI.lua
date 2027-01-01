@@ -1245,3 +1245,76 @@ function UI.ApplyState()
   if db.hidden then UI.button:Hide() else UI.button:Show() end
   VP.RequestUpdate()
 end
+
+-- VibeProf 0.12.14: non-modal question next to the launcher.
+-- Other items continue to be posted while this question is open.
+function UI.UpdateIlliquid(id, more)
+  local f = UI.illiquid
+  if not id or not VP.IsActive() then
+    if f then f:Hide(); f.id = nil end
+    return
+  end
+  if not f then
+    f = CreateFrame("Frame", "VibeProfIlliquid", UIParent)
+    f:SetSize(420, 132)
+    f:SetFrameStrata("HIGH")
+    f:SetClampedToScreen(true)
+    f:EnableMouse(true)
+    UI._backdrop(f)
+    local fs = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    fs:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -12)
+    fs:SetWidth(392)
+    fs:SetJustifyH("LEFT")
+    f.text = fs
+
+    f.retry = UI._makeButton(f, "Выставить ещё 3 раза", 190, 26)
+    f.retry:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 14, 14)
+    f.other = UI._makeButton(f, "Продать торговцу", 190, 26)
+    f.other:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -14, 14)
+
+    local function choose(self, choice)
+      local current = f.id
+      if not current or not VP.IsActive() then return end
+      local now = GetTime and GetTime() or 0
+      if f.changedAt and now - f.changedAt < 0.5 then return end
+      if current ~= self.itemID then return end
+      if choice == "other" then
+        choice = VP.SellRules.HasVendorPrice(current) and "vendor" or "hold"
+      end
+      f.lastAnswer = now
+      local name = VP.SellRules.ItemLabel(current)
+      if VP.SellRules.DecideIlliquid(current, choice) then
+        if choice == "vendor" then UI.ShowHint(tostring(name) .. ": добавлено в продажу торговцу. Иди к любому торговцу и нажми ЛКМ по VibeProf.")
+        elseif choice == "hold" then UI.ShowHint(tostring(name) .. ": больше не выставляю. Вернуть можно: ПКМ по VibeProf -> Общие -> Продажа и сумки.")
+        else UI.ShowHint(tostring(name) .. ": выставляю ещё раз. Нажми ЛКМ по VibeProf у аукциониста.") end
+      end
+    end
+    f.retry:SetScript("OnClick", function(self) choose(self, "retry") end)
+    f.other:SetScript("OnClick", function(self) choose(self, "other") end)
+    f:SetScript("OnUpdate", function(self)
+      if not VP.IsActive() or not VP.Auction.IsOpen() then self:Hide() end
+    end)
+    UI.illiquid = f
+  end
+  local text = VP.SellRules.IlliquidText(id)
+  local vendor = VP.SellRules.HasVendorPrice(id)
+  text = text .. ".\n" .. (vendor and "Выставить ещё раз или продать торговцу?" or "Торговец его не купит. Выставить ещё раз или оставить в сумках?")
+  text = text .. "\nОстальные предметы можно выставлять как обычно."
+  if more and more > 0 then text = text .. " Ещё таких предметов: " .. more .. "." end
+  f.text:SetText(text)
+  f.other:SetText(vendor and "Продать торговцу" or "Не выставлять")
+  if f.id ~= id or not f:IsShown() then
+    f.changedAt = GetTime and GetTime() or 0
+    f:ClearAllPoints()
+    f:SetPoint("CENTER", UIParent, "CENTER", 0, 80)
+    if UI.AnchorPopup then
+      f._vpSaved = nil
+      UI.AnchorPopup(f)
+      f._vpSaved = nil
+    end
+  end
+  f.id = id
+  f.retry.itemID = id
+  f.other.itemID = id
+  f:Show()
+end

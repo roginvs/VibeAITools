@@ -1575,6 +1575,7 @@ function A.PendingDeposit(plan)
     ah = VP.Earn.SaleStacks(plan, ah)
   end
   local totals = {}
+  if VP.SellRules and VP.SellRules.Postable then ah = VP.SellRules.Postable(ah or {}) end
   for _, o in ipairs(ah or {}) do
     local active = A.sell and A.sell.id == o.id and A.sell.scanned
     local scanned = A.pendingPost == o.id or (A.sellRequested and A.sellRequested[o.id]) or active
@@ -1624,6 +1625,11 @@ function A.PostOne(prof, st)
   if not VP.IsActive() or not A.IsOpen() then return false, "Открой аукцион" end
   local necklaceBlock = st and A.NecklaceSaleBlock(st.id, st.sell or st.count)
   if necklaceBlock then return false, necklaceBlock end
+  local illiquid = st and VP.SellRules and VP.SellRules.IlliquidBlock and VP.SellRules.IlliquidBlock(st.id)
+  if illiquid then
+    if A.pendingPost == st.id then A.pendingPost = nil end
+    return false, VP.SellRules.IlliquidText(st.id)
+  end
   if A.CheckPosting() then
     return false, "Выставляю " .. tostring(A.posting.stacks or 1) .. " лот(ов)"
   end
@@ -1715,7 +1721,9 @@ function A.PostOne(prof, st)
     if VP.Earn and VP.Earn.On() and VP.Earn.IsEarnSale(st.id) then isMaterial = false end
     -- Extra sell-first stacks (enchanting mats, scrolls, cuts) are not limited by JC leftover,
     -- unless the jewelcrafting route still needs this material.
-    if current.enchanting or current.scroll or current.earnCut then
+    if current.rawEarn then
+      isMaterial = false
+    elseif current.enchanting or current.scroll or current.earnCut then
       local jcNeeds = false
       local jcPlan = fresh
       if fresh.prof ~= VP.professions.jc and VP.Planner and VP.Planner.Build then
@@ -1816,6 +1824,7 @@ function A.PostOne(prof, st)
   local now = GetTime and GetTime() or 0
   A.posting = { id = st.id, stacks = numStacks, at = now, before = inventoryBefore,
     expected = postedCount, removed = 0, progressAt = now }
+  if VP.Earn and VP.Earn.TrackPosted then VP.Earn.TrackPosted(st.id) end
   StartAuction(bid, buyout, 2, stackSize, numStacks)
   if inventoryBefore == nil and numStacks == 1 then A.posting = nil end
   if isMaterial and beforeTotal then

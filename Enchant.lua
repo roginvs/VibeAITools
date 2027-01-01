@@ -873,6 +873,7 @@ end
 -- Scrolls made on vellums: post at the AH with the fast-sell price.
 function EN.ScrollDecision()
   local scrolls = EN.ScrollStacks()
+  if VP.SellRules and VP.SellRules.Postable then scrolls = VP.SellRules.Postable(scrolls) end
   if #scrolls == 0 then return nil end
   local s = scrolls[1]
   local A = VP.Auction

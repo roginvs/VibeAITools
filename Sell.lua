@@ -369,6 +369,7 @@ function S.SplitSurplus(plan, st, where)
     return false, "Предмет в сумке изменился. Нажми ЛКМ ещё раз"
   end
   local left = math.floor(tonumber(fresh.leftover and fresh.leftover[cur.id]) or 0)
+  if cur.rawEarn then left = amount end
   if amount > left then return false, "Предмет в сумке изменился. Нажми ЛКМ ещё раз" end
   local toBag, toSlot = S.SplitDestination(fresh.prof, cur.id, cur.bag)
   if not toBag then return false, S.NoSplitSpace(cur) end
@@ -456,6 +457,44 @@ function S.VendorList(plan)
       items = items + st.sell
       value = value + st.sell * st.vendor
       stacks = stacks + 1
+    end
+  end
+  -- 0.12.14: items the user moved to the vendor category because they are illiquid.
+  if VP.SellRules and VP.SellRules.IlliquidVendorStacks then
+    local marked = VP.SellRules.IlliquidVendorStacks(plan)
+    local byItem = {}
+    for _, e in ipairs(out) do byItem[e.id] = e end
+    for _, e in ipairs(out) do
+      if VP.SellRules.IlliquidBlock(e.id) == "vendor" then
+        for _, sl in ipairs(e.slots) do sl.illiquid = true end
+      end
+    end
+    for _, st in ipairs(marked) do
+      local e = byItem[st.id]
+      local exists = false
+      if e then
+        for _, sl in ipairs(e.slots) do
+          if sl.bag == st.bag and sl.slot == st.slot then exists = true; break end
+        end
+      end
+      if not exists then
+        local price = S.VendorPrice(st.id)
+        if not e then
+          e = { id = st.id, name = st.name or VP.Planner.ItemName(plan.prof, st.id), count = 0, price = price, total = 0, slots = {} }
+          byItem[st.id] = e
+          out[#out + 1] = e
+        end
+        local n = tonumber(st.sell or st.count) or 0
+        if n > 0 then
+          e.slots[#e.slots + 1] = { bag = st.bag, slot = st.slot, count = n, locked = false,
+            partial = st.partial or false, stack = st, illiquid = true }
+          e.count = e.count + n
+          e.total = e.total + n * e.price
+          items = items + n
+          value = value + n * e.price
+          stacks = stacks + 1
+        end
+      end
     end
   end
   table.sort(out, function(a, b) return a.id < b.id end)
@@ -607,14 +646,18 @@ function S.Sell(plan)
           -- Re-check the slot still holds the same item and count.
           local x = readInv(s.bag, s.slot)
           local material = not products[e.id]
-          if x.id == e.id and not x.locked and (not material or (x.count == s.count
+          local explicit = s.illiquid and VP.SellRules and VP.SellRules.IlliquidBlock(e.id) == "vendor"
+            and not VP.SellRules.Kept(e.id) and x.count == s.count
+          local raw = s.stack and s.stack.rawEarn and x.count == s.count
+          if x.id == e.id and not x.locked and (explicit or raw or (not material and not s.illiquid)
+              or (not s.illiquid and x.count == s.count
               and (removed[e.id] or 0) + x.count <= (tonumber(fresh.leftover and fresh.leftover[e.id]) or 0))) then
-            if material and before[e.id] == nil then before[e.id] = totalInBags(e.id) end
+            if (material or explicit) and before[e.id] == nil then before[e.id] = totalInBags(e.id) end
             UseContainerItem(s.bag, s.slot)
             n = n + 1
             sold = sold + s.count
             value = value + s.count * e.price
-            if material then removed[e.id] = (removed[e.id] or 0) + s.count end
+            if material or explicit then removed[e.id] = (removed[e.id] or 0) + s.count end
           end
         end
       end
@@ -739,6 +782,10 @@ function S.AllAHStacks(plan)
     end
   end
 
+  -- Earning mode without the jewelcrafting plan still sells owned raw gems.
+  if VP.Earn and VP.Earn.RawPlan and VP.Earn.On() and plan and jcPlan ~= plan then
+    for _, st in ipairs(VP.Earn.RawPlan(plan).sales) do add(st) end
+  end
   if VP.SellRules and VP.SellRules.Filter then out = VP.SellRules.Filter(out) end
   return out
 end
@@ -859,7 +906,8 @@ function S.LockedAH(plan)
     for slot = 1, slots do
       local x = readInv(bag, slot)
       local id = x.id
-      if id and x.locked and not prot[id] then
+      if id and x.locked and not prot[id]
+          and not (VP.SellRules and VP.SellRules.IlliquidBlock and VP.SellRules.IlliquidBlock(id)) then
         local n = products[id] and x.count or math.min(x.count, math.max(0, tonumber(plan.leftover and plan.leftover[id]) or 0))
         if n > 0 then
           local c = VP.Auction and VP.Auction.CachedSellScan and VP.Auction.CachedSellScan(id)
@@ -989,6 +1037,10 @@ function S.Surplus(plan)
         and VP.Auction.SellFloorAboveMarket(prof, { id = st.id, count = totals[st.id], vendor = vendorPrice }) then
       where = "vendor"
     end
+    if vendorPrice > 0 and VP.SellRules and VP.SellRules.IlliquidBlock
+        and VP.SellRules.IlliquidBlock(st.id) == "vendor" then
+      where = "vendor"
+    end
     st.where = where
     st.ahNet = net
     st.ref = market or VP.Planner.Price(prof, st.id)
@@ -1021,6 +1073,21 @@ function S.Surplus(plan)
   if VP.SellRules and VP.SellRules.Filter then
     ah = VP.SellRules.Filter(ah)
     vendor = VP.SellRules.Filter(vendor, true)
+  end
+  if VP.Earn and VP.Earn.RawPlan and VP.Earn.On() and VP.professions.jc and prof == VP.professions.jc then
+    local rp = VP.Earn.RawPlan(plan)
+    if next(rp.handled) then
+      local function without(list)
+        local out = {}
+        for _, st in ipairs(list) do
+          if not rp.handled[st.id] then out[#out + 1] = st end
+        end
+        return out
+      end
+      ah, vendor = without(ah), without(vendor)
+      for _, st in ipairs(VP.SellRules.Filter(rp.sales, true)) do ah[#ah + 1] = st end
+      for _, st in ipairs(VP.SellRules.Filter(rp.vendor, true)) do vendor[#vendor + 1] = st end
+    end
   end
   return ah, vendor
 end

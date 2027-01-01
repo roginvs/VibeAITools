@@ -358,7 +358,10 @@ function SR.Filter(list, noExtra)
   local out, seen = {}, {}
   for _, st in ipairs(list) do
     local ok, why = SR.LevelingAllowed(st)
-    if earn and not SR.Kept(st.id) then
+    if st.rawEarn and earn then
+      ok = not SR.Kept(st.id)
+      why = not ok and "отмечен «не продавать»" or nil
+    elseif earn and not SR.Kept(st.id) then
       -- Existing earn sales (cuts, enchanting mats) stay, except products... keep existing behaviour,
       -- but cuts are judged by usefulness for the specs.
       local class = select(6, VP.Safe(GetItemInfo, st.id))
@@ -429,4 +432,170 @@ function SR.Filter(list, noExtra)
     else final[#final + 1] = st end
   end
   return final
+end
+
+-- VibeProf 0.12.14: illiquid items. Shared across the account per realm,
+-- stored beside the liquidity statistics.
+function SR.IlliquidBlock(id)
+  local E = VP.Earn
+  if not id or not E or not E.IlliquidStates then return nil end
+  local a = VibeProfAccountDB
+  if type(a) ~= "table" or type(a.liquidity) ~= "table" then return nil end
+  local st = E.IlliquidStates()[id]
+  if type(st) ~= "table" then return nil end
+  if st.decision == "vendor" or st.decision == "hold" then return st.decision end
+  if (tonumber(st.failed) or 0) >= 3 then return "ask" end
+  return nil
+end
+
+function SR.ItemLabel(id)
+  local E = VP.Earn
+  local st = E and E.IlliquidStates and E.IlliquidStates()[id]
+  local n = VP.Safe(GetItemInfo, id)
+  if type(n) == "string" and n ~= "" then return n end
+  if st and st.name then return st.name end
+  return VP.Planner.ItemName(nil, id)
+end
+
+function SR.IlliquidText(id)
+  local block = SR.IlliquidBlock(id)
+  local name = tostring(SR.ItemLabel(id))
+  local st = VP.Earn.IlliquidStates()[id] or {}
+  if block == "vendor" then return name .. ": неликвид, продай любому торговцу." end
+  if block == "hold" then return name .. ": не выставляю на аукцион. Вернуть можно в окне VibeProf (ПКМ) -> Общие -> Продажа и сумки." end
+  local n = tonumber(st.failed) or 3
+  local times = (n % 10 >= 2 and n % 10 <= 4 and (n % 100 < 12 or n % 100 > 14)) and "раза" or "раз"
+  return name .. " неликвиден: " .. n .. " " .. times .. " вернулся с аукциона, не продался"
+end
+
+function SR.Postable(list)
+  if type(list) ~= "table" then return list end
+  local E = VP.Earn
+  if not E or not E.HasIlliquid or not E.HasIlliquid() then return list end
+  local out = {}
+  for _, st in ipairs(list) do
+    if not SR.IlliquidBlock(st.id) then out[#out + 1] = st end
+  end
+  return out
+end
+
+function SR.HasVendorPrice(id)
+  return (tonumber(VP.Sell.VendorPrice(id)) or 0) > 0
+end
+
+-- choice: "retry", "vendor", "hold", "undo".
+function SR.DecideIlliquid(id, choice)
+  if not id then return false end
+  local states = VP.Earn.IlliquidStates()
+  local st = states[id]
+  if type(st) ~= "table" then st = { failed = 0 } end
+  if choice == "vendor" and not SR.HasVendorPrice(id) then choice = "hold" end
+  if choice == "vendor" or choice == "hold" then
+    st.decision = choice
+    st.failed = 0
+    st.name = SR.ItemLabel(id)
+    states[id] = st
+  elseif choice == "retry" or choice == "undo" then
+    states[id] = nil
+  else
+    return false
+  end
+  local A = VP.Auction
+  if A and A.pendingPost == id and choice ~= "retry" and choice ~= "undo" then A.pendingPost = nil end
+  if VP.Debug then VP.Debug.Add("неликвид: " .. tostring(SR.ItemLabel(id)) .. " -> " .. tostring(choice)) end
+  if VP.IsActive() then VP.Refresh() end
+  local UI = VP.UI
+  if UI and UI.window and UI.RefreshOptions and UI.window:IsShown() then UI.RefreshOptions() end
+  return true
+end
+
+function SR.IlliquidDecisions()
+  local out = {}
+  if not VP.Earn or not VP.Earn.IlliquidStates then return out end
+  for id, st in pairs(VP.Earn.IlliquidStates()) do
+    if type(st) == "table" and (st.decision == "vendor" or st.decision == "hold") then
+      out[#out + 1] = { id = id, decision = st.decision, name = tostring(SR.ItemLabel(id)) }
+    end
+  end
+  table.sort(out, function(a, b) return a.id < b.id end)
+  return out
+end
+
+-- Every stack the addon could post in the current mode, before illiquid filtering.
+function SR.AllPostCandidates(plan)
+  local S = VP.Sell
+  local out, seen = {}, {}
+  if not S or not plan then return out end
+  local function add(list)
+    for _, st in ipairs(list or {}) do
+      local key = tostring(st.bag) .. ":" .. tostring(st.slot)
+      if st.id and st.bag and st.slot and not seen[key] and not st.locked then
+        seen[key] = true
+        out[#out + 1] = st
+      end
+    end
+  end
+  add((S.Surplus(plan)))
+  add(S.AllAHStacks(plan))
+  if VP.Earn and VP.Earn.On() then add(VP.Earn.SaleStacks(plan, {})) end
+  if VP.Enchant and VP.Enchant.ScrollStacks then add(SR.Filter(VP.Enchant.ScrollStacks(), true)) end
+  return out
+end
+
+-- Saleable surplus to vendor after the user's explicit choice.
+function SR.IlliquidVendorStacks(plan)
+  local out = {}
+  local any = false
+  for _, d in ipairs(SR.IlliquidDecisions()) do
+    if d.decision == "vendor" then any = true; break end
+  end
+  if not any or not plan then return out end
+  local S = VP.Sell
+  local candidates = {}
+  local seen = {}
+  local function add(list)
+    for _, st in ipairs(list or {}) do
+      if st.id and SR.IlliquidBlock(st.id) == "vendor" and st.bag and st.slot and not st.locked then
+        local key = tostring(st.bag) .. ":" .. tostring(st.slot)
+        if not seen[key] then
+          seen[key] = true
+          candidates[#candidates + 1] = st
+        end
+      end
+    end
+  end
+  local ah, vend = S.Surplus(plan)
+  add(ah); add(vend)
+  if VP.professions.jc and plan.prof ~= VP.professions.jc and VP.Planner.GetSkill(VP.professions.jc) then
+    local ja, jv = S.Surplus(VP.Planner.Build("jc"))
+    add(ja); add(jv)
+  end
+  add(S.AllAHStacks(plan))
+  if VP.Earn then
+    if VP.professions.jc then
+      local extra = {}
+      for _, st in ipairs(VP.Earn.CutStacks(VP.professions.jc)) do
+        if SR.IlliquidBlock(st.id) == "vendor" and not S.JCRouteNeeds(st.id, plan.prof == VP.professions.jc and plan or nil) then
+          extra[#extra + 1] = st
+        end
+      end
+      for _, st in ipairs(VP.Earn.EnchantingStacks()) do
+        if SR.IlliquidBlock(st.id) == "vendor" then
+          local need = plan.enchMode and plan.need and tonumber(plan.need[st.id]) or 0
+          if need <= 0 then extra[#extra + 1] = st end
+        end
+      end
+      add(SR.Filter(extra, true))
+    end
+    if VP.Earn.RawPlan and VP.Earn.On() then
+      local rp = VP.Earn.RawPlan(plan)
+      add(SR.Filter(rp.vendor, true)); add(SR.Filter(rp.sales, true))
+    end
+  end
+  if VP.Enchant and VP.Enchant.ScrollStacks then add(SR.Filter(VP.Enchant.ScrollStacks(), true)) end
+  local prot = S.Protected(plan.prof)
+  for _, st in ipairs(candidates) do
+    if not prot[st.id] and not SR.Kept(st.id) and SR.HasVendorPrice(st.id) then out[#out + 1] = st end
+  end
+  return out
 end

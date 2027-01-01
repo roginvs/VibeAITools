@@ -34,7 +34,8 @@ end
 function RP.Candidates(prof)
   local out = {}
   for _, lot in ipairs(RP.OwnLots()) do
-    local c = VP.Auction.CachedSellScan and VP.Auction.CachedSellScan(lot.id)
+    local illiquid = VP.SellRules and VP.SellRules.IlliquidBlock and VP.SellRules.IlliquidBlock(lot.id)
+    local c = not illiquid and VP.Auction.CachedSellScan and VP.Auction.CachedSellScan(lot.id)
     local lowest = c and c.lowestUnit
     if lowest and lowest > 0 and lowest < lot.unit - 0.0001 then
       local st = { id = lot.id, count = lot.count, vendor = vendorPrice(lot.id) }
@@ -53,6 +54,11 @@ end
 
 function RP.Decide(plan)
   if not VP.Auction.IsOpen() then return nil end
+  if RP.pending and VP.SellRules and VP.SellRules.IlliquidBlock then
+    local st = VP.SellRules.IlliquidBlock(RP.pending.id)
+    if st == "vendor" or st == "hold" then RP.pending = nil
+    elseif st == "ask" then return nil end
+  end
   if RP.pending then
     local p = RP.pending
     local text = "ЛКМ: выставить заново " .. tostring(p.name) .. " x" .. p.count .. " по " .. VP.Money(p.newUnit) .. "/шт"
@@ -74,6 +80,12 @@ function RP.Perform(d)
   if not VP.IsActive() then return "Дождись окончания боя." end
   if not VP.Auction.IsOpen() then return "Открой аукцион." end
   if d.click == "repost" then
+    local first = d.repostList and d.repostList[1]
+    local blocked = first and VP.SellRules and VP.SellRules.IlliquidBlock and VP.SellRules.IlliquidBlock(first.id)
+    if blocked then
+      RP.armed = nil
+      return VP.SellRules.IlliquidText(first.id)
+    end
     if not RP.armed then
       RP.armed = true
       return "Подтверди перевыставление: нажми ЛКМ ещё раз. Залог снятых лотов не возвращается."
@@ -100,6 +112,11 @@ function RP.PlacePending()
   if not p then return nil end
   local necklaceBlock = VP.Auction and VP.Auction.NecklaceSaleBlock and VP.Auction.NecklaceSaleBlock(p.id, p.count)
   if necklaceBlock then RP.pending = nil; return necklaceBlock end
+  local blocked = VP.SellRules and VP.SellRules.IlliquidBlock and VP.SellRules.IlliquidBlock(p.id)
+  if blocked then
+    if blocked ~= "ask" then RP.pending = nil end
+    return VP.SellRules.IlliquidText(p.id)
+  end
   local found
   VP.Inventory.EachSlot(function(bag, slot, id, count, locked)
     if not found and id == p.id and (tonumber(count) or 0) == p.count and not (locked and locked ~= 0) then found = { bag = bag, slot = slot } end
@@ -115,6 +132,7 @@ function RP.PlacePending()
   end
   local total = math.floor(p.newUnit * p.count)
   local bid = math.floor(total * 0.95)
+  if VP.Earn and VP.Earn.TrackPosted then VP.Earn.TrackPosted(p.id) end
   StartAuction(bid, total, 2, p.count, 1)
   RP.pending = nil
   return "Выставлено заново: " .. tostring(p.name) .. " x" .. p.count .. " по " .. VP.Money(p.newUnit) .. "/шт."

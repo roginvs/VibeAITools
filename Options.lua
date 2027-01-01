@@ -1031,6 +1031,7 @@ function UI.LayoutOptions(f)
   for _, w in ipairs(f.sellCells or {}) do w:Hide() end
   for _, w in ipairs(f.summaryLines or {}) do w:Hide() end
   for _, w in ipairs(f.extraTexts or {}) do w:Hide() end
+  for _, row in ipairs(f.illiquidRows or {}) do row:Hide() end
   for _, w in pairs(f.dailyChecks or {}) do w:Hide() end
   for _, w in pairs(f.dailyLabels or {}) do w:Hide() end
   for _, w in pairs(f.cookDailyChecks or {}) do w:Hide() end
@@ -1353,6 +1354,33 @@ function UI.LayoutOptions(f)
       for c, spec in ipairs(UI.SELL_COLS) do head[c] = "|cffffd100" .. spec.title .. "|r" end
       row(head)
       for _, r in ipairs(rows) do row(r) end
+    end
+
+    if VP.SellRules and VP.SellRules.IlliquidDecisions then
+      local decided = VP.SellRules.IlliquidDecisions()
+      if #decided > 0 then
+        extra("Неликвид (общий список для персонажей этого мира):")
+        f.illiquidRows = f.illiquidRows or {}
+        for i, dec in ipairs(decided) do
+          local b = f.illiquidRows[i]
+          if not b then
+            b = CreateFrame("Button", nil, box, "UIPanelButtonTemplate")
+            b:SetScript("OnClick", function(self)
+              if not VP.IsActive() then return end
+              if self.itemID then VP.SellRules.DecideIlliquid(self.itemID, "undo") end
+              UI.LayoutOptions(f)
+            end)
+            f.illiquidRows[i] = b
+          end
+          b.itemID = dec.id
+          local category = dec.decision == "vendor" and "продавать торговцу" or "не выставлять"
+          b:SetText(VP.Clean(dec.name .. " (" .. category .. ") - вернуть на аукцион"))
+          gap()
+          UI.Place(b, box, 0, y, math.min(W, 560), 22)
+          b:Show()
+          y = y + 22
+        end
+      end
     end
 
     section("Почта в пути")

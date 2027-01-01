@@ -380,6 +380,13 @@ end
 
 function UI.Instruction(d, plan)
   local t = instruction(d, plan)
+  if d and (d.illiquidVendor or d.rawCut) and not UI.PausedInstruction() and not (UI.BusyStatus and UI.BusyStatus(d)) then
+    t = tostring(d.label or d.todo or t)
+  end
+  if d and d.illiquidAsk and VP.SellRules and type(t) == "string" and not UI.PausedInstruction() then
+    local q = VP.SellRules.IlliquidText(d.illiquidAsk)
+    if not t:find(q, 1, true) then t = q .. ". Выбери действие в окне рядом с VibeProf.\n" .. t end
+  end
   local hint = d and d.optionalEmblem and d.optionalEmblem.emblemHint and d.optionalEmblem.label
   if hint and type(t) == "string" and plan and not (UI.BusyStatus and UI.BusyStatus(d)) and not UI.PausedInstruction()
       and not t:find(hint, 1, true) then
