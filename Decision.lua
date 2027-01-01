@@ -2020,6 +2020,17 @@ function VP.RefreshBody()
       local sd = VP.Account.SendDecision()
       if sd and ed.click == "window" then sd.ench = true; ed = sd end
     end
+    -- 0.13.29: open mailbox with letters: take mail first, before any enchanting step.
+    local M = VP.Mail
+    if ed and M and M.IsOpen and M.IsOpen() and ed.click ~= "mail" then
+      local n, hidden = 0, 0
+      if M.OpenAllCount then n, hidden = M.OpenAllCount() end
+      local running = M.OpenAllRunning and M.OpenAllRunning()
+      if running or M.autoTake or (tonumber(n) or 0) + (tonumber(hidden) or 0) > 0 then
+        local md = UI.MailDecision(ed, ep)
+        if md and md.click == "mail" then md.ench = true; ed = md end
+      end
+    end
     ep.tasks = { required = {}, later = {}, optional = {} }
     if ed and VP.Daily and VP.Daily.Enabled() and VP.Planner.GetSkill(VP.professions.jc) then
       local active = VP.Daily.ActiveQuest()
