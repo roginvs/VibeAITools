@@ -1846,6 +1846,9 @@ function VP.RefreshBody()
   end
   local otherMode = (VP.Enchant and VP.Enchant.On()) or (VP.Earn and VP.Earn.On())
   local dailyNeed = VP.Daily and VP.Daily.Need and VP.Auction.itemID and VP.Daily.Need(VP.Auction.itemID) or 0
+  if dailyNeed <= 0 and VP.Necklace and VP.Necklace.ShopNeed and VP.Auction.itemID then
+    dailyNeed = VP.Necklace.ShopNeed(VP.Auction.itemID) or 0
+  end
   if not otherMode and dailyNeed <= 0 and not buy and VP.Auction.IsOpen() and (plan.current or plan.state == "done") then
     local A = VP.Auction
     local fallbackDesign = false
@@ -2105,6 +2108,10 @@ function VP.RefreshBody()
   end
   d = UI.ApplyPendingScannedPost(d, plan)
   d = UI.FinishSales(d, plan)
+  -- 0.13.3: only when the auction house has nothing else to do.
+  if VP.Necklace and VP.Necklace.ApplyShop and not (VP.Start and VP.Start.On()) then
+    d = VP.Necklace.ApplyShop(d, plan, (VP.Earn and VP.Earn.On()) and beforeDaily or nil)
+  end
   plan.tasks = VP.Planner.Tasks(plan, d)
   if plan.tasks and plan.tasks.optional then
     if d.optionalDaily then

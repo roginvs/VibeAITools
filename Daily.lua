@@ -668,6 +668,523 @@ function DL.Perform(d)
   end
   return nil
 end
+-- 0.13.3: at jewelcrafting 450, idle AH visits offer discounted necklace repairs.
+do
+N.eye = 42225 -- Око дракона: one Dalaran Jewelcrafter's Token buys one
+N.BUY_MAX = 5
+local shop
+local function state()
+  local A = VP.Auction
+  if not shop or shop.visit ~= A.visit then
+    shop = { visit = A.visit, scans = {}, boughtN = 0, boughtG = 0, maxN = 0, maxG = 0 }
+  end
+  return shop
+end
+local function jc() return VP.professions.jc end
+local function eligible()
+  if not N.Enabled() or not VP.IsActive() or not VP.Auction.IsOpen() then return false end
+  local learned, skill = VP.Planner.GetSkill(jc())
+  return learned and (skill or 0) >= 450 or false
+end
+local function tokenValue()
+  local p = tonumber(VP.Planner.Price(jc(), N.eye))
+  if (not p or p <= 0) then p = tonumber(VP.Auction.ScanMarket(N.eye)) end
+  if p and p > 0 then return p end
+end
+local function incoming(id)
+  local M = VP.Mail
+  local total = 0
+  if M then
+    total = n(M.InboxCounts(), id) + n(M.TransitPending(), id)
+  end
+  for _, p in ipairs(db().mailPending or {}) do
+    if p.id == id then total = total + (tonumber(p.count) or 0) end
+  end
+  return total
+end
+local function ownedAll(plan, id)
+  return n(plan.bags, id) + n(plan.bank, id) + incoming(id)
+end
+local function gold()
+  return tonumber(VP.Safe(GetMoney)) or 0
+end
+local function nameOf(id) return id == N.damaged and N.damagedName or N.gemName end
+local function make(click, text, extra)
+  local d = extra or {}
+  d.click, d.label, d.todo, d.instruction = click, text, text, text
+  d.necklaceShop = true
+  return d
+end
+local function mailText(count)
+  return "Иди к почтовому ящику: забери " .. N.damagedName .. " x" .. count .. " и "
+    .. N.gemName .. ", затем используй «" .. N.damagedName .. "» из сумок и сдай «" .. N.name
+    .. "». Куда идти: " .. DL.PREREQ_WHERE
+end
+
+local function capture(s)
+  local A = VP.Auction
+  local id = A.itemID
+  if id ~= N.damaged and id ~= N.gem then return end
+  if s.scanID ~= id then return end
+  if A.waiting or A.queued then return end
+  if A.resultsReady then
+    A.CollectResults(jc(), math.max(1, s.remaining or N.BUY_MAX))
+    if A.waiting or A.queued or A.resultsReady then return end
+  end
+  if A.IsUnavailable(id) then
+    s.scans[id] = {}
+  elseif A.results then
+    local copy = {}
+    for _, lot in ipairs(A.results) do copy[#copy + 1] = lot end
+    s.scans[id] = copy
+  end
+end
+
+local function sorted(list)
+  local out = {}
+  for _, l in ipairs(list or {}) do out[#out + 1] = l end
+  table.sort(out, function(a, b)
+    local ua, ub = a.buyout / a.count, b.buyout / b.count
+    if ua ~= ub then return ua < ub end
+    return a.count < b.count
+  end)
+  return out
+end
+
+local function minLot(list, limit)
+  local best
+  for _, l in ipairs(list or {}) do
+    if l.count > 0 and l.count <= limit and l.buyout > 0 then
+      local u = l.buyout / l.count
+      if not best or u < best then best = u end
+    end
+  end
+  return best
+end
+
+-- Price estimate and whether a live scan exists.
+local function estimate(s, id, limit)
+  if s.scans[id] then return minLot(s.scans[id], limit), true end
+  local p = tonumber(VP.Planner.Price(jc(), id))
+  if p and p > 0 then return p, false end
+  return nil, false
+end
+
+local function spareGems(plan)
+  return math.max(0, ownedAll(plan, N.gem) - otherGems(plan))
+end
+
+-- Validate one actual lot against the token value, the visit cap and gold.
+function N.ShopLotOK(id, lot)
+  if not lot or not eligible() then return false end
+  local s = state()
+  local plan = VP.plan
+  local value = tokenValue()
+  if not plan or not value then return false end
+  local c, b = tonumber(lot.count) or 0, tonumber(lot.buyout) or 0
+  if c <= 0 or b <= 0 then return false end
+  local unit = b / c
+  local spare = spareGems(plan)
+  if id == N.damaged then
+    local limit = N.BUY_MAX - s.boughtN
+    if s.goal and s.boughtN > 0 then limit = math.min(limit, s.goal - s.boughtN) end
+    if c > limit then return false end
+    local haveAfter = s.boughtN + c
+    local missing = math.max(0, haveAfter - spare)
+    local gp, live = estimate(s, N.gem, math.max(1, missing))
+    if gp and s.maxG > gp then gp = s.maxG end
+    if missing > 0 and not gp then
+      -- An actual purchase waits until the chalcedony price is known.
+      return false
+    end
+    if b + math.ceil((gp or 0) * missing) > gold() then return false end
+    return unit + (gp or 0) < value
+  elseif id == N.gem then
+    local missing = math.max(0, s.boughtN - spare)
+    if c > missing then return false end
+    local np = s.maxN
+    if np <= 0 then return false end
+    return b <= gold() and unit + np < value
+  end
+  return false
+end
+
+function N.ShopNeed(id)
+  if not shop or shop.visit ~= VP.Auction.visit then return nil end
+  local s = shop
+  if not eligible() or s.finished then return nil end
+  if s.control == id then return s.remaining end
+  local A = VP.Auction
+  if s.scanID == id and s.current == id and (A.waiting or A.queued or A.resultsReady) then
+    return s.remaining
+  end
+  if A.safetyRequest and A.safetyRequest.itemID == id and s.confirmID == id then
+    return s.remaining
+  end
+  if A.safetyApproval and A.safetyApproval.itemID == id and s.confirmID == id then
+    return s.remaining
+  end
+end
+
+function N.FilterShopLots(id, lots)
+  local out = {}
+  for _, lot in ipairs(lots or {}) do
+    if N.ShopLotOK(id, lot) then out[#out + 1] = lot end
+  end
+  return out
+end
+
+function N.StopShop(reason)
+  local s = state()
+  s.stopReason = reason
+  s.halt = true
+end
+
+function N.RecordShopBuy(id, lot)
+  local s = state()
+  if id == N.damaged then
+    if s.boughtN == 0 then s.goal = s.planned or lot.count end
+    s.boughtN = s.boughtN + lot.count
+    s.maxN = math.max(s.maxN, lot.buyout / lot.count)
+  elseif id == N.gem then
+    s.boughtG = s.boughtG + lot.count
+    s.maxG = math.max(s.maxG, lot.buyout / lot.count)
+  end
+  local list = s.scans[id] or {}
+  for i, l in ipairs(list) do
+    if l == lot or (l.page == lot.page and l.index == lot.index and l.count == lot.count and l.buyout == lot.buyout) then
+      table.remove(list, i)
+      break
+    end
+  end
+  -- Remember the confirmed/pending purchase so a failure stops this visit's offers.
+  local pending = db().mailPending or {}
+  s.lastPending = pending[#pending]
+end
+
+function N.ShopFailed(p)
+  if shop and p and shop.lastPending == p then
+    shop.halt = true
+    shop.stopReason = "Покупка не прошла"
+    if p.id == N.damaged then
+      shop.boughtN = math.max(0, shop.boughtN - (tonumber(p.count) or 0))
+    elseif p.id == N.gem then
+      shop.gemFailed = true
+      shop.boughtG = math.max(0, shop.boughtG - (tonumber(p.count) or 0))
+    end
+  end
+end
+
+local function idle(d, plan)
+  if not d then return false end
+  if d.click ~= "window" then return false end
+  if d.openJC or d.plannedBuy or d.buy or d.space or d.useDesign or d.illiquidVendor
+      or d.mailItems or d.noGold or d.necklace or d.depositBlocked or d.verifyRecipe
+      or d.designRecipe or d.activeDaily and not d.dailySkipped then
+    return false
+  end
+  for _, o in ipairs({ d.optionalDaily or false, d.optionalCookDaily or false }) do
+    if o and o.click and o.click ~= "window" then return false end
+  end
+  if d.done or d.dailyReminder or d.dailySkipped then return true end
+  if plan.state == "done" and not (VP.Earn and VP.Earn.On()) then return true end
+  -- After buying necklaces, earlier daily reminders may be replaced by our own guidance.
+  return false
+end
+
+local function finishMessage(s, plan, original)
+  if s.boughtN > 0 then
+    local text = mailText(s.boughtN)
+    local missing = math.max(0, s.boughtN - spareGems(plan))
+    if missing > 0 then
+      text = (s.stopReason and (s.stopReason .. ". ") or "")
+        .. "«" .. N.name .. "»: не хватает " .. N.gemName .. " x" .. missing
+        .. ". Забери купленное с почты позже; " .. N.gemName .. " купи у аукционера, только если ожерелье вместе с камнем дешевле предмета «Око дракона»"
+    end
+    return make("window", text)
+  end
+  return original
+end
+
+local function searchDecision(s, id, count)
+  s.current, s.remaining = id, count
+  local text = "ЛКМ: найти на аукционе " .. nameOf(id) .. " x" .. count .. " для задания «" .. N.name .. "»"
+  return make("search", text, { buy = { id = id, count = count } })
+end
+
+local function nextAction(s, plan, d)
+  local A = VP.Auction
+  local value = tokenValue()
+  if not value then
+    s.finished = true
+    return finishMessage(s, plan, d)
+  end
+  if A.waiting or A.queued or A.resultsReady then
+    if s.scanID and A.itemID == s.scanID then
+      s.current = s.scanID
+      return make("wait", "Ищу " .. nameOf(s.scanID) .. " на аукционе")
+    end
+    return d
+  end
+  if A.safetyRequest then return d end
+  if VP.Mail and VP.Mail.HasPending() then
+    if s.boughtN > 0 then return make("wait", "Жду подтверждения покупки для задания «" .. N.name .. "»") end
+    return d
+  end
+  if s.halt then
+    -- Failed necklace purchase before anything was bought: end for this visit.
+    if s.boughtN == 0 then
+      s.finished = true
+      return finishMessage(s, plan, d)
+    end
+  end
+
+  local spare = spareGems(plan)
+
+  local function buyDecision(id, count, lot)
+    s.current, s.remaining = id, count
+    if A.itemID ~= id or not A.results or #A.results == 0 then
+      return searchDecision(s, id, count)
+    end
+    local gp = 0
+    if id == N.damaged then gp = estimate(s, N.gem, N.BUY_MAX) or 0 else gp = s.maxN end
+    local text = "ЛКМ: купить " .. nameOf(id) .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
+      .. " для задания «" .. N.name .. "». Пара с "
+      .. (id == N.damaged and (N.gemName) or N.damagedName) .. " ~" .. VP.Money(lot.buyout / lot.count + gp)
+      .. ", Око дракона: " .. VP.Money(value)
+    return make("buy", text, { buy = { id = id, count = count } })
+  end
+
+  -- Stage 1 and 2: check both items before spending any gold.
+  if s.boughtN == 0 then
+    local np = estimate(s, N.damaged, N.BUY_MAX)
+    local gp = estimate(s, N.gem, N.BUY_MAX)
+    local gemCost = spare > 0 and (gp or 0) or gp
+    if np and gemCost and np + gemCost >= value then return d end
+    if np and np >= value then return d end
+    if np and np + (spare > 0 and 0 or (gp or 0)) > gold() then return d end
+
+    if not s.scans[N.damaged] then
+      return searchDecision(s, N.damaged, N.BUY_MAX)
+    end
+    if #s.scans[N.damaged] == 0 then s.finished = true; return d end
+  end
+
+  local function necklacePlan()
+    local lots = sorted(s.scans[N.damaged])
+    local limit = N.BUY_MAX - s.boughtN
+    if s.boughtN > 0 and s.goal then limit = math.min(limit, s.goal - s.boughtN) end
+    local count, cost, first = 0, 0, nil
+    local gp = estimate(s, N.gem, N.BUY_MAX)
+    if gp and s.maxG > gp then gp = s.maxG end
+    for _, l in ipairs(lots) do
+      local c = l.count
+      if c > 0 and count + c <= limit then
+        local totalN = s.boughtN + count + c
+        local missing = math.max(0, totalN - spare)
+        local u = l.buyout / c
+        if u + (gp or 0) < value and cost + l.buyout + math.ceil((gp or 0) * missing) <= gold() then
+          -- With a live chalcedony scan, make sure suitable small lots exist.
+          local covered = true
+          if missing > 0 and s.scans[N.gem] then
+            local got, paid = 0, 0
+            for _, g in ipairs(sorted(s.scans[N.gem])) do
+              if got + g.count <= missing and g.buyout / g.count + math.max(u, s.maxN) < value then
+                got = got + g.count
+                paid = paid + g.buyout
+              end
+            end
+            -- Exact matching is preferred, but uncovered necklaces cannot exceed available gems.
+            covered = got >= missing and cost + l.buyout + paid <= gold()
+          end
+          if covered then
+            first = first or l
+            count = count + c
+            cost = cost + l.buyout
+          end
+        end
+      end
+    end
+    return first, count
+  end
+
+  if s.boughtN == 0 then
+    -- Estimate without filtering by chalcedony availability to decide whether to scan it.
+    local possible = 0
+    for _, l in ipairs(sorted(s.scans[N.damaged])) do
+      if l.count > 0 and possible + l.count <= N.BUY_MAX and l.buyout / l.count < value and l.buyout <= gold() then
+        possible = possible + l.count
+      end
+    end
+    if possible == 0 then s.finished = true; return d end
+    if not s.scans[N.gem] and (spare < possible) then
+      local gp = estimate(s, N.gem, N.BUY_MAX)
+      local np = estimate(s, N.damaged, N.BUY_MAX)
+      if gp and np and gp + np >= value and spare == 0 then s.finished = true; return d end
+      -- If some chalcedony is already owned, it may cover the first necklaces.
+      -- Still check the live chalcedony price when more would be bought.
+      return searchDecision(s, N.gem, math.max(1, possible - spare))
+    end
+  end
+
+  if not s.halt and not s.necklacesDone then
+    local first, count = necklacePlan()
+    if first and count > 0 then
+      if s.boughtN == 0 then s.planned = count end
+      return buyDecision(N.damaged, count, first)
+    end
+    s.necklacesDone = true
+  end
+
+  if s.boughtN == 0 then
+    s.finished = true
+    return d
+  end
+
+  local missing = math.max(0, s.boughtN - spareGems(plan))
+  if missing <= 0 then
+    s.finished = true
+    return finishMessage(s, plan, d)
+  end
+  if s.halt and s.gemFailed then
+    s.finished = true
+    return finishMessage(s, plan, d)
+  end
+  s.halt = false
+
+  if not s.scans[N.gem] then
+    return searchDecision(s, N.gem, missing)
+  end
+  local valid
+  if A.itemID == N.gem and A.results then
+    valid = sorted(N.FilterShopLots(N.gem, A.results))
+  else
+    valid = sorted(N.FilterShopLots(N.gem, s.scans[N.gem]))
+  end
+  if #valid == 0 then
+    s.finished = true
+    s.stopReason = "На аукционе нет подходящего лота: " .. N.gemName
+    return finishMessage(s, plan, d)
+  end
+  return buyDecision(N.gem, missing, valid[1])
+end
+
+function N.ApplyShop(d, plan, underlying)
+  if not plan or not d then return d end
+  local A = VP.Auction
+
+  -- Outside the AH: guide the player to collect purchased necklaces from the mailbox.
+  if not A.IsOpen() then
+    if shop then shop.control = nil end
+    if not N.Enabled() or not VP.IsActive() then return d end
+    local mails = incoming(N.damaged)
+    if mails > 0 and n(plan.bags, N.damaged) == 0
+        and not (VP.Mail and VP.Mail.IsOpen()) and idle(d, plan) then
+      return make("window", mailText(mails))
+    end
+    return d
+  end
+
+  local s = state()
+  s.control = nil
+  if not eligible() then
+    s.offered, s.scanID, s.current = nil, nil, nil
+    return d
+  end
+
+  if s.scanID then capture(s) end
+
+  local continuingPurchase = s.boughtN > 0
+  local canUse = idle(d, plan)
+  if canUse and underlying and underlying ~= d and not idle(underlying, plan) then
+    -- A daily reminder must not hide other work that the auction house still has.
+    canUse = false
+  end
+
+  -- Existing necklace guidance may tell the player to take a mailed necklace.
+  if continuingPurchase and not canUse and d.necklace and d.click == "window"
+      and n(plan.bags, N.damaged) == 0 and not d.dailyTurnIn then
+    canUse = true
+  end
+  if continuingPurchase and not canUse and d.daily and d.activeDaily and d.necklace
+      and (d.click == "search" or d.click == "buy" or d.click == "unavailable")
+      and n(plan.bags, N.damaged) == 0 then
+    canUse = true
+  end
+
+  -- Waiting for our own search or purchase.
+  if not canUse and s.offered and d.click == "wait" and not d.waitPost and not d.waitSell
+      and (s.scanID or continuingPurchase) then
+    canUse = true
+  end
+
+  if not canUse then return d end
+
+  if s.finished then
+    if continuingPurchase then return finishMessage(s, plan, d) end
+    return d
+  end
+
+  if not continuingPurchase then
+    if not tokenValue() then return d end
+    if ownedAll(plan, N.damaged) > 0 or n(plan.bags, N.product) > 0 or incoming(N.product) > 0 then return d end
+    if N.ActiveQuest() then return d end
+  end
+
+  s.offered = true
+  local out = nextAction(s, plan, d)
+  if out and out.necklaceShop and (out.click == "search" or out.click == "buy") then
+    s.control = out.buy.id
+    s.current = out.buy.id
+    s.remaining = out.buy.count
+  elseif out and out.necklaceShop and out.click == "wait" and s.scanID then
+    s.control = s.scanID
+  end
+  if out and out.necklaceShop then
+    out.nextActions = {}
+  end
+  return out
+end
+
+function N.PerformShop(d)
+  local A = VP.Auction
+  if not eligible() or not d or not d.buy then
+    VP.Refresh()
+    return "Предложение больше не действует. Посмотри новую подсказку."
+  end
+  VP.Refresh()
+  local fresh = VP.decision
+  if not fresh or not fresh.necklaceShop or not fresh.buy or fresh.buy.id ~= d.buy.id or fresh.click ~= d.click then
+    return "Предложение изменилось. Посмотри новую подсказку и нажми ЛКМ ещё раз."
+  end
+  local s = state()
+  local id = fresh.buy.id
+  s.control, s.current, s.remaining = id, id, fresh.buy.count
+  s.confirmID = id
+  if fresh.click == "search" then
+    s.scanID = id
+    capture(s)
+    A.CheckTimeout()
+    A.Search(jc(), id)
+    VP.Refresh()
+    if s.scans[id] and not A.waiting and not A.queued then
+      return "Найдено: " .. nameOf(id) .. ". Посмотри новую подсказку."
+    end
+    return "Ищу " .. nameOf(id) .. " на аукционе"
+  end
+  s.scanID = id
+  local ok = A.Buy(jc(), fresh.buy.count)
+  VP.Refresh()
+  if ok then return A.status or ("Куплено: " .. nameOf(id) .. ". Письмо придёт на почту") end
+  return A.status or "Покупка не выполнена. Посмотри новую подсказку."
+end
+
+-- Reserve chalcedony for necklaces bought at the auction house and still in the mail.
+function N.IncomingNecklaces()
+  if not N.Enabled() then return 0 end
+  return incoming(N.damaged)
+end
+end
 end
 
 -- VibeProf 0.12.5: Dalaran cooking dailies (Alliance), earning mode.

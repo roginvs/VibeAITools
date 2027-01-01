@@ -985,6 +985,10 @@ A.visit = 1
 -- cached bank, mail, in-transit purchases and bids not yet confirmed.
 function A.RemainingNeed(prof, itemID)
   if not prof or not itemID then return 0 end
+  if VP.Necklace and VP.Necklace.ShopNeed then
+    local want = VP.Necklace.ShopNeed(itemID)
+    if want and want > 0 then return want end
+  end
   if VP.Enchant and VP.Enchant.On() and VP.plan and VP.plan.enchMode then
     local p = VP.plan
     local function c(t) return tonumber(t and t[itemID]) or 0 end
@@ -1161,6 +1165,17 @@ local function buyOne(prof, needed)
   needed = math.min(tonumber(needed) or freshNeed, freshNeed)
   A.safetyBlocked = nil
   A.needed = needed
+  local shop = VP.Necklace and VP.Necklace.ShopNeed and VP.Necklace.ShopNeed(A.itemID)
+  if shop and shop > 0 then
+    A.results = VP.Necklace.FilterShopLots(A.itemID, A.results)
+    if #A.results == 0 then
+      VP.Necklace.StopShop("Подходящие лоты закончились")
+      A.status = "Покупка отменена: нет подходящих лотов дешевле стоимости знака ювелира."
+      return false
+    end
+  else
+    shop = nil
+  end
   local guard = 0
   while A.results and #A.results > 0 and guard < 60 do
     guard = guard + 1
@@ -1230,6 +1245,12 @@ local function buyOne(prof, needed)
           A.purchaseAborted = true
           return false
         end
+        if VP.Necklace and VP.Necklace.ShopNeed and VP.Necklace.ShopNeed(A.itemID)
+            and not VP.Necklace.ShopLotOK(A.itemID, lot) then
+          VP.Necklace.StopShop("Цена или количество изменились")
+          A.status = "Покупка отменена: проверь цены на аукционе."
+          return false
+        end
         local nowCap, nowRef = A.Cap(prof, A.itemID)
         if nowCap and lot.buyout / lot.count > nowCap then
           A.status = "Цена лота выше потолка. Покупка отменена."
@@ -1262,6 +1283,10 @@ local function buyOne(prof, needed)
         A.purchaseSent = true
         local pending
         if VP.Mail then pending = VP.Mail.BeginPurchase(A.itemID, lot) end
+        if shop then
+          if pending then pending.necklaceShop = true end
+          VP.Necklace.RecordShopBuy(A.itemID, lot)
+        end
         if VP.Planner.BulkOn() and bulkPlan and VP.UI.BulkShopping(bulkPlan) then
           bulkState.spent = (bulkState.spent or 0) + lot.buyout
           if pending then pending.bulk = true end
@@ -1637,6 +1662,14 @@ function A.NecklaceSaleBlock(id, amount)
   if not N or not VP.plan then return nil end
   if id ~= N.gem and id ~= N.damaged and id ~= N.product then return nil end
   local s = N.Status(VP.plan)
+  local incoming = N.IncomingNecklaces and id == N.gem and N.IncomingNecklaces() or 0
+  if incoming > 0 then
+    local bags = tonumber(VP.plan.bags and VP.plan.bags[id]) or 0
+    local keep = incoming + (s and s.repairs or 0)
+    if bags - (tonumber(amount) or 0) < keep then
+      return "Не выставляю: предмет нужен для задания Починка ожерелья."
+    end
+  end
   if not s then return nil end
   if id ~= N.gem or (s.repairs > 0 and (tonumber(amount) or 0) > math.max(0, s.bags - s.repairs - s.other)) then
     return "Не выставляю: предмет нужен для задания Починка ожерелья."

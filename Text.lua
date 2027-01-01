@@ -379,6 +379,9 @@ local function instruction(d, plan)
 end
 
 function UI.Instruction(d, plan)
+  if d and d.necklaceShop and not UI.PausedInstruction() and not (UI.BusyStatus and UI.BusyStatus(d)) then
+    return d.label
+  end
   local t = instruction(d, plan)
   if d and (d.illiquidVendor or d.rawCut) and not UI.PausedInstruction() and not (UI.BusyStatus and UI.BusyStatus(d)) then
     t = tostring(d.label or d.todo or t)

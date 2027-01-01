@@ -4,6 +4,7 @@ local UI = VP.UI
 
 -- A stale launcher decision must not search for or buy an item that is already covered.
 local function staleSearch(d)
+  if d.necklaceShop then return false end
   if d.click ~= "search" and d.click ~= "buy" then return false end
   if VP.Enchant and VP.Enchant.On() then return false end
   if d.earn or d.daily or (VP.Earn and VP.Earn.On()) then
@@ -129,7 +130,7 @@ performAction = function(d)
       return
     end
   end
-  if d and (d.click == "buy" or d.click == "search") and VP.Earn and VP.Earn.On() and VP.plan and VP.Earn.Funds then
+  if d and not d.necklaceShop and (d.click == "buy" or d.click == "search") and VP.Earn and VP.Earn.On() and VP.plan and VP.Earn.Funds then
     local funds = VP.Earn.Funds(d, VP.plan)
     if funds then
       VP.Auction.StopScan()
@@ -165,6 +166,11 @@ performAction = function(d)
   if d.ench and d.click and d.click:sub(1, 4) == "ench" and VP.Enchant then
     msg = VP.Enchant.Perform(d)
     if msg then UI.ShowHint(msg) end
+    VP.RequestUpdate()
+    return
+  end
+  if d.necklaceShop then
+    UI.ShowHint(VP.Necklace.PerformShop(d))
     VP.RequestUpdate()
     return
   end

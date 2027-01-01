@@ -39,6 +39,7 @@ end
 local planItems = {}
 function M.IsPlanItem(prof, id)
   if not prof or not id then return false end
+  if id == 43299 and VP.professions and prof == VP.professions.jc then return true end
   local set = planItems[prof.key]
   if not set then
     set = {}
@@ -250,6 +251,7 @@ local function failPending(index, reason)
   local d = db()
   local p = table.remove(d.mailPending, index or 1)
   if not p then return end
+  if p.necklaceShop and VP.Necklace and VP.Necklace.ShopFailed then VP.Necklace.ShopFailed(p) end
   if VP.Debug then VP.Debug.Add("purchase failed: " .. tostring(p.name) .. " x" .. tostring(p.count)) end
   local A = VP.Auction
   if A then
