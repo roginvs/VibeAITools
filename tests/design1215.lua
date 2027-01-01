@@ -121,7 +121,7 @@ MOCK.money = 740000
 local d = refresh()
 check(contains(d.label, "Эскиз: сбалансированный страхолит"), "hint names best design: " .. desc(d))
 check(contains(d.label, "4 Даларанских знака ювелира") and contains(d.label, "Тимоти Джонса"), "hint names cost and vendor: " .. desc(d))
-check(contains(d.label, "больше"), "hint says cutting is better: " .. desc(d))
+check(contains(d.label, "прибыль ~"), "hint says cutting is better: " .. desc(d))
 check(tipHas("Эскиз: сбалансированный страхолит"), "tooltip has hint")
 
 -- A known cut: no hint.

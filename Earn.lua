@@ -123,7 +123,7 @@ end
 
 local function count(t, id) return tonumber(t and t[id]) or 0 end
 
--- Profit of one craft. owned = raw gems available for free (bags + bank + mail).
+-- Profit of one craft. Owned raw gems (bags + bank + mail) still cost their market value.
 -- Returns profit, cost, info.
 function E.CraftProfit(prof, cut, ownedGems, bagsGems)
   local sell = E.SellUnit(prof, cut.item)
@@ -131,21 +131,27 @@ function E.CraftProfit(prof, cut, ownedGems, bagsGems)
   local net = E.NetSale(cut.item, sell)
   local owned = (ownedGems or 0) > 0
   local gemPrice = E.BuyPrice(prof, cut.gem)
-  local cost
-  if owned then
-    cost = 0
-  elseif gemPrice then
-    cost = gemPrice
-  else
-    return nil
+  if not gemPrice then return nil end
+  local cost = gemPrice
+  return net - cost, cost, { sell = sell, net = net, gemPrice = gemPrice, owned = owned }
+end
+
+function E.OldPriceNote()
+  local scanned = tonumber(_G.AUCTIONATOR_LAST_SCAN_TIME)
+  if scanned and scanned > 0 and time and time() - scanned > 3 * 86400 then
+    local formatDate = _G.date or (os and os.date)
+    if formatDate then return " (цены старые: " .. formatDate("%d.%m.%Y", scanned) .. ")" end
   end
-  local profit = net - cost
-  -- Owned raw gem: cutting must beat selling the raw gem itself.
-  if owned and gemPrice then
-    local rawNet = E.NetSale(cut.gem, E.SellUnit(prof, cut.gem)) or (vendorPrice(cut.gem))
-    if net <= rawNet then profit = net - rawNet end
-  end
-  return profit, cost, { sell = sell, net = net, gemPrice = gemPrice, owned = owned }
+  return ""
+end
+
+function E.DesignPayback(cut, profit)
+  if cut.source ~= "token" or not tonumber(cut.tokens) or cut.tokens <= 0 or not profit or profit <= 0 then return "" end
+  local name = VP.Safe(GetItemInfo, 42225)
+  local value = type(name) == "string" and name ~= "" and VP.Prices.ByName(name) or nil
+  value = value or VP.Prices.ByName("Око дракона")
+  if not value then return "" end
+  return ", окупится за ~" .. math.ceil(cut.tokens * value / profit) .. " огранок"
 end
 
 function E.Profitable(profit, cost)
@@ -225,7 +231,7 @@ function E.Plan(plan)
         -- Buying is limited by nothing else; owned gems limit crafts from stock.
         known[#known + 1] = row
       end
-    elseif profit and E.Profitable(profit, cost) then
+    elseif profit and profit > 0 and E.Profitable(profit, cost) then
       designs[#designs + 1] = row
     end
   end
@@ -591,9 +597,9 @@ function E.TooltipLines(plan)
   else
     lines[#lines + 1] = "Выгодные огранки (прибыль за шт., план):"
     for i, row in ipairs(ep.planned) do
-      local src = row.info.owned and "камни свои" or ("камень ~" .. VP.Money(row.cost))
+      local src = (row.info.owned and "свой камень по цене АХ ~" or "камень ~") .. VP.Money(row.cost)
       lines[#lines + 1] = i .. ". " .. row.cut.name .. ": +" .. VP.Money(row.profit) .. ", сделать " .. row.qty
-        .. " (продажа ~" .. VP.Money(row.info.sell) .. ", " .. src .. ")"
+        .. " (продажа ~" .. VP.Money(row.info.sell) .. ", " .. src .. ")" .. E.OldPriceNote()
     end
   end
   local sales = plan.earnSales or {}
@@ -623,6 +629,7 @@ function E.TooltipLines(plan)
       end
       local skillNote = (plan.skill or 0) < c.req and (", нужен навык " .. c.req) or ""
       lines[#lines + 1] = i .. ". " .. dname .. " - " .. designWhere(c) .. skillNote .. ", прибыль ~" .. VP.Money(row.profit) .. " за шт."
+          .. E.DesignPayback(c, row.profit) .. E.OldPriceNote()
     end
   end
   local dh = E.DesignHint and E.DesignHint(plan)
@@ -1437,17 +1444,19 @@ function E.RawPlan(plan)
       local rawBlocked = SR and SR.IlliquidBlock and SR.IlliquidBlock(id)
       local cut = false
       if avail > 0 and best then
+        local market = E.BuyPrice(prof, id)
         if rawScore then
           cut = bestScore > rawScore
         else
           cut = bestNet > vprice
         end
+        if market and bestNet - market <= 0 then cut = false end
         -- The user decided to vendor or keep the raw gem itself: respect that decision.
         if rawBlocked == "vendor" or rawBlocked == "hold" then cut = false end
       end
       res.handled[id] = cut and "cut" or "sell"
       if avail > 0 and cut then
-        res.cuts[#res.cuts + 1] = { cut = best, qty = avail, profit = bestNet - (rawNet or 0), cost = 0,
+        res.cuts[#res.cuts + 1] = { cut = best, qty = avail, profit = bestNet - (E.BuyPrice(prof, id) or rawNet or 0), cost = E.BuyPrice(prof, id) or 0,
           info = { sell = E.SellUnit(prof, best.item), net = bestNet, owned = true }, gems = avail, rawOwned = true }
       elseif avail > 0 then
         local toVendor = false
@@ -1508,16 +1517,12 @@ function E.DesignHint(plan)
       for _, row in ipairs(ep.planned or {}) do if row.cut.gem == gid then present = true end end
     end
     if not knows and present and #cuts > 0 then
-      local rawNet = weightedSale(jc, gid)
-      local best, bestNet
+      local best, bestDiff
       for _, c in ipairs(cuts) do
         if c.design and c.source == "token" then
-          local net = weightedSale(jc, c.item)
-          if net and (not bestNet or net > bestNet) then best, bestNet = c, net end
+          local diff = E.CraftProfit(jc, c, count(bags, gid))
+          if diff and diff > 0 and (not bestDiff or diff > bestDiff) then best, bestDiff = c, diff end
         end
-      end
-      if not best then
-        for _, c in ipairs(cuts) do if c.design and c.source == "token" then best = c; break end end
       end
       if best then
         local dn = VP.Safe(GetItemInfo, best.design)
@@ -1525,11 +1530,8 @@ function E.DesignHint(plan)
         local t = "Можно купить «" .. dn .. "» за " .. tostring(best.tokens or 4) .. " "
           .. VP.Plural(best.tokens or 4, "Даларанский знак ювелира", "Даларанских знака ювелира", "Даларанских знаков ювелира")
           .. " у Тимоти Джонса (Даларан) или Инессеры (Шаттрат)"
-        if bestNet and rawNet then
-          local diff = bestNet - rawNet
-          if diff > 0 then t = t .. ": огранка " .. best.name .. " даст ~" .. VP.Money(diff) .. " больше за шт., чем сырой " .. E.ItemName(jc, gid)
-          else t = t .. ": сейчас огранка " .. best.name .. " не дороже сырого " .. E.ItemName(jc, gid) end
-        end
+        t = t .. ": огранка " .. best.name .. ", прибыль ~" .. VP.Money(bestDiff) .. " за шт. с учётом цены "
+          .. E.ItemName(jc, gid) .. E.DesignPayback(best, bestDiff) .. E.OldPriceNote()
         if (tonumber(skill) or 0) < (best.req or 0) then t = t .. " (нужен навык " .. best.req .. ")" end
         hints[#hints + 1] = t
       end
