@@ -8,7 +8,7 @@ VP.Earn = E
 
 E.MIN_PROFIT = 50000     -- 5 gold per craft
 E.MIN_MARGIN = 0.10      -- and 10% of the reagent cost
-E.DEFAULT_LIMIT = 3      -- crafts per cut
+E.DEFAULT_LIMIT = 10      -- crafts per cut
 E.TOP = 3                -- crafts planned at once
 
 -- Enchanting reagents (dusts, essences, shards, crystals). Names checked on ru.wowhead WotLK.

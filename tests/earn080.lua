@@ -20,7 +20,8 @@ local db = VP.InitDB()
 local K = "WoW Circle 3.3.5a x1_Alliance"
 
 eq(E.On(), false, "default mode is leveling")
-eq(E.Limit(), 3, "default limit is 3 per cut")
+eq(E.Limit(), 10, "default limit is 10 per cut")
+db.earnLimit = 3
 
 -- Prices: Око Зула 121з.., cuts.
 AUCTIONATOR_PRICE_DATABASE = { [K] = {

@@ -81,7 +81,7 @@ local defaults = {
   sellFirst = true, -- post all AH-destined surplus before buying or crafting
   auction48h = true, -- post auctions for 48h (otherwise 24h)
   workMode = "level",  -- "level" or "earn"
-  earnLimit = 3,      -- crafts per cut in earning mode
+  earnLimit = 10,     -- crafts per cut in earning mode
   sellPriceMode = "fast", -- "fast" sells quickly, "high" posts at lowest - 1c
   autoBags = true,  -- move profession items into the bag holding the profession tool
   autoBagsEvict = true, -- evict unrelated items from the tool bag when full
@@ -153,7 +153,8 @@ function VP.ValidateDB(d)
   end)
   section("earnLimit", function()
     local n = tonumber(d.earnLimit)
-    if not n then d.earnLimit = 3 else d.earnLimit = math.max(1, math.min(20, math.floor(n))) end
+    if not n then d.earnLimit = 10 else d.earnLimit = math.max(1, math.min(20, math.floor(n))) end
+    if not d.earnLimit10 then d.earnLimit10 = true; if d.earnLimit == 3 then d.earnLimit = 10 end end
   end)
   section("sellPriceMode", function()
     if d.sellPriceMode ~= "fast" and d.sellPriceMode ~= "high" then d.sellPriceMode = defaults.sellPriceMode end
