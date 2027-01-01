@@ -53,10 +53,13 @@ function UI.CreateButton()
   btn:RegisterForDrag("LeftButton")
 
   local icon = btn:CreateTexture(nil, "BACKGROUND")
-  icon:SetTexture("Interface\\Icons\\INV_Misc_Gem_02")
-  icon:SetSize(BUTTON_SIZE * 0.75, BUTTON_SIZE * 0.75)
+  icon:SetSize(BUTTON_SIZE * 0.72, BUTTON_SIZE * 0.72)
   icon:SetPoint("CENTER", btn, "CENTER", 0, 0)
-  icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  -- round icon so square corners don't stick out of the round border
+  if not (SetPortraitToTexture and pcall(SetPortraitToTexture, icon, "Interface\\Icons\\INV_Misc_Gem_02")) then
+    icon:SetTexture("Interface\\Icons\\INV_Misc_Gem_02")
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  end
 
   local border = btn:CreateTexture(nil, "OVERLAY")
   border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
