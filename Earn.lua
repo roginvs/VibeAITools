@@ -719,11 +719,15 @@ function E.RegisterStrategy(s)
 end
 
 -- All cuts from all strategies (gem cuts today).
+local allCutsCache
 function E.AllCuts()
+  -- 0.12.17: cached; the list is static after load.
+  if allCutsCache then return allCutsCache end
   local out = {}
   for _, s in ipairs(E.Strategies) do
     for _, c in ipairs(s.Cuts and s.Cuts() or {}) do out[#out + 1] = c end
   end
+  allCutsCache = out
   return out
 end
 

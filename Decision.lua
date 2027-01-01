@@ -1794,6 +1794,16 @@ end
 
 function VP.Refresh()
   if not VP.IsActive() then return end
+  -- 0.12.17: never re-enter a refresh that is still running (event storms).
+  if VP.refreshing then VP.refreshSkipped = (VP.refreshSkipped or 0) + 1; return end
+  VP.refreshing = true
+  local ok, err = pcall(VP.RefreshBody)
+  VP.refreshing = false
+  if not ok then error(err, 0) end
+end
+
+function VP.RefreshBody()
+  if not VP.IsActive() then return end
   VP.lastRefreshAt = GetTime and GetTime() or 0
   local db = VP.InitDB()
   local prof = VP.professions[db.prof] or VP.professions.jc

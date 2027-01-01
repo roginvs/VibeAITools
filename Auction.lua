@@ -473,6 +473,24 @@ function A.CheckPosting()
       A.singleOnly = A.singleOnly or {}
       A.singleOnly[p.id] = true
     end
+    if removed <= 0 then
+      -- 0.12.17: nothing left the bags: back off and explain.
+      local f = A.postFails[p.id] or { n = 0 }
+      f.n = f.n + 1
+      local now2 = GetTime and GetTime() or 0
+      f.until_ = now2 + math.min(60, 10 * f.n)
+      local dep = CalculateAuctionDeposit and tonumber((VP.Safe(CalculateAuctionDeposit, 2, p.stackSize or 1))) or nil
+      local money = GetMoney and GetMoney() or nil
+      local name = p.name or tostring(p.id)
+      if dep and money and dep > money then
+        f.reason = "Не выставилось " .. name .. ": на залог нужно " .. VP.Money(dep) .. ", есть " .. VP.Money(money) .. ". Добудь золото и попробуй снова."
+      else
+        f.reason = "Не выставилось " .. name .. " (предмет не ушёл из сумки). Подожди немного; если повторится, выстави его вручную на вкладке аукциона."
+      end
+      f.reason = f.reason .. " Повтор через " .. math.min(60, 10 * f.n) .. " с."
+      A.postFails[p.id] = f
+      log("post failed id=" .. tostring(p.id) .. " fails=" .. f.n .. " deposit=" .. tostring(dep) .. " money=" .. tostring(money))
+    end
     return nil
   end
   return p
@@ -1393,6 +1411,11 @@ VP.On("AUCTION_ITEM_LIST_UPDATE", function()
         and (lot.itemID == S.id or (lot.itemID == nil and lot.name == name)) then
       local unit = lot.buyout / lot.count
       if not lowest or unit < lowest then lowest = unit end
+      -- 0.12.17: remember how buyers see this item offered (lot sizes).
+      A.lotSizes = A.lotSizes or {}
+      local ls = A.lotSizes[S.id] or {}
+      A.lotSizes[S.id] = ls
+      ls[lot.count] = (ls[lot.count] or 0) + 1
     end
   end
   S.waiting = false
@@ -1621,6 +1644,55 @@ function A.NecklaceSaleBlock(id, amount)
   return nil
 end
 
+
+-- 0.12.17: lot size by how buyers buy the item.
+-- Observed AH lot sizes from sell scans (most common), otherwise category defaults:
+-- epic/rare gems and gear: 1; other gems 1; potions/flasks/elixirs 5;
+-- trade goods (dust, essence, ore, bars, herbs, cloth) 20 or full stack.
+local function itemQualityClass(id)
+  local _, _, q, _, _, class, sub = VP.Safe(GetItemInfo, id)
+  return tonumber(q), class, sub
+end
+
+function A.PreferredLotSize(id, maxStack)
+  maxStack = math.max(1, tonumber(maxStack) or 1)
+  local sizes = A.lotSizes and A.lotSizes[id]
+  if sizes then
+    local best, bestN = nil, 0
+    for size, n in pairs(sizes) do
+      size = tonumber(size)
+      if size and size >= 1 and (n > bestN or (n == bestN and best and size < best)) then best, bestN = size, n end
+    end
+    if best then return math.min(best, maxStack), "как чаще всего выставлено на аукционе (" .. bestN .. ")" end
+  end
+  local q, class, sub = itemQualityClass(id)
+  local gem = class == "Самоцветы" or class == "Gem"
+  if gem then
+    return 1, "самоцветы продаются поштучно"
+  end
+  if class == "Оружие" or class == "Weapon" or class == "Доспехи" or class == "Armor" then
+    return 1, "экипировка продаётся поштучно"
+  end
+  if q and q >= 3 then return 1, "редкий предмет продаётся поштучно" end
+  local isPotion = sub and (sub:find("Зель", 1, true) or sub:find("Настой", 1, true) or sub:find("Эликсир", 1, true)
+    or sub:find("Potion", 1, true) or sub:find("Flask", 1, true) or sub:find("Elixir", 1, true))
+  if isPotion then return math.min(5, maxStack), "зелья/настои обычно по 5" end
+  if class == "Хозяйственные товары" or class == "Trade Goods" or class == "Расходуемые" or class == "Consumable" then
+    return math.min(20, maxStack), "ходовые товары обычно пачками по 20"
+  end
+  return math.min(maxStack, 20), "по умолчанию"
+end
+
+-- Failed posts: back off instead of retrying the same post.
+A.postFails = A.postFails or {}
+function A.PostBlocked(id)
+  local f = A.postFails[id]
+  if not f then return nil end
+  local now = GetTime and GetTime() or 0
+  if now < (f.until_ or 0) then return f.reason end
+  return nil
+end
+
 function A.PostOne(prof, st)
   if not VP.IsActive() or not A.IsOpen() then return false, "Открой аукцион" end
   local necklaceBlock = st and A.NecklaceSaleBlock(st.id, st.sell or st.count)
@@ -1630,6 +1702,8 @@ function A.PostOne(prof, st)
     if A.pendingPost == st.id then A.pendingPost = nil end
     return false, VP.SellRules.IlliquidText(st.id)
   end
+  local blocked = st and A.PostBlocked(st.id)
+  if blocked then return false, blocked end
   if A.CheckPosting() then
     return false, "Выставляю " .. tostring(A.posting.stacks or 1) .. " лот(ов)"
   end
@@ -1790,6 +1864,26 @@ function A.PostOne(prof, st)
     stackSize = math.min(st.count, maxAllowed)
     numStacks = 1
   end
+  -- 0.12.17: choose lot size; never post one big stack of expensive items.
+  do
+    local want, why = A.PreferredLotSize(st.id, maxStack)
+    local fails = A.postFails[st.id]
+    if fails and (fails.n or 0) > 0 then want, why = 1, "прошлая попытка не удалась, выставляю поштучно" end
+    -- Liquidity: if this item keeps coming back unsold, shrink lots to singles.
+    if VP.SellRules and VP.SellRules.IlliquidBlock and VP.SellRules.IlliquidBlock(st.id) == "ask" then want = 1 end
+    want = math.max(1, math.min(want, available))
+    if want < stackSize or stackSize * numStacks > available then
+      stackSize = want
+    end
+    numStacks = math.max(1, math.floor(available / stackSize))
+    local q = itemQualityClass(st.id)
+    local maxLots = (q and q >= 3) and 5 or 10
+    if numStacks > maxLots then numStacks = maxLots end
+    A.lastLotChoice = { id = st.id, size = stackSize, lots = numStacks, why = why }
+    if VP.Debug then
+      VP.Debug.Add("размер лота " .. tostring(st.name) .. ": " .. stackSize .. " x " .. numStacks .. " лот(ов), " .. tostring(why))
+    end
+  end
   local buyout = unit * stackSize
   local bid = math.max(1, math.floor(buyout * 0.95))
   if bid > buyout then bid = buyout end
@@ -1822,7 +1916,7 @@ function A.PostOne(prof, st)
   -- 24 hours. WotLK 3.3.5 also accepts stack size and number of stacks.
   local postedCount = stackSize * numStacks
   local now = GetTime and GetTime() or 0
-  A.posting = { id = st.id, stacks = numStacks, at = now, before = inventoryBefore,
+  A.posting = { id = st.id, name = st.name, stackSize = stackSize, stacks = numStacks, at = now, before = inventoryBefore,
     expected = postedCount, removed = 0, progressAt = now }
   if VP.Earn and VP.Earn.TrackPosted then VP.Earn.TrackPosted(st.id) end
   StartAuction(bid, buyout, 2, stackSize, numStacks)
