@@ -1284,7 +1284,7 @@ function UI.UpdateIlliquid(id, more)
   end
   if not f then
     f = CreateFrame("Frame", "VibeAIToolsIlliquid", UIParent)
-    f:SetSize(420, 132)
+    f:SetSize(420, 146)
     f:SetFrameStrata("HIGH")
     f:SetClampedToScreen(true)
     f:EnableMouse(true)
@@ -1326,7 +1326,11 @@ function UI.UpdateIlliquid(id, more)
   end
   local text = VP.SellRules.IlliquidText(id)
   local vendor = VP.SellRules.HasVendorPrice(id)
-  text = text .. ".\n" .. (vendor and "Выставить ещё раз или продать торговцу?" or "Торговец его не купит. Выставить ещё раз или оставить в сумках?")
+  local okA, ah = pcall(VP.Prices.ByID, nil, id)
+  ah = okA and tonumber(ah) or nil
+  local vp = tonumber(VP.Sell.VendorPrice(id)) or 0
+  text = text .. ".\nАукцион: " .. (ah and ah > 0 and VP.Money(ah) or "нет данных") .. ", торговец: " .. (vp > 0 and VP.Money(vp) or "не купит") .. " (за штуку)"
+  text = text .. "\n" .. (vendor and "Выставить ещё раз или продать торговцу?" or "Торговец его не купит. Выставить ещё раз или оставить в сумках?")
   text = text .. "\nОстальные предметы можно выставлять как обычно."
   if more and more > 0 then text = text .. " Ещё таких предметов: " .. more .. "." end
   f.text:SetText(text)
