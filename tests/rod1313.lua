@@ -1,5 +1,5 @@
--- VibeAITools 0.13.13: the bag the user moved the rod / JC kit into becomes the profession bag;
--- key items are never moved by the sorter. enchcraft click does not pass the recipe colour to math.min.
+-- VibeAITools 0.13.14: the highest-tier runed rod defines the enchanting bag, like the JC kit.
+-- Lower rods follow it; key items are never moved by the sorter. enchcraft click does not pass the recipe colour to math.min.
 dofile("tests/mock.lua")
 local checks, fails = 0, 0
 local function check(cond, msg)
@@ -34,69 +34,80 @@ local function where(id)
   return table.concat(r, ",")
 end
 
--- Two rods: old Рунический медный жезл (6218) and Рунический серебряный жезл (6339) in bag 1, dust in bag 1.
+-- Lower rods are earlier in the scan than the highest rod.
 MOCK.bags = {
-  [0] = { slots = 6 },
-  [1] = { slots = 6, { id = 6218, count = 1 }, { id = 6339, count = 1 }, { id = 10940, count = 5 } },
-  [2] = { slots = 6 },
+  [0] = { slots = 6, { id = 6218, count = 1 }, { id = 10940, count = 5 } },
+  [1] = { slots = 6, { id = 11144, count = 1 } },
+  [2] = { slots = 6, { id = 6339, count = 1 } },
   [3] = { slots = 6 },
 }
+db.enchKeyBag = 0 -- leftover from 0.13.13 must be ignored
 local moves = B.Plan()
-check(#moves == 0, "baseline: everything already in rod bag 1, got " .. #moves)
-check(db.enchKeyBag == 1, "baseline ench bag 1, got " .. tostring(db.enchKeyBag))
-
--- User moves the copper rod to bag 2 (silver rod stays in bag 1).
-MOCK.bags[1][1] = nil
-MOCK.bags[2][1] = { id = 6218, count = 1 }
-moves = B.Plan()
-local rodMoved, dustTo2 = false, false
-for _, m in ipairs(moves) do
-  if m.id == 6218 or m.id == 6339 then rodMoved = true end
-  if m.id == 10940 and m.fromBag == 1 and m.toBag == 2 then dustTo2 = true end
-end
-check(not rodMoved, "sorter never moves a rod back")
-check(dustTo2, "dust follows the moved rod into bag 2")
-check(#moves == 1, "only dust moves, got " .. #moves)
-check(db.enchKeyBag == 2, "ench bag updated to 2, got " .. tostring(db.enchKeyBag))
-
--- Reload: saved choice survives while bag 2 still holds a rod.
-B.TrackKeys = nil
-moves = B.Plan()
-check(#moves == 1 and moves[1].toBag == 2, "plan stays toward bag 2")
-
--- User moves the silver rod from bag 1 to bag 0: bag 0 becomes the ench bag.
-MOCK.bags[1] = { slots = 6, { id = 10940, count = 5 } }
-MOCK.bags[0][1] = { id = 6339, count = 1 }
-MOCK.bags[2][2] = { id = 10940, count = 3 }
-moves = B.Plan()
+local ids = {}
 local bad = false
 for _, m in ipairs(moves) do
-  if m.id == 6218 or m.id == 6339 then bad = true end
-  if m.id == 10940 and m.toBag ~= 0 then bad = true end
+  ids[m.id] = true
+  if m.id == 6339 or m.toBag ~= 2 then bad = true end
 end
-check(not bad and #moves == 2 and db.enchKeyBag == 0, "second rod move: bag 0 is ench bag, rods untouched, got " .. #moves .. " key " .. tostring(db.enchKeyBag))
+check(not bad and #moves == 3 and ids[6218] and ids[10940] and ids[11144],
+  "lower and unruned rods and dust follow the highest rod into bag 2, got " .. #moves)
 
--- JC kit symmetric: two kits, user moves one to bag 3.
+-- User moves the highest rod to the backpack: everything follows.
+MOCK.bags = {
+  [0] = { slots = 6, { id = 6339, count = 1 } },
+  [1] = { slots = 6 },
+  [2] = { slots = 6, { id = 6218, count = 1 }, { id = 10940, count = 5 } },
+  [3] = { slots = 6, { id = 38682, count = 2 } },
+}
+moves = B.Plan()
+bad = false
+for _, m in ipairs(moves) do if m.id == 6339 or m.toBag ~= 0 then bad = true end end
+check(not bad and #moves == 3, "lower rod, dust and vellum follow moved highest rod to backpack, got " .. #moves)
+
+-- Ranking is by tier, not by item id; each higher rod takes over.
+local tiers = { 6218, 6339, 11130, 11145, 16207, 22461, 22462, 22463, 44451, 44452 }
+for i = 1, #tiers - 1 do
+  MOCK.bags = {
+    [0] = { slots = 6, { id = tiers[i], count = 1 } },
+    [1] = { slots = 6, { id = tiers[i + 1], count = 1 } },
+    [2] = { slots = 4 },
+    [3] = { slots = 4 },
+  }
+  local m = B.NextMove()
+  check(m and m.id == tiers[i] and m.fromBag == 0 and m.toBag == 1,
+    "rod " .. tiers[i] .. " follows higher rod " .. tiers[i + 1])
+end
+
+-- Full shared JC + enchanting bag: evict junk, never the key items.
+MOCK.bags = {
+  [0] = { slots = 4, { id = 10940, count = 5 } },
+  [1] = { slots = 3, { id = 20815, count = 1 }, { id = 6339, count = 1 }, { id = 99999, count = 1 } },
+  [2] = { slots = 4 },
+  [3] = { slots = 4 },
+}
+moves = B.Plan()
+check(#moves == 2 and moves[1].kind == "evict" and moves[1].id == 99999
+  and moves[2].id == 10940 and moves[2].toBag == 1, "shared full bag evicts junk and keeps both key items")
+MOCK.bags[1] = { slots = 2, { id = 20815, count = 1 }, { id = 6339, count = 1 } }
+moves = B.Plan()
+check(#moves == 0, "shared full bag never evicts key items, got " .. #moves)
+
+-- JC kit: its current bag defines the JC bag, and the sorter never moves it.
 db.tab = "jc"; db.workMode = "jc"
 MOCK.skills = { { name = "Ювелирное дело", rank = 150, max = 225 } }
 MOCK.bags = {
-  [0] = { slots = 6 },
-  [1] = { slots = 6, { id = 20815, count = 1 }, { id = 20815, count = 1 }, { id = 2840, count = 5 } },
-  [2] = { slots = 6 },
-  [3] = { slots = 6 },
+  [0] = { slots = 6, { id = 2840, count = 5 } },
+  [1] = { slots = 6 },
+  [2] = { slots = 6, { id = 6218, count = 1 }, { id = 10940, count = 2 } },
+  [3] = { slots = 6, { id = 20815, count = 1 } },
 }
--- fresh tracking state is not resettable; emulate by planning baseline then moving.
+db.jcKeyBag = 0
+local m = B.NextMove()
+check(m and m.id == 2840 and m.toBag == 3, "JC items follow the kit into bag 3")
+MOCK.bags[3][1] = nil
+MOCK.bags[1][1] = { id = 20815, count = 1 }
 moves = B.Plan()
-MOCK.bags[1][2] = nil
-MOCK.bags[3][1] = { id = 20815, count = 1 }
-moves = B.Plan()
-local kitMoved, copperTo3 = false, false
-for _, m in ipairs(moves) do
-  if m.id == 20815 then kitMoved = true end
-  if m.id == 2840 and m.toBag == 3 then copperTo3 = true end
-end
-check(not kitMoved, "sorter never moves the JC kit")
-check(copperTo3 and db.jcKeyBag == 3, "JC items follow the moved kit into bag 3, key " .. tostring(db.jcKeyBag))
+check(#moves == 1 and moves[1].id == 2840 and moves[1].toBag == 1, "JC items follow moved kit; kit stays put")
 
 -- enchcraft: FindSpell returns index, colour, avail.
 db.tab = "ench"; db.workMode = "ench"
