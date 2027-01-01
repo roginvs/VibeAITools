@@ -321,6 +321,12 @@ function UI.Instruction(d, plan)
   local busy = UI.BusyStatus and UI.BusyStatus(d)
   if busy then return busy end
   if not plan or not d or UI.PausedInstruction() then return UI._baseInstruction(d, plan) end
+  if d.noGold then
+    local t = "Главное: " .. tostring(d.label or d.todo or "")
+    if d.optionalEmblem then t = t .. "\nМожно заодно: " .. tostring(d.optionalEmblem.label or "") end
+    if d.optionalDaily then t = t .. "\nМожно заодно: " .. tostring(d.optionalDaily.dailyAction or d.optionalDaily.label or "") end
+    return t
+  end
   if d.activeDaily and d.dailyAction then
     local t = "Главное: ежедневка ювелира - " .. d.dailyAction .. "\n" .. d.dailyReagents
     if plan.tasks and plan.tasks.optional then
@@ -342,6 +348,8 @@ function UI.Instruction(d, plan)
   end
   if d.earn then
     local lines = { "Главное: " .. tostring(d.label or d.todo or "") }
+    if d.optionalEmblem then lines[#lines + 1] = "Можно заодно: " .. tostring(d.optionalEmblem.label or "") end
+    if d.optionalDaily then lines[#lines + 1] = "Можно заодно: " .. tostring(d.optionalDaily.dailyAction or d.optionalDaily.label or "") end
     return table.concat(lines, "\n")
   end
   local view = UI.TaskView(d, plan)

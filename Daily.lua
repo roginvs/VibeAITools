@@ -296,7 +296,7 @@ function DL.Decide(plan)
         end
         return finish({ click = kind == "buy" and "buy" or "search", buy = { id = g, count = 1 }, label = text })
       end
-      return finish({ click = "window", label = "Иди к аукционеру: купи " .. gname .. " x1 для ежедневки «" .. q.name .. "»" })
+      return finish({ click = "window", plannedBuy = { id = g, count = 1 }, label = "Иди к аукционеру: купи " .. gname .. " x1 для ежедневки «" .. q.name .. "»" })
     end
 
     if dropBags < 1 then
@@ -354,7 +354,7 @@ function DL.Decide(plan)
         return { click = kind == "buy" and "buy" or "search", buy = { id = g, count = 1 }, daily = true, prereq = true, label = text, todo = text }
       end
       local text = "«" .. D.prereqName .. "»: возьми у " .. DL.PREREQ_WHERE .. ", купи " .. gname .. " x1 на аукционе"
-      return { click = "window", daily = true, dailyReminder = true, prereq = true, label = text, todo = text }
+      return { click = "window", daily = true, dailyReminder = true, prereq = true, plannedBuy = { id = g, count = 1 }, label = text, todo = text }
     end
     return nil
   end

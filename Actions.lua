@@ -115,6 +115,15 @@ function UI.BusyStatus(d)
 end
 
 performAction = function(d)
+  if d and (d.click == "buy" or d.click == "search") and VP.Earn and VP.Earn.On() and VP.plan and VP.Earn.Funds then
+    local funds = VP.Earn.Funds(d, VP.plan)
+    if funds then
+      VP.Auction.StopScan()
+      VP.Refresh()
+      UI.ShowHint(UI.Instruction(VP.decision, VP.plan))
+      return
+    end
+  end
   local busy = UI.BusyStatus(d)
   if busy and VP.IsActive() then
     -- Repeated clicks while the addon is busy are absorbed: no cancel, no second action.

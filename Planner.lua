@@ -436,6 +436,15 @@ function P.Build(profKey, horizon)
 
   if skill >= prof.target then
     plan.state = "done"
+    -- At maximum skill the leveling route needs nothing; materials beyond reserves are surplus for earning.
+    if VP.SellRules and VP.SellRules.IsEarn() then
+      plan.leftover = {}
+      for id, n in pairs(owned) do
+        local reserve = prof.reserve and tonumber(prof.reserve[id]) or 0
+        local rest = (tonumber(n) or 0) - reserve
+        if rest > 0 then plan.leftover[id] = rest end
+      end
+    end
     return plan
   end
   plan.state = "level"

@@ -891,6 +891,9 @@ local function postDecision(d, plan)
         rejected = A.SellFloorAboveMarket(plan.prof, { id = o.id, count = totals[o.id], vendor = o.vendor })
       end
     end
+    if not rejected and VP.Earn and VP.Earn.On() and VP.Earn.DepositAffordable then
+      rejected = not VP.Earn.DepositAffordable(o)
+    end
     if not rejected then
       st, S = o, scan
       break
@@ -945,6 +948,302 @@ local function postDecision(d, plan)
   return { click = "sellscan", sell = st,
     label = "ЛКМ: узнать цену для продажи " .. st.name .. " x" .. n .. (st.sellWhy and ("; " .. st.sellWhy) or ""),
     todo = "Узнай цену на аукционе, затем выставь " .. st.name .. " x" .. n .. "." }
+end
+
+-- VibeProf 0.12.4: earning mode sells first and never offers an unaffordable purchase.
+do
+local E = VP.Earn
+local function money()
+  return tonumber((VP.Safe(GetMoney)))
+end
+
+function E.DepositAffordable(o)
+  local m = money()
+  if not m or not o then return true end
+  local n = tonumber(o.sell or o.count) or 1
+  return m >= VP.Sell.Deposit(o.id, math.max(1, math.min(n, tonumber(o.count) or n)), o.vendor)
+end
+
+local function unitPrice(prof, id)
+  local p = E.BuyPrice(prof, id)
+  if not p and VP.Prices and VP.Prices.ByName then p = VP.Prices.ByName(VP.Planner.ItemName(prof, id)) end
+  if not p then
+    -- Vendor cooking reagents: same fallback as cooking earning.
+    local _, _, _, _, _, _, _, _, _, _, v = VP.Safe(GetItemInfo, id)
+    v = tonumber(v)
+    if v and v > 0 then p = v * 4 end
+  end
+  return tonumber(p)
+end
+
+function E.PurchaseCost(d, plan)
+  if not d then return nil end
+  local b
+  if d.click == "buy" or d.click == "search" then b = d.buy
+  elseif d.click == "window" then b = d.plannedBuy end
+  if not b or not b.id then return nil end
+  local prof = plan.prof
+  local n = math.max(1, tonumber(b.count) or 1)
+  local A = VP.Auction
+  local price = unitPrice(prof, b.id)
+  local cost = price and math.ceil(price * n) or nil
+  if A.IsOpen() and A.itemID == b.id and A.results and A.results[1] then
+    local lot = A.results[1]
+    local buyout = tonumber(lot.buyout)
+    local lc = math.max(1, tonumber(lot.count) or 1)
+    if buyout and buyout > 0 then
+      if lc >= n then cost = buyout
+      else cost = math.ceil(buyout + (n - lc) * (price or (buyout / lc))) end
+      if d.click == "buy" then cost = math.max(cost or 0, buyout) end
+    end
+  end
+
+  -- Include the other missing jewelcrafting daily gem, which must also be bought.
+  if d.daily and d.activeDaily and VP.Daily then
+    local qid = VP.Daily.ActiveQuest()
+    local q = qid and VP.JCDaily.quests[qid]
+    if q then
+      for _, g in ipairs(q.gems or {}) do
+        if g ~= b.id and VP.Daily.Need(g) > 0 then
+          local p = unitPrice(prof, g)
+          if p then cost = (cost or 0) + math.ceil(p * VP.Daily.Need(g)) end
+        end
+      end
+    end
+  end
+
+  local deposit = 0
+  if not d.daily then
+    local product = b.product or b.id
+    if not b.product then
+      local rows = plan.earn and plan.earn.planned or {}
+      for _, row in ipairs(rows) do
+        if row.cut and row.cut.gem == b.id then product = row.cut.item; break end
+      end
+    end
+    deposit = VP.Sell.Deposit(product, n)
+  end
+  return (cost or 0) + deposit, deposit, cost ~= nil
+end
+
+function E.Funds(d, plan)
+  local m = money()
+  if not m then return nil end
+  local cost, deposit, known = E.PurchaseCost(d, plan)
+  if not cost then return nil end
+  if m < cost or (m <= 0 and not known) then
+    return { need = cost, have = m, known = known, deposit = deposit }
+  end
+  return nil
+end
+
+local function saleName(st)
+  return tostring(st.name or VP.Planner.ItemName(VP.professions.jc, st.id)) .. " x" .. tostring(st.sell or st.count or 1)
+end
+
+local function isSale(d)
+  local c = d and d.click
+  return c == "post" or c == "sellscan" or c == "sell" or c == "earnvendor" or c == "repost" or c == "repostpost"
+end
+
+local function vendorDecision(plan)
+  local stacks, value, names = {}, 0, {}
+  local list, _, count, total = VP.Sell.VendorList(plan)
+  for _, e in ipairs(list) do
+    stacks[#stacks + 1] = e
+    names[#names + 1] = tostring(e.name) .. " x" .. tostring(e.count)
+  end
+  value = total or 0
+  if (count or 0) > 0 then
+    local text
+    if VP.Sell.IsOpen() then
+      text = "ЛКМ: продать торговцу " .. table.concat(names, ", ") .. " (~" .. VP.Money(value) .. ")"
+      return { click = "sell", earn = true, label = text, todo = text }
+    end
+    local namesShort = table.concat(names, ", ")
+    text = "Иди к любому торговцу: продай " .. namesShort .. " (~" .. VP.Money(value) .. ")"
+    return { click = "window", earn = true, earnSell = true, label = text, todo = text }
+  end
+  local ev = E.VendorStacks(plan.prof)
+  if VP.SellRules then ev = VP.SellRules.Filter(ev, true) end
+  local valid = {}
+  for _, s in ipairs(ev) do
+    if not s.locked then valid[#valid + 1] = s; names[#names + 1] = saleName(s) end
+  end
+  if #valid > 0 then
+    local text = (VP.Sell.IsOpen() and "ЛКМ: продать торговцу " or "Иди к любому торговцу: продай ") .. table.concat(names, ", ")
+    return { click = VP.Sell.IsOpen() and "earnvendor" or "window", earn = true, earnSell = true, vendorStacks = valid, label = text, todo = text }
+  end
+  return nil
+end
+
+local function findSale(plan, post)
+  local A = VP.Auction
+  local ahOpen = A.IsOpen()
+  if VP.Sell.IsOpen() then
+    local v = vendorDecision(plan)
+    if v then return v end
+  end
+
+  local ah = VP.Sell.AllAHStacks(plan)
+  local depositBlocked
+  if #ah > 0 then
+    local affordable = {}
+    for _, s in ipairs(ah) do
+      if E.DepositAffordable(s) then affordable[#affordable + 1] = s end
+    end
+    if #affordable == 0 then depositBlocked = ah
+    elseif ahOpen then
+      local p = post(nil, plan)
+      if p then
+        p.earn = true
+        return p
+      end
+    else
+      local s = affordable[1]
+      local text = "Иди к аукционеру: выставить на продажу " .. saleName(s)
+      if #affordable > 1 then text = text .. " и ещё " .. (#affordable - 1) .. " " .. VP.Plural(#affordable - 1, "стопку", "стопки", "стопок") end
+      return { click = "window", earn = true, earnSell = true, label = text, todo = text }
+    end
+  end
+
+  local v = vendorDecision(plan)
+  if v then
+    -- At the auction house, vendor-only items still give immediate money when needed.
+    if not ahOpen or VP.Sell.IsOpen() or UI.earnNeedsMoney then return v end
+  end
+
+  -- No gold even for an auction deposit: one surplus stack can be sold directly to a vendor.
+  if depositBlocked then
+    local best, bestValue
+    for _, s in ipairs(depositBlocked) do
+      if not s.partial and (tonumber(s.vendor) or VP.Sell.VendorPrice(s.id)) > 0 then
+        local value = (VP.Planner.Price(plan.prof, s.id) or 0) * (s.count or 1)
+        if not best or value < bestValue then best, bestValue = s, value end
+      end
+    end
+    if best then
+      local st = {}
+      for k, val in pairs(best) do st[k] = val end
+      st.earnFallback = true
+      st.name = st.name or VP.Planner.ItemName(plan.prof, st.id)
+      local text = "Нет золота на залог аукциона. "
+        .. (VP.Sell.IsOpen() and "ЛКМ: продать торговцу " or "Иди к любому торговцу и продай ")
+        .. saleName(st) .. ", чтобы получить золото"
+      return { click = VP.Sell.IsOpen() and "earnvendor" or "window", earn = true, earnSell = true,
+        vendorStacks = { st }, label = text, todo = text }
+    end
+  end
+  return nil
+end
+
+function UI.EarnPriority(d, plan, post)
+  if not d then return d end
+  local A = VP.Auction
+  if VP.Mail and VP.Mail.IsOpen and VP.Mail.IsOpen() then return d end
+  if d.click == "mail" or d.click == "sendowl" then return d end
+  if VP.InCombat and VP.InCombat() then return d end
+
+  local funds = E.Funds(d, plan)
+  -- Selling replaced the planned purchase earlier in the refresh: still explain why gold is missing.
+  if not funds and isSale(d) and plan.earnUnderlying then
+    funds = E.Funds(plan.earnUnderlying, plan)
+  end
+  -- Keep an in-progress posting or splitting operation.
+  local protectedWait = d.click == "wait" and (d.waitPost or d.waitSell or VP.Sell.SplitStatus())
+  if VP.Mail and VP.Mail.HasPending and VP.Mail.HasPending() and not isSale(d) then
+    return d
+  end
+
+  local emblem = VP.Emblem and VP.Emblem.Decide and VP.Emblem.Decide(plan) or nil
+  if emblem then emblem.emblemStep = true end
+
+  local result = d
+  local atNPC = VP.Daily and d.daily and (d.click == "dailyaccept" or d.click == "dailyturnin" or d.click == "dailycombine")
+  local sale
+  UI.earnNeedsMoney = funds ~= nil
+  if not protectedWait then
+    if funds or (VP.Sell.SellFirst() and not atNPC) then
+      if isSale(d) then
+        sale = d
+        if d.sell and (d.click == "post" or d.click == "sellscan") and not E.DepositAffordable(d.sell) then
+          sale = findSale(plan, post)
+        end
+      else
+        sale = findSale(plan, post)
+      end
+    elseif isSale(d) then
+      sale = d
+    end
+  end
+  UI.earnNeedsMoney = nil
+
+  if sale then
+    result = sale
+  elseif protectedWait then
+    result = d
+  elseif funds then
+    -- Cancel a buy search that is no longer affordable.
+    if A.IsOpen() and (A.queued or A.waiting or A.resultsReady) and A.mode ~= "post" then
+      A.StopScan()
+    end
+    result = emblem
+    if not result then
+      local text = "добудь ресурсы или собери деньги с почты, затем возвращайся к покупке"
+      result = { click = "window", earn = true, label = text, todo = text }
+    end
+  elseif emblem then
+    local atEmblemVendor = emblem.click == "emblemgem" or emblem.click == "emblemexchange"
+    if atEmblemVendor then
+      result = emblem
+    elseif d.click == "unavailable" or d.done or d.dailyReminder or d.dailySkipped then
+      result = emblem
+    end
+  end
+
+  if result ~= d then
+    local copy = {}
+    for k, v in pairs(result) do copy[k] = v end
+    result = copy
+    if d.daily and not d.dailySkipped and not funds then
+      local old = {}
+      for k, v in pairs(d) do old[k] = v end
+      result.optionalDaily = old
+    elseif d.optionalDaily then
+      result.optionalDaily = d.optionalDaily
+    end
+  end
+
+  if funds then
+    if result == d then
+      local copy = {}
+      for k, v in pairs(d) do copy[k] = v end
+      result = copy
+    end
+    local need = funds.known and VP.Money(funds.need) or "цена неизвестна"
+    local prefix = "не хватает золота: нужно " .. need .. ", есть " .. VP.Money(funds.have) .. " — "
+    if sale then
+      local st = sale.sell
+      local what = st and saleName(st) or tostring(sale.label or "излишки")
+      result.label = prefix .. "сначала продаю " .. what .. ". " .. tostring(sale.label or "")
+    elseif emblem and (result.emblemStep) then
+      result.label = prefix .. "сначала продаю: продавать нечего, обмениваю эмблемы. " .. tostring(result.label or "")
+    else
+      result.label = prefix .. "сначала продаю: продавать нечего. " .. tostring(result.label or "")
+    end
+    if result.optionalDaily and E.Funds(result.optionalDaily, plan) then result.optionalDaily = nil end
+    result.todo = result.label
+    result.instruction = nil
+    result.noGold = true
+    result.earn = true
+    result.activeDaily = nil
+  end
+
+  if emblem and not result.emblemStep and result.click ~= "emblemgem" and result.click ~= "emblemexchange" and not result.optionalEmblem then
+    result.optionalEmblem = emblem
+  end
+  return result
+end
 end
 
 -- At the auction house: post all AH-destined surplus, then buy, then craft or do anything else.
@@ -1510,6 +1809,7 @@ function VP.Refresh()
       end
     end
     local ed = VP.Earn.Decide(plan)
+    plan.earnUnderlying = ed
     if VP.Auction.IsOpen() and VP.Sell.SellFirst() and VP.Sell.AHEnabled() then
       local pd = postDecision(ed, plan)
       if pd then pd.earn = true; ed = pd end
@@ -1586,6 +1886,10 @@ function VP.Refresh()
     if sd then
       if d.click == "window" then d = sd else d.optionalSend = sd end
     end
+  end
+  if VP.Earn and VP.Earn.On() and d and plan and UI.EarnPriority then
+    local preferred = UI.EarnPriority(d, plan, postDecision)
+    if preferred then d = preferred end
   end
   plan.tasks = VP.Planner.Tasks(plan, d)
   if plan.tasks and plan.tasks.optional then

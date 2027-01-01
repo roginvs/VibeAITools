@@ -134,7 +134,7 @@ function PR.Decide(plan)
   end
   local text = "Иди к аукционеру: купить " .. row.name .. " x" .. need .. " для просеивания (прибыль ~"
     .. VP.Money(best.profit) .. " за 5 шт.)"
-  return { click = "window", earn = true, label = text, todo = text }
+  return { click = "window", earn = true, plannedBuy = { id = row.ore, count = need }, label = text, todo = text }
 end
 
 function PR.Macro(d)

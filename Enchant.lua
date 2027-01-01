@@ -1236,5 +1236,5 @@ function SE.Decide(plan)
       label = text, todo = text }
   end
   local text = "Иди к аукционеру: купить " .. mname .. " x" .. m.count .. " для " .. sname .. " (прибыль ~" .. VP.Money(best.profit) .. ")"
-  return { click = "window", earn = true, label = text, todo = text }
+  return { click = "window", earn = true, plannedBuy = { id = m.id, count = m.count }, label = text, todo = text }
 end

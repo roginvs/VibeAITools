@@ -527,7 +527,7 @@ function E.Decide(plan)
       else
         local text = "Иди к аукционеру: купить " .. gemName .. " x" .. need .. " для " .. row.cut.name
           .. " (прибыль ~" .. VP.Money(row.profit) .. " за шт.)"
-        return { click = "window", earn = true, label = text, todo = text }
+        return { click = "window", earn = true, plannedBuy = { id = row.cut.gem, count = need, product = row.cut.item }, label = text, todo = text }
       end
     end
   end
@@ -640,6 +640,17 @@ end
 
 function E.SellVendor(stacks)
   if not VP.IsActive() then return "Дождись окончания боя, затем продай материалы торговцу." end
+  for _, s in ipairs(stacks or {}) do
+    if s.earnFallback then
+      local plan = VP.Sell.FreshPlan(VP.plan) or VP.plan
+      local ah = plan and VP.Sell.AllAHStacks(plan) or {}
+      local found = false
+      for _, o in ipairs(ah) do
+        if o.id == s.id and o.bag == s.bag and o.slot == s.slot and not o.partial and o.count == s.count then found = true end
+      end
+      if not found then return "Предмет для продажи изменился. Посмотри новую подсказку." end
+    end
+  end
   if not VP.Sell.IsOpen() then return "Иди к любому торговцу и открой его окно." end
   local sold, value, n = 0, 0, 0
   for _, s in ipairs(stacks or {}) do
@@ -858,5 +869,5 @@ function CK.Decide(plan)
     end
     return { click = kind == "buy" and "buy" or "search", buy = { id = m.id, count = m.count }, earn = true, label = text, todo = text }
   end
-  return { click = "window", earn = true, cook = true, label = "Иди к аукционеру: купить " .. mname .. " x" .. m.count .. " для " .. r.name, todo = "Купи " .. mname .. "." }
+  return { click = "window", earn = true, cook = true, plannedBuy = { id = m.id, count = m.count }, label = "Иди к аукционеру: купить " .. mname .. " x" .. m.count .. " для " .. r.name, todo = "Купи " .. mname .. "." }
 end
