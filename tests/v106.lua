@@ -109,11 +109,11 @@ sent = {}
 local realTime = time
 local shift = 0
 time = function() return realTime() + shift end
-shift = 61
+shift = (A.CACHE_SECONDS or 180) + 1
 A.Search(VP.professions.jc, 36926)
 check(#sent >= 0, "ok")
 -- 36926 is still marked unavailable? Search itself is allowed to rescan after expiry only if called.
-check(#sent >= 1, "after 60 s the cached scan expires and a new scan is allowed: " .. #sent)
+check(#sent >= 1, "after CACHE_SECONDS the cached scan expires and a new scan is allowed: " .. #sent)
 drain()
 time = realTime
 

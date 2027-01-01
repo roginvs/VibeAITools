@@ -1989,7 +1989,7 @@ function VP.RefreshBody()
   if VP.Earn and VP.Earn.On() then
     plan.earnMode = true
     if VP.Auction.IsOpen() then
-      VP.Earn.RequestOwnAuctions()
+      VP.Earn.ScanOwnAuctions()
       if VP.Auction.itemID then
         local eneed = VP.Auction.RemainingNeed(prof, VP.Auction.itemID)
         if eneed > 0 then VP.Auction.CollectResults(prof, eneed) end

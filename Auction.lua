@@ -245,7 +245,7 @@ local function ensurePoll()
   f:SetScript("OnUpdate", function(self, elapsed)
     if VP.InGroupInstance() then self:Hide(); return end
     self.elapsed = (self.elapsed or 0) + (elapsed or 0)
-    if self.elapsed < 0.1 then return end
+    if self.elapsed < 0.25 then return end
     self.elapsed = 0
     A.Poll()
   end)
@@ -324,7 +324,7 @@ function A.QueryFilter(itemID)
 end
 
 -- Completed buy scans of this AH visit, reused for A.CACHE_SECONDS.
-A.CACHE_SECONDS = 60
+A.CACHE_SECONDS = 180
 A.buyCache = A.buyCache or {}
 
 local function cacheNow() return time and time() or 0 end
@@ -608,15 +608,17 @@ function A.Poll()
     if A.poll then A.poll:Hide() end
     return
   end
+  local changed = false
   if A.posting and A.posting.before then
-    if not A.CheckPosting() and VP.IsActive() then VP.RequestUpdate() end
+    if not A.CheckPosting() then changed = true end
   end
-  A.CheckTimeout()
+  if A.CheckTimeout() then changed = true end
   if A.waiting and A.rejectedBatch and A.RelevantBatch() then
     A.waiting = false
     A.resultsReady = true
     A.retries = 0
     A.rejectedBatch = nil
+    changed = true
     log("auction list became relevant page " .. tostring(A.page))
   end
   if A.sell and A.sell.waiting and A.sell.at then
@@ -626,7 +628,7 @@ function A.Poll()
       A.sell.scanned = true
       A.status = "Аукцион не ответил на поиск цены продажи. Цена по Аукционатору."
       log("sell scan timeout")
-      VP.RequestUpdate()
+      changed = true
     end
   end
   if A.sell and A.sell.queued and A.sell.id and canQuery() then
@@ -635,12 +637,14 @@ function A.Poll()
     A.sell.at = GetTime and GetTime() or 0
     A.visitQueries = (A.visitQueries or 0) + 1
     QueryAuctionItems(A.sell.name or A.itemName, nil, nil, nil, nil, nil, 0, nil, nil)
+    changed = true
   elseif A.queued and A.itemID and canQuery() then
     local page = A.queuedPage or 0
     log("throttle ended, sending queued page " .. tostring(page))
     A.SendPage(page)
+    changed = true
   end
-  if VP.IsActive() then VP.RequestUpdate() end
+  if changed and VP.IsActive() then VP.RequestUpdate() end
   if not A.waiting and not A.queued and not (A.sell and (A.sell.waiting or A.sell.queued))
       and not (A.posting and A.posting.before) and A.poll then A.poll:Hide() end
 end
@@ -737,7 +741,7 @@ VP.On("AUCTION_HOUSE_SHOW", function()
   A.visitQueries, A.visitPages, A.visitReused = 0, 0, 0
   A.ResetVisit()
   A.ClearSession()
-  if VP.Earn and VP.Earn.On() then VP.Earn.RequestOwnAuctions() end
+  if VP.Earn and VP.Earn.On() then VP.Earn.RequestOwnAuctions(true) end
 end)
 VP.On("AUCTION_OWNED_LIST_UPDATE", function()
   if VP.Earn and VP.Earn.On() then VP.Earn.ScanOwnAuctions() end

@@ -736,6 +736,7 @@ end
 
 function S.AllAHStacks(plan)
   if not S.AHEnabled() then return {} end
+  if VP.refreshing and plan and plan._allAHStacks then return plan._allAHStacks end
   local out, seen = {}, {}
   local function add(st)
     if not st or st.locked then return end
@@ -787,6 +788,7 @@ function S.AllAHStacks(plan)
     for _, st in ipairs(VP.Earn.RawPlan(plan).sales) do add(st) end
   end
   if VP.SellRules and VP.SellRules.Filter then out = VP.SellRules.Filter(out) end
+  if VP.refreshing and plan then plan._allAHStacks = out end
   return out
 end
 

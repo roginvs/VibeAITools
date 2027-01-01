@@ -24,6 +24,7 @@ function SR.SetKeep(id, on)
   local d = db()
   d.sellKeep = d.sellKeep or {}
   d.sellKeep[id] = on and true or nil
+  if SR.InvalidateCache then SR.InvalidateCache() end
 end
 
 -- Crafted by this character ---------------------------------------------------
@@ -246,6 +247,26 @@ function SR.StatsFromLines(lines)
   return set, any
 end
 
+local defaultTooltipLines = SR.TooltipLines
+local origUnitClass = _G.UnitClass
+local sellableCache = {}
+local equippedCache = nil
+local specsCache = nil
+
+function SR.InvalidateCache()
+  sellableCache = {}
+  equippedCache = nil
+  specsCache = nil
+end
+
+for _, ev in ipairs({ "BAG_UPDATE", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_TALENT_UPDATE", "ACTIVE_TALENT_GROUP_CHANGED" }) do
+  VP.On(ev, SR.InvalidateCache)
+end
+
+local function canUseCrossCache()
+  return SR.TooltipLines == defaultTooltipLines and _G.UnitClass == origUnitClass
+end
+
 local function socketedGems()
   local set = {}
   for slot = 1, 19 do
@@ -255,11 +276,55 @@ local function socketedGems()
       for _, g in ipairs({ g1 or 0, g2 or 0, g3 or 0, g4 or 0 }) do
         if g and g > 0 then set[g] = true end
       end
+      if GetItemGem then
+        for gi = 1, 3 do
+          local _, glink = VP.Safe(GetItemGem, link, gi)
+          if type(glink) == "string" then
+            local gid = VP.Inventory.ItemID(glink)
+            if gid then set[gid] = true end
+          end
+        end
+      end
     end
   end
   return set
 end
 SR.SocketedGems = socketedGems
+
+local function getEquippedGems(passCtx)
+  if passCtx and passCtx.equipped then return passCtx.equipped end
+  if canUseCrossCache() and equippedCache then return equippedCache end
+  local set = socketedGems()
+  if canUseCrossCache() then equippedCache = set end
+  if passCtx then passCtx.equipped = set end
+  return set
+end
+
+local function getSpecs(passCtx)
+  if passCtx and passCtx.specs ~= nil then return passCtx.specs end
+  if canUseCrossCache() and specsCache ~= nil then return specsCache end
+  local sp = SR.Specs()
+  if canUseCrossCache() then specsCache = sp or false end
+  if passCtx then passCtx.specs = sp or false end
+  return sp
+end
+
+local function isDragonEyeCut(id)
+  if not id then return false end
+  for _, c in ipairs(VP.Earn and VP.Earn.AllCuts and VP.Earn.AllCuts() or {}) do
+    if c.item == id and c.gem == 42225 then return true end
+  end
+  return false
+end
+
+local function isSoulboundStack(st)
+  if isDragonEyeCut(st.id) then return true end
+  local lines = SR.TooltipLines(st.bag, st.slot)
+  for _, l in ipairs(lines or {}) do
+    if l == "Персональный предмет" or l == "Soulbound" then return true end
+  end
+  return false
+end
 
 local function inOutfitter(link)
   local O = _G.Outfitter
@@ -276,53 +341,52 @@ local SELL_CLASSES = { ["Самоцветы"] = true, ["Gem"] = true, ["Расх
 
 -- Earn decision for a gem or consumable.
 -- Returns sell (boolean), reason (text).
-function SR.EarnSellable(st)
+function SR.EarnSellable(st, passCtx)
   local id = st.id
   if SR.Kept(id) then return false, "отмечен «не продавать»" end
   local link = VP.Safe(GetContainerItemLink, st.bag, st.slot)
+  local useCache = canUseCrossCache()
+  local ckey = useCache and (tostring(st.bag) .. ":" .. tostring(st.slot) .. ":" .. tostring(link or id)) or nil
+  if ckey and sellableCache[ckey] then
+    local c = sellableCache[ckey]
+    return c[1], c[2]
+  end
+  local function ret(ok, why)
+    if ckey then sellableCache[ckey] = { ok, why } end
+    return ok, why
+  end
   local name, _, _, _, _, class = VP.Safe(GetItemInfo, link or id)
-  if not class then return false, "нет данных о предмете" end
-  if KEEP_CLASSES[class] then return false, "экипировка или задание" end
-  if not SELL_CLASSES[class] then return false, "не камень и не расходуемый предмет" end
-  if inOutfitter(link) then return false, "в комплекте Outfitter" end
+  if not class then return ret(false, "нет данных о предмете") end
+  if KEEP_CLASSES[class] then return ret(false, "экипировка или задание") end
+  if not SELL_CLASSES[class] then return ret(false, "не камень и не расходуемый предмет") end
+  if inOutfitter(link) then return ret(false, "в комплекте Outfitter") end
   local lines = SR.TooltipLines(st.bag, st.slot)
-  if not lines or #lines == 0 then return false, "подсказка предмета недоступна" end
+  if not lines or #lines == 0 then return ret(false, "подсказка предмета недоступна") end
   for _, l in ipairs(lines) do
-    if l == "Персональный предмет" or l == "Soulbound" then return false, "персональный предмет" end
-    if l:find("Задание", 1, true) and l:len() < 30 then return false, "предмет для задания" end
+    if l == "Персональный предмет" or l == "Soulbound" then return ret(false, "персональный предмет") end
+    if l:find("Задание", 1, true) and l:len() < 30 then return ret(false, "предмет для задания") end
   end
   if (class == "Самоцветы" or class == "Gem") then
-    -- Gem ids in links are enchant ids, not item ids; compare by gem item via GetItemGem if available.
-    local sock = socketedGems()
-    if sock[id] then return false, "такой же камень уже стоит в экипировке" end
-    if GetItemGem then
-      for slot = 1, 19 do
-        for gi = 1, 3 do
-          local _, glink = VP.Safe(GetItemGem, VP.Safe(GetInventoryItemLink, "player", slot), gi)
-          if type(glink) == "string" and VP.Inventory.ItemID(glink) == id then
-            return false, "такой же камень уже стоит в экипировке"
-          end
-        end
-      end
-    end
+    local sock = getEquippedGems(passCtx)
+    if sock[id] then return ret(false, "такой же камень уже стоит в экипировке") end
   end
   local stats, any = SR.StatsFromLines(lines)
   if not any then
     -- Health/mana potions, food and other consumables without stats stay.
-    return false, "характеристики не распознаны"
+    return ret(false, "характеристики не распознаны")
   end
-  local specs = SR.Specs()
-  if not specs or #specs == 0 then return false, "специализация не определена" end
+  local specs = getSpecs(passCtx)
+  if not specs or specs == false or #specs == 0 then return ret(false, "специализация не определена") end
   for _, sp in ipairs(specs) do
     local useful = ROLE_STATS[sp.role] or {}
     for stat in pairs(stats) do
-      if useful[stat] then return false, "подходит под " .. tostring(sp.name) end
+      if useful[stat] then return ret(false, "подходит под " .. tostring(sp.name)) end
     end
   end
   local names = {}
   for _, sp in ipairs(specs) do names[#names + 1] = sp.name end
   local text = table.concat(names, " и ")
-  return true, "не подходит под " .. text
+  return ret(true, "не подходит под " .. text)
 end
 
 -- Leveling decision for one stack. Returns true if it may be offered for sale.
@@ -355,6 +419,7 @@ end
 function SR.Filter(list, noExtra)
   if type(list) ~= "table" then return list end
   local earn = SR.IsEarn()
+  local passCtx = {}
   local out, seen = {}, {}
   for _, st in ipairs(list) do
     local ok, why = SR.LevelingAllowed(st)
@@ -362,11 +427,15 @@ function SR.Filter(list, noExtra)
       ok = not SR.Kept(st.id)
       why = not ok and "отмечен «не продавать»" or nil
     elseif earn and not SR.Kept(st.id) then
-      -- Existing earn sales (cuts, enchanting mats) stay, except products... keep existing behaviour,
-      -- but cuts are judged by usefulness for the specs.
+      -- 0.13.6: crafted earn cuts whose recipe this character knows are always sellable (unless soulbound),
+      -- even if their stats match the character's specs. Unknown/bought gems are judged by spec usefulness.
       local class = select(6, VP.Safe(GetItemInfo, st.id))
-      if st.earnCut or class == "Самоцветы" or class == "Gem" then
-        ok, why = SR.EarnSellable(st)
+      if st.earnCut and ok == true then
+        if isSoulboundStack(st) then
+          ok, why = false, "персональный предмет"
+        end
+      elseif st.earnCut or class == "Самоцветы" or class == "Gem" then
+        ok, why = SR.EarnSellable(st, passCtx)
         if ok then st.sellWhy = why end
       elseif ok == false and why == "отмечен «не продавать»" then
         ok = false
@@ -396,7 +465,7 @@ function SR.Filter(list, noExtra)
               partial = false, locked = (locked and locked ~= 0) and true or false, earnExtra = true,
               name = (VP.Safe(GetItemInfo, link)) or tostring(id) }
             if not st.locked then
-              local ok, why = SR.EarnSellable(st)
+              local ok, why = SR.EarnSellable(st, passCtx)
               if ok then
                 st.sellWhy = why
                 out[#out + 1] = st

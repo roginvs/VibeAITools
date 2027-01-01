@@ -172,18 +172,30 @@ end
 
 -- Fallback before the profession window was opened: VibeExport snapshots learned recipes
 -- into VibeExportDB.recipes[professionName]. Only positive knowledge is used.
+local exportKnowsCache, exportKnowsRef
 function E.VibeExportKnows(prof, spell)
   local ext = VibeAIToolsExportDB
   if type(ext) ~= "table" or type(ext.recipes) ~= "table" then return false end
-  for name in pairs(prof.skillNames or {}) do
-    local entry = ext.recipes[name]
-    if type(entry) == "table" and type(entry.recipes) == "table" then
-      for _, r in ipairs(entry.recipes) do
-        if type(r) == "table" and tonumber(r.spellID) == spell then return true end
+  if exportKnowsRef ~= ext.recipes then
+    exportKnowsRef = ext.recipes
+    exportKnowsCache = {}
+  end
+  local pkey = prof and prof.key or "?"
+  local set = exportKnowsCache[pkey]
+  if not set then
+    set = {}
+    for name in pairs(prof and prof.skillNames or {}) do
+      local entry = ext.recipes[name]
+      if type(entry) == "table" and type(entry.recipes) == "table" then
+        for _, r in ipairs(entry.recipes) do
+          local sid = type(r) == "table" and tonumber(r.spellID) or nil
+          if sid then set[sid] = true end
+        end
       end
     end
+    exportKnowsCache[pkey] = set
   end
-  return false
+  return set[spell] and true or false
 end
 
 -- Own active auctions per item, from the "Аукционы" tab if the client has it loaded.
@@ -203,9 +215,16 @@ function E.ScanOwnAuctions()
   E.postedAt = time and time() or 0
 end
 
-function E.RequestOwnAuctions()
+E.OWN_REQUEST_THROTTLE = 30
+function E.RequestOwnAuctions(force)
   if not VP.Auction.IsOpen() then return end
-  if GetOwnerAuctionItems then VP.Safe(GetOwnerAuctionItems) end
+  local now = GetTime and GetTime() or 0
+  local visit = VP.Auction.visit or 0
+  if force or E._ownReqVisit ~= visit or not E._ownReqAt or (now - E._ownReqAt) >= E.OWN_REQUEST_THROTTLE or now < E._ownReqAt then
+    E._ownReqVisit = visit
+    E._ownReqAt = now
+    if GetOwnerAuctionItems then VP.Safe(GetOwnerAuctionItems) end
+  end
   E.ScanOwnAuctions()
 end
 
@@ -514,12 +533,15 @@ function E.Decide(plan)
     return { click = "window", earn = true, label = text, todo = text }
   end
 
-  -- 4. Buy raw gems (skip gems already found unavailable during this AH visit).
+  -- 4. Buy raw gems (skip gems already found unavailable during this AH visit,
+  -- and never buy raw gems for a cut while unposted cuts of that gem are still in bags).
   local firstUnavail = nil
   for _, row in ipairs(ep.planned) do
     local have = count(plan.bags, row.cut.gem) + count(plan.mail, row.cut.gem)
     local need = row.qty - have
-    if need > 0 and not row.info.owned then
+    local unpostedCut = count(plan.bags, row.cut.item) > 0
+      and not (VP.SellRules and VP.SellRules.Kept and VP.SellRules.Kept(row.cut.item))
+    if need > 0 and not row.info.owned and not unpostedCut then
       local gemName = E.ItemName(prof, row.cut.gem)
       if ahOpen then
         if A.IsUnavailable and A.IsUnavailable(row.cut.gem) then
