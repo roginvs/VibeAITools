@@ -2011,11 +2011,12 @@ function VP.RefreshBody()
       if need > 0 then VP.Auction.CollectResults(ep.prof, need) end
     end
     local ed = VP.Enchant.Decide(ep)
-    if VP.Auction.IsOpen() and VP.Sell.SellFirst() and VP.Sell.AHEnabled() then
+    if VP.Auction.IsOpen() and VP.Sell.SellFirst() and VP.Sell.AHEnabled()
+        and not (VP.Enchant.ScrollBatchHold and VP.Enchant.ScrollBatchHold(ep)) then
       local pd = postDecision(ed, ep)
       if pd then pd.ench = true; ed = pd end
     end
-    if VP.Account and ed and ed.click ~= "mail" then
+    if VP.Account and ed and ed.click ~= "mail" and not (VP.Enchant.ScrollBatchHold and VP.Enchant.ScrollBatchHold(ep)) then
       local sd = VP.Account.SendDecision()
       if sd and ed.click == "window" then sd.ench = true; ed = sd end
     end
@@ -2036,8 +2037,10 @@ function VP.RefreshBody()
         ep.tasks.optional[1] = { kind = "extra", priority = "optional", action = nd.label, text = nd.label, label = nd.label, available = true }
       end
     end
-    ed = UI.ApplyPendingScannedPost(ed, ep)
-    ed = UI.FinishSales(ed, ep)
+    if not (VP.Enchant.ScrollBatchHold and VP.Enchant.ScrollBatchHold(ep)) then
+      ed = UI.ApplyPendingScannedPost(ed, ep)
+      ed = UI.FinishSales(ed, ep)
+    end
     if ed.ench == nil and (ed.illiquidVendor) then ed.ench = true end
     if VP.Auction.pendingPost and (ed.click == "post" or ed.click == "sellscan" or ed.click == "wait") then ed.ench = true end
     ed.nextActions = {}

@@ -117,22 +117,23 @@ check(VP.plan.need[10940] == 15 and VP.plan.goldCapped == true,
 MOCK.money = 50000000
 db.enchOwnGear = false
 VP.Refresh()
-check(VP.plan.need[10940] == 66 and VP.plan.need[38682] == 66,
-  "scroll route needs dust x66 and vellum x66, got dust=" .. tostring(VP.plan.need[10940]) .. " vellum=" .. tostring(VP.plan.need[38682]))
+check(VP.plan.need[10940] == 20 and VP.plan.need[38682] == 20,
+  "scroll route needs dust x20 and vellum x20, got dust=" .. tostring(VP.plan.need[10940]) .. " vellum=" .. tostring(VP.plan.need[38682]))
 
 -- At AH when dust is already owned, buys full vellum pack (66), and does NOT scan greens for vellum.
 db.enchBuyGreensOff = false
-bagCounts[10940] = 66
-MOCK.bags[0][2] = { id = 10940, count = 66 }
+bagCounts[10940] = 20
+MOCK.bags[0][2] = { id = 10940, count = 20 }
 AuctionFrame:Show()
 VP.Refresh()
 d = VP.decision
-check(d.click == "search" and d.buy and d.buy.id == 38682 and d.buy.count == 66,
-  "at AH buys vellum x66 directly without green scan: click=" .. tostring(d.click) .. " id=" .. tostring(d.buy and d.buy.id) .. " count=" .. tostring(d.buy and d.buy.count))
+check(d.click == "search" and d.buy and d.buy.id == 38682 and d.buy.count == 20,
+  "at AH buys vellum x20 directly without green scan: click=" .. tostring(d.click) .. " id=" .. tostring(d.buy and d.buy.id) .. " count=" .. tostring(d.buy and d.buy.count))
 AuctionFrame:Hide()
 db.enchOwnGear = true
 db.enchBuyGreensOff = true
 
+db.enchScrollBatch = nil
 -- 7. Non-rod craft step queues all crafts allowed by bags (not hardcoded 1).
 MOCK.skills = { { name = "Наложение чар", rank = 101, max = 150 } }
 db.recipes = { ench = { [14807] = true } }

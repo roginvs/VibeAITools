@@ -116,20 +116,21 @@ bagCounts = {}
 MOCK.bags = { [0] = { slots = 16, { id = 6218, count = 1 } } }
 db.mailPending = { { id = 10940, count = 6, at = time() } }
 t = tip()
-expect(t, "Материал для свитка брони x66: 66 x 1з = 66з")
-expect(t, "Странная пыль x60: 60 x 2з = 120з")
+expect(t, "Материал для свитка брони x20: 20 x 1з = 20з")
+expect(t, "Странная пыль x14: 14 x 2з = 28з")
 expect(t, "Покупка подтверждается: Странная пыль x6")
-expect(t, "Ещё нужно (оценка): 186з 0с 0м до 75")
+expect(t, "Ещё нужно (оценка): 48з 0с 0м до 75")
 expect(t, [["Чарить свои вещи": выключено]])
 db.mailPending = {}
 
 -- Not enough gold: show the full cost and the affordable part.
 MOCK.money = 300000
 t = tip()
-expect(t, "Не хватит: недостаёт 168з 0с 0м")
-expect(t, "Лимит по золоту, сейчас купит: Странная пыль x15 из 66")
+expect(t, "Странная пыль x10: 10 x 2з = 20з")
+expect(t, "Материал для свитка брони x10: 10 x 1з = 10з [свитки]")
 MOCK.money = 50000000
 
+db.enchScrollBatch = nil
 -- Rod craft.
 MOCK.skills = { { name = "Наложение чар", rank = 1, max = 75 } }
 MOCK.bags = { [0] = { slots = 16 } }

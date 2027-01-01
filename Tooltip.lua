@@ -837,6 +837,7 @@ function T.BuildStable(d, plan, width, measure)
         text = "Осталось сделать: 1 шт. (жезл), до навыка " .. c.curEnd
       else
         text = "Осталось сделать: ~" .. plan.crafts .. " шт. до навыка " .. c.curEnd
+      if plan.scrollBatch then text = "Осталось сделать в текущей партии: " .. plan.crafts .. " шт." end
       end
       if plan.maxRank and plan.skill >= plan.maxRank and plan.maxRank < prof.target then
         text = "Достигнут предел ранга " .. plan.maxRank .. ": сначала выучи следующий ранг у тренера наложения чар"

@@ -229,6 +229,7 @@ function EN.Build()
   plan.needFull = needFull
   plan.need = need
   preferOrange(plan)
+  if EN.PlanScrollBatch then EN.PlanScrollBatch(plan) end
   return plan
 end
 
@@ -285,6 +286,11 @@ local function colourOf(prof, spell, skill)
   local st = db().enchColours and db().enchColours[spell]
   if type(st) ~= "table" or type(st.s) ~= "number" then return nil end
   if st.s == skill then return st.c end
+  -- Keep an orange alternative for the active scroll batch while the enchanting window is closed.
+  local active = db().enchScrollBatch
+  if st.c == "orange" and st.s < skill and type(active) == "table" and active.spell == spell and not active.done then
+    return "orange"
+  end
   -- Skill only grows: a recipe that was not orange cannot become orange later.
   if st.s < skill and st.c ~= "orange" then return st.c end
   return nil
@@ -557,12 +563,16 @@ function preferOrange(plan)
     plan.gain = yellow and 0.5 or 1
     local limit = math.min(step.to, (plan.maxRank and plan.maxRank > skill) and plan.maxRank or step.to)
     if best.recipe.altScroll then
-      altCrafts = yellow and 2 or 1
+      altCrafts = math.max(1, math.ceil((limit - skill) / (yellow and 0.5 or 1)))
     else
       local threshold = c and (yellow and c[3] or c[2])
       if threshold and threshold > skill then limit = math.min(limit, threshold) end
       altCrafts = math.max(1, craftsToReach(best.recipe, skill, math.max(skill + 1, limit)))
     end
+  elseif best.recipe.altScroll then
+    local route = plan.routeStep or step
+    local limit = math.min(route.to or step.to, (plan.maxRank and plan.maxRank > skill) and plan.maxRank or (route.to or step.to))
+    altCrafts = math.max(1, math.floor(limit - skill))
   elseif c and c[2] and c[2] > skill + 1 then
     local limit = math.min(c[2], (plan.maxRank and plan.maxRank > skill) and plan.maxRank or c[2], prof.target or c[2])
     altCrafts = math.max(1, math.floor(limit - skill))
@@ -1473,10 +1483,15 @@ function EN.Decide(plan)
     if fd then return done(fd) end
   end
 
-  local sd = EN.ScrollDecision()
+  if plan.scrollBatchDone then
+    local completed = EN.ScrollDecision()
+    if completed then return done(completed) end
+  end
+  local holdBatch = EN.ScrollBatchHold(plan)
+  local sd = (not holdBatch) and EN.ScrollDecision() or nil
   -- Clear unnecessary gear into enchanting materials, even if the current recipe
   -- needs a different material. At the auction house keep selling scrolls first.
-  if not VP.InCombat() and not (VP.Auction.IsOpen() and sd) then
+  if not holdBatch and not VP.InCombat() and not (VP.Auction.IsOpen() and sd) then
     local cands = EN.DisenchantCandidates(plan)
     if #cands > 0 then
       local chosen = cands[1]
@@ -1549,6 +1564,11 @@ function EN.Decide(plan)
       return done({ click = "window", label = main("выучи у Налтаниса (Даларан): " .. recipe.name .. coords) })
     end
     return done({ click = "window", label = main("иди к тренеру наложения чар: выучи " .. recipe.name) })
+  end
+
+  if plan.scrollBatch then
+    local bd = EN.ScrollBatch.decisionOverride(plan)
+    if bd then return done(bd) end
   end
 
   -- 0.13.8: while the auction house is open, buy the full remaining pack for the
@@ -1666,6 +1686,244 @@ function EN.Decide(plan)
       label = main("сделай " .. recipe.name .. " x" .. craftCount .. " (ЛКМ)") })
   end
   return done({ click = "window", openJC = true, label = main("открой окно наложения чар: сделай " .. recipe.name .. " x" .. craftCount) })
+end
+
+-- 0.13.25: vellum enchants are bought, crafted and posted as one persistent batch.
+do
+  local B = {}
+  EN.ScrollBatch = B
+
+  function B.countScrolls()
+    local total = 0
+    for _, s in ipairs(EN.ScrollStacks()) do total = total + (tonumber(s.count) or 1) end
+    return total
+  end
+
+  function B.full()
+    local free = VP.Sell and VP.Sell.FreeSlots and VP.Sell.FreeSlots()
+    return free ~= nil and free <= 0
+  end
+
+  function B.postable()
+    local list = EN.ScrollStacks()
+    if VP.SellRules and VP.SellRules.Postable then list = VP.SellRules.Postable(list) end
+    return #list > 0
+  end
+
+  function EN.PlanScrollBatch(plan)
+    local prof = plan.prof
+    local step, recipe = plan.step, plan.recipe
+    local d = db()
+    if not plan or plan.state ~= "level" or not step or not recipe then
+      d.enchScrollBatch = nil
+      return
+    end
+    if step.kind ~= "enchant" or not usesScrolls(step, plan.spell) then
+      d.enchScrollBatch = nil
+      return
+    end
+    if plan.skill >= (plan.maxRank or 0) then return end
+    local vellum = vellumFor(step)
+    if not vellum then return end
+
+    local skill = plan.skill
+    local limit = math.min((plan.routeStep or step).to or step.to, prof.target or step.to,
+      (plan.maxRank and plan.maxRank > skill) and plan.maxRank or (step.to or skill))
+    if plan.orangeAlt and not plan.formulaFallback and not recipe.altScroll and step.to then
+      limit = math.min(limit, step.to)
+    end
+    local wanted
+    if recipe.altScroll then
+      wanted = math.ceil(math.max(1, limit - skill) / ((plan.gain and plan.gain > 0) and plan.gain or 1))
+    else
+      local c = recipe.colors
+      local threshold = c and c[2]
+      if c and c[2] <= skill and plan.formulaFallback then threshold = c[3] end
+      if threshold and threshold > skill then limit = math.min(limit, threshold) end
+      wanted = craftsToReach(recipe, skill, math.max(skill, limit))
+      if not wanted or wanted <= 0 then wanted = plan.crafts or 1 end
+    end
+    local cap = VP.Earn and VP.Earn.Batch and VP.Earn.Batch() or 20
+    wanted = math.max(1, math.min(wanted, cap))
+
+    local items, order = {}, {}
+    local function add(id, per)
+      if id then
+        if not items[id] then items[id] = 0; order[#order + 1] = id end
+        items[id] = items[id] + per
+      end
+    end
+    for _, rg in ipairs(recipe.reagents or {}) do add(rg[1], rg[2]) end
+    add(vellum, 1)
+
+    local scrolls = B.countScrolls()
+    local b = d.enchScrollBatch
+    if type(b) ~= "table" or b.spell ~= plan.spell or b.vellum ~= vellum or skill < (b.start or skill) then
+      b = nil
+      d.enchScrollBatch = nil
+    end
+    if b then
+      if scrolls > (b.lastScrolls or 0) then b.made = (b.made or 0) + scrolls - (b.lastScrolls or 0) end
+      b.lastScrolls = scrolls
+      local bySkill = math.floor(math.max(0, skill - b.start) / (b.gain or 1))
+      b.made = math.max(b.made or 0, math.min(b.total, bySkill))
+      if b.made >= b.total then b.done = true end
+      if b.done then
+        if B.postable() then
+          plan.scrollBatchDone = true
+          plan.scrollVellum = vellum
+          plan.need, plan.needOrder, plan.needFull = {}, {}, {}
+          return
+        end
+        b = nil
+        d.enchScrollBatch = nil
+      end
+    end
+
+    local money = GetMoney and tonumber((GetMoney())) or nil
+    local prices = {}
+    for _, id in ipairs(order) do
+      local unit = VP.Prices and VP.Prices.ByID and VP.Prices.ByID(prof, id)
+      if (not unit or unit <= 0) and VP.Auction and VP.Auction.Reference then unit = VP.Auction.Reference(prof, id) end
+      prices[id] = tonumber(unit) or 0
+      if prices[id] <= 0 then
+        for _, vv in pairs(prof.vellum or {}) do
+          for req, vid in pairs(vv) do
+            if vid == id and prof.vellumPrice and prof.vellumPrice[vid] then prices[id] = tonumber(prof.vellumPrice[vid]) or 0 end
+          end
+        end
+      end
+    end
+    local function affordable(count)
+      if not money then return true end
+      local cost = 0
+      for _, id in ipairs(order) do
+        cost = cost + math.max(0, items[id] * count - countOwned(plan, id)) * prices[id]
+      end
+      return cost <= money
+    end
+
+    local remaining = wanted
+    if b and ((b.made or 0) > 0 or b.bought) then
+      remaining = math.max(1, math.min(cap, b.total - (b.made or 0)))
+    end
+    if not b or ((b.made or 0) == 0 and not b.bought) then
+      local initial = remaining
+      while remaining > 1 and not affordable(remaining) do remaining = remaining - 1 end
+      if remaining < initial then plan.goldCapped = true end
+    else
+      -- Preserve a partially completed batch; only reduce purchases if current gold cannot cover them.
+      if not affordable(remaining) then
+        local fitted = remaining
+        while fitted > 1 and not affordable(fitted) do fitted = fitted - 1 end
+        -- If nothing has been crafted, it is still safe to shrink an unaffordable purchase.
+        if (b.made or 0) == 0 then remaining = fitted end
+      end
+    end
+
+    local bought = b and b.bought or false
+    for _, id in ipairs(order) do
+      if n(plan.mail, id) > 0 or n(plan.transit, id) > 0 then bought = true end
+    end
+    local made = b and b.made or 0
+    b = b or { spell = plan.spell, vellum = vellum, start = skill, made = 0, lastScrolls = scrolls,
+      gain = (plan.gain and plan.gain > 0) and plan.gain or 1 }
+    b.total = made + remaining
+    b.bought = bought
+    d.enchScrollBatch = b
+
+    local need, orderNeed, gross = {}, {}, {}
+    for _, id in ipairs(order) do
+      local total = items[id] * remaining
+      gross[id] = total
+      local miss = total - countOwned(plan, id)
+      if miss > 0 then need[id] = miss; orderNeed[#orderNeed + 1] = id end
+    end
+    plan.crafts = remaining
+    plan.need, plan.needOrder = need, orderNeed
+    plan.needFull = {}
+    for id, v in pairs(need) do plan.needFull[id] = v end
+    plan.gross = {}
+    for _, rg in ipairs(recipe.reagents or {}) do plan.gross[rg[1]] = (plan.gross[rg[1]] or 0) + rg[2] * remaining end
+    plan.vellumGross = { [vellum] = remaining }
+    plan.scrollVellum = vellum
+    plan.scrollBatch = true
+    plan.scrollBatchItems = items
+  end
+
+  -- Number of complete casts available now, or including mail/transit.
+  function B.available(plan, where)
+    local best
+    for id, per in pairs(plan.scrollBatchItems or {}) do
+      local have = n(plan.bags, id)
+      if where == "all" then have = have + n(plan.mail, id) + n(plan.transit, id) + n(plan.bank, id) end
+      local c = math.floor(have / math.max(1, per))
+      if not best or c < best then best = c end
+    end
+    return best or 0
+  end
+
+  function EN.ScrollBatchHold(plan)
+    plan = plan or VP.plan
+    if not plan or not plan.enchMode or not plan.scrollBatch or B.full() then return false end
+    if VP.Earn and VP.Earn.On and VP.Earn.On() then return false end
+    if B.available(plan, "bags") > 0 then return true end
+    -- Purchased materials may still be waiting in the mail.
+    for id in pairs(plan.scrollBatchItems or {}) do
+      if n(plan.mail, id) > 0 or n(plan.transit, id) > 0 then
+        if B.available(plan, "all") > 0 then return true end
+      end
+    end
+    -- While shopping for the batch, do not interrupt to post.
+    if VP.Auction and VP.Auction.IsOpen() and next(plan.need or {}) then
+      for id in pairs(plan.scrollBatchItems or {}) do
+        if n(plan.mail, id) > 0 or n(plan.transit, id) > 0 then return true end
+      end
+      for _, s in ipairs(EN.ScrollStacks()) do
+        local b = db().enchScrollBatch
+        if b and (b.made or 0) > 0 then return true end
+        break
+      end
+    end
+    return false
+  end
+
+  function B.decisionOverride(plan)
+    if not plan.scrollBatch or not EN.Knows(plan.spell) or B.full() then return nil end
+    local A, M = VP.Auction, VP.Mail
+    local ah = A and A.IsOpen()
+    local mailOpen = M and M.IsOpen and M.IsOpen()
+    if mailOpen then return nil end
+    local missing
+    for _, id in ipairs(plan.needOrder or {}) do
+      if n(plan.need, id) > 0 and not (A and A.IsUnavailable and A.IsUnavailable(id)) then missing = missing or id end
+    end
+    local incoming = false
+    for id in pairs(plan.scrollBatchItems or {}) do
+      if n(plan.mail, id) > 0 or n(plan.transit, id) > 0 then incoming = true end
+    end
+    local inBagsNow = B.available(plan, "bags") > 0
+
+    -- Collect all purchased ingredients together before starting to craft.
+    if not ah and incoming and not inBagsNow then
+      if missing then
+        local d = EN.AhBuy(plan, missing, plan.need[missing], "для " .. plan.recipe.name)
+        -- Force the auction-house instruction even if this particular item is partly in mail.
+        local text = "Главное: иди к аукционеру: докупи " .. EN.Name(missing) .. " x" .. plan.need[missing] .. " для всей партии"
+        return { click = "window", ench = true, plannedBuy = { id = missing, count = plan.need[missing] }, label = text, todo = text }
+      end
+      return nil
+    end
+    if not ah and inBagsNow then
+      -- Continue crafting with what is in the bags; leave other purchases until the batch needs them.
+      if plan.step.rod and plan.step.rod > 0 and rodTierOwned(plan) < plan.step.rod then return nil end
+      local count = math.min(plan.crafts, B.available(plan, "bags"))
+      local text = "Главное: сделай " .. plan.recipe.name .. " x" .. count .. " на " .. EN.Name(plan.scrollVellum) .. " (ЛКМ)"
+      return { click = "enchenchant", ench = true, spell = plan.spell, vellum = plan.scrollVellum,
+        secureSpell = plan.recipe.name, count = count, label = text, todo = text }
+    end
+    return nil
+  end
 end
 
 -- Scrolls made on vellums: post at the AH with the fast-sell price.
