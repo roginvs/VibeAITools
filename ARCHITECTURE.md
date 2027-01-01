@@ -1,4 +1,4 @@
-# ARCHITECTURE.md — VibeProf 0.9.1
+# ARCHITECTURE.md — VibeAITools 0.9.1
 
 ## Файлы (порядок загрузки = .toc)
 
@@ -38,7 +38,7 @@
 
 ## Сохранённые данные и владельцы
 
-`VibeProfDB` — на персонажа; `VibeProfAccountDB` — на аккаунт.
+`VibeAIToolsDB` — на персонажа; `VibeAIToolsAccountDB` — на аккаунт.
 
 | Поле | Владелец |
 |---|---|
@@ -51,30 +51,30 @@
 | `earnLimit`, `earnStats` | Earn |
 | `enchBought`, `enchJunk`, `enchDEConfirmed` | Enchant |
 | `debug` | Debug |
-| `VibeProfAccountDB.enchNeeds` | Account |
+| `VibeAIToolsAccountDB.enchNeeds` | Account |
 
 Миграция: при первом запуске старые `spent`/`bulk` переносятся в `spentByProf.jc`/`bulkByProf.jc` (`perProfMigrated`). Настройки не теряются.
 
 
 ### 0.12.2: что хранится на персонажа, а что на аккаунт
 
-`VibeProfDB` объявлен в .toc как `SavedVariablesPerCharacter`, поэтому всё в нём своё у каждого персонажа. `VibeProfAccountDB` (`SavedVariables`) общий для аккаунта.
+`VibeAIToolsDB` объявлен в .toc как `SavedVariablesPerCharacter`, поэтому всё в нём своё у каждого персонажа. `VibeAIToolsAccountDB` (`SavedVariables`) общий для аккаунта.
 
 | Ключ | Где | Область |
 |---|---|---|
-| `tab`, `workMode`, `optionsGeneral` | VibeProfDB | персонаж (выбранная вкладка/режим) |
-| `choices`, `milestones`, `bank` | VibeProfDB | персонаж (выбор плана, вехи, кэш банка) |
-| `recipes`, `recipesUnknown`, `recipesScanned` | VibeProfDB | персонаж |
-| `mail`, `mailMeta`, `mailPending`, `mailBuys`, `mailBuysMigrated`, `moneyMail`, `mailScannedAt` | VibeProfDB | персонаж |
-| `spentByProf`, `bulkByProf`, `spent`, `bulk` | VibeProfDB | персонаж |
-| `earnLimit`, `earnStats`, `earnStrategies` | VibeProfDB | персонаж |
-| `ahPosted`, `enchBought`, `enchJunk`, `enchDEConfirmed`, `enchDEOff`, `enchBuyGreensOff` | VibeProfDB | персонаж |
-| `daily`, `jcDaily*`, `cookDaily*` | VibeProfDB | персонаж |
-| `emblemOn` | VibeProfDB | персонаж |
-| `debug`, `lastError`, `lastErrorAt`, `lastErrorStack` | VibeProfDB | персонаж |
-| `capPercent`, `prof`, `sellAH`, `sellFirst`, `sellPriceMode`, `autoBags`, `autoBagsEvict`, `enchOwnGear`, `sellKeep`, `button`, `window`, `hidden` | VibeProfDB | персонаж (настройки и положение окна тоже свои у каждого) |
-| `schema`, флаги `*Migrated*`, `*Default1xx`, `launcherShown041`, `capHintShown`, `perProfMigrated`, `tradeFilterRepair025` | VibeProfDB | персонаж (служебные) |
-| `enchNeedsByChar["Имя-Реалм"]` | VibeProfAccountDB | аккаунт, запись на каждого персонажа |
+| `tab`, `workMode`, `optionsGeneral` | VibeAIToolsDB | персонаж (выбранная вкладка/режим) |
+| `choices`, `milestones`, `bank` | VibeAIToolsDB | персонаж (выбор плана, вехи, кэш банка) |
+| `recipes`, `recipesUnknown`, `recipesScanned` | VibeAIToolsDB | персонаж |
+| `mail`, `mailMeta`, `mailPending`, `mailBuys`, `mailBuysMigrated`, `moneyMail`, `mailScannedAt` | VibeAIToolsDB | персонаж |
+| `spentByProf`, `bulkByProf`, `spent`, `bulk` | VibeAIToolsDB | персонаж |
+| `earnLimit`, `earnStats`, `earnStrategies` | VibeAIToolsDB | персонаж |
+| `ahPosted`, `enchBought`, `enchJunk`, `enchDEConfirmed`, `enchDEOff`, `enchBuyGreensOff` | VibeAIToolsDB | персонаж |
+| `daily`, `jcDaily*`, `cookDaily*` | VibeAIToolsDB | персонаж |
+| `emblemOn` | VibeAIToolsDB | персонаж |
+| `debug`, `lastError`, `lastErrorAt`, `lastErrorStack` | VibeAIToolsDB | персонаж |
+| `capPercent`, `prof`, `sellAH`, `sellFirst`, `sellPriceMode`, `autoBags`, `autoBagsEvict`, `enchOwnGear`, `sellKeep`, `button`, `window`, `hidden` | VibeAIToolsDB | персонаж (настройки и положение окна тоже свои у каждого) |
+| `schema`, флаги `*Migrated*`, `*Default1xx`, `launcherShown041`, `capHintShown`, `perProfMigrated`, `tradeFilterRepair025` | VibeAIToolsDB | персонаж (служебные) |
+| `enchNeedsByChar["Имя-Реалм"]` | VibeAIToolsAccountDB | аккаунт, запись на каждого персонажа |
 
 Утечек состояния персонажа через таблицу аккаунта не найдено. В сохранённых данных Булкобабы видно, что вкладку «Наложение чар» он выбрал сам (журнал 00:16:01). С 0.12.2 при первом обращении к вкладке после входа, когда список навыков загружен, вкладка профессии, которой у персонажа нет, заменяется на профессию, которая у него есть, иначе на «Зарабатывание». Отдельная миграция не нужна: данные и так лежат по персонажам, настройки не меняются.
 

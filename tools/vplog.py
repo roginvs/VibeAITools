@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Compact digest of VibeProf SavedVariables debug logs (token-saving first step for in-game bugs).
+"""Compact digest of VibeAITools SavedVariables debug logs (token-saving first step for in-game bugs).
 
 Usage:
   python3 tools/vplog.py                     # latest session of the most recently changed character
   python3 tools/vplog.py Булкодевка          # latest session of that character
-  python3 tools/vplog.py path/to/VibeProf.lua
+  python3 tools/vplog.py path/to/VibeAITools.lua
   python3 tools/vplog.py Булкодевка --since 22:00
   python3 tools/vplog.py Булкодевка --last 10     # last 10 minutes before the last log entry
   python3 tools/vplog.py --chars             # characters by SV modification time, newest first
@@ -17,7 +17,7 @@ import os
 import re
 import sys
 
-WTF = "/media/vasilii/externalssd/WorldOfWarcraft/WTF/Account/*/*/*/SavedVariables/VibeProf.lua"
+WTF = "/media/vasilii/externalssd/WorldOfWarcraft/WTF/Account/*/*/*/SavedVariables/VibeAITools.lua"
 GAP_SECONDS = 10 * 60
 MAX_LINES = 60
 
@@ -38,7 +38,7 @@ def resolve(arg):
         return arg
     files = sv_files()
     if not files:
-        sys.exit("VibeProf SavedVariables not found under " + WTF)
+        sys.exit("VibeAITools SavedVariables not found under " + WTF)
     if not arg:
         return files[0]
     for f in files:
@@ -160,8 +160,8 @@ def fmt(item):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Compact VibeProf SavedVariables log digest")
-    ap.add_argument("who", nargs="?", help="character name or path to VibeProf.lua")
+    ap = argparse.ArgumentParser(description="Compact VibeAITools SavedVariables log digest")
+    ap.add_argument("who", nargs="?", help="character name or path to VibeAITools.lua")
     ap.add_argument("--since", help="HH:MM, keep entries at or after this time")
     ap.add_argument("--last", type=int, help="keep the last N minutes before the last entry")
     ap.add_argument("--all", action="store_true", help="whole ring buffer")
@@ -171,7 +171,7 @@ def main():
 
     if a.chars:
         if not sv_files():
-            print('no VibeProf SavedVariables found (this option looks in the game WTF folder on the user machine)')
+            print('no VibeAITools SavedVariables found (this option looks in the game WTF folder on the user machine)')
         for f in sv_files():
             mt = datetime.datetime.fromtimestamp(os.path.getmtime(f))
             print("%s  %-12s  %s" % (mt.strftime("%Y-%m-%d %H:%M:%S"), char_name(f), f))
