@@ -155,7 +155,7 @@ local ROLE_STATS = {
 function SR.Specs()
   local _, class = VP.Safe(UnitClass, "player")
   if not class or not ROLE[class] then return nil, class end
-  local groups = tonumber(VP.Safe(GetNumTalentGroups, false, false)) or 1
+  local groups = tonumber((VP.Safe(GetNumTalentGroups, false, false))) or 1
   local out, seen = {}, {}
   for g = 1, math.max(1, math.min(groups, 2)) do
     local best, bestPts = nil, 0
@@ -453,7 +453,7 @@ function SR.Filter(list, noExtra)
   if earn and not noExtra then
     -- Gems and consumables in bags that are not useful for either spec.
     for bag = 0, (NUM_BAG_SLOTS or 4) do
-      local slots = tonumber(VP.Safe(GetContainerNumSlots, bag)) or 0
+      local slots = tonumber((VP.Safe(GetContainerNumSlots, bag))) or 0
       for slot = 1, slots do
         local key = tostring(bag) .. ":" .. tostring(slot)
         if not seen[key] then

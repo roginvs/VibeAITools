@@ -795,7 +795,7 @@ function S.AllAHStacks(plan)
             for slot = 1, tonumber((VP.Safe(GetContainerNumSlots, bag))) or 0 do
               local l = VP.Safe(GetContainerItemLink, bag, slot)
               local iid = type(l) == "string" and tonumber((l:match("item:(%d+)"))) or nil
-              if iid == st.id then total = total + (tonumber(select(2, VP.Safe(GetContainerItemInfo, bag, slot))) or 1) end
+              if iid == st.id then total = total + (tonumber((select(2, VP.Safe(GetContainerItemInfo, bag, slot)))) or 1) end
             end
           end
           enchBags[st.id] = VP.Enchant.SellableAmount(enchPlan, st.id, total)

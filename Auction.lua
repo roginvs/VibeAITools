@@ -1822,7 +1822,7 @@ function A.PostOne(prof, st)
     -- 0.11.4: the stack may have moved or been split since the offer was built. Find it again by item id.
     local found
     for bag = 0, (NUM_BAG_SLOTS or 4) do
-      local slots = tonumber(VP.Safe(GetContainerNumSlots, bag)) or 0
+      local slots = tonumber((VP.Safe(GetContainerNumSlots, bag))) or 0
       for slot = 1, slots do
         local l2 = VP.Safe(GetContainerItemLink, bag, slot)
         local id2 = type(l2) == "string" and tonumber((l2:match("item:(%d+)"))) or nil
