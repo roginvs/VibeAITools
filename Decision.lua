@@ -1887,6 +1887,7 @@ function VP.RefreshBody()
     VP.plan = ep
     local text = "У персонажа нет наложения чар"
     local ed = { click = "window", ench = true, done = true, label = text, todo = text }
+    VP.Enchant.CacheTooltip(ep, ed)
     VP.decision = ed
     VP.refreshSeq = (VP.refreshSeq or 0) + 1
     UI.UpdateLauncher(ed, ep)
@@ -1934,6 +1935,7 @@ function VP.RefreshBody()
     if ed.ench == nil and (ed.illiquidVendor) then ed.ench = true end
     if VP.Auction.pendingPost and (ed.click == "post" or ed.click == "sellscan" or ed.click == "wait") then ed.ench = true end
     ed.nextActions = {}
+    VP.Enchant.CacheTooltip(ep, ed)
     VP.decision = ed
     VP.refreshSeq = (VP.refreshSeq or 0) + 1
     UI.UpdateLauncher(ed, ep)

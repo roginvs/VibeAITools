@@ -154,21 +154,24 @@ local function purchaseCost(plan, list)
   return cost, unknown
 end
 
-function T.MoneyLines(plan)
+-- Shared leveling tooltip formatting for jewelcrafting and enchanting.
+function T.PurchaseText(r)
+  if r.price then
+    return r.name .. " x" .. r.buy .. ": " .. r.buy .. " x " .. VP.Money(r.price) .. " = " .. VP.Money(r.price * r.buy)
+  end
+  return r.name .. " x" .. r.buy .. ": цена ? - проверь на аукционе"
+end
+
+local function moneyReport(gold, spend, total, unknown, estimate)
   local lines = {}
-  local gold = tonumber((VP.Safe(GetMoney))) or 0
   lines[#lines + 1] = "|cffffd100Золото: " .. VP.MoneyFull(gold) .. "|r"
-  if VP.Spend then
-    local t = VP.Spend.Totals()
-    local spent = VP.MoneyFull(t.net)
-    if t.net < 0 then spent = "-" .. VP.MoneyFull(-t.net) end
+  if spend then
+    local spent = VP.MoneyFull(spend.net)
+    if spend.net < 0 then spent = "-" .. VP.MoneyFull(-spend.net) end
     lines[#lines + 1] = "Потрачено на прокачку: " .. spent
   end
-  if plan then
-    local total, unknown = purchaseCost(plan, plan.buyTotal)
-    local now, nowUnknown = purchaseCost(plan, plan.buyNow)
-    lines[#lines + 1] = col(YELLOW, "Ещё нужно (оценка): " .. VP.MoneyFull(total)
-      .. " до " .. tostring(plan.prof.target) .. " (текущий шаг: " .. VP.MoneyFull(now) .. ")"
+  if estimate then
+    lines[#lines + 1] = col(YELLOW, estimate
       .. (unknown > 0 and (" + нет цены для " .. unknown .. " " .. VP.Plural(unknown, "товара", "товаров", "товаров")) or ""))
     if gold < total then
       lines[#lines + 1] = col(RED, "Не хватит: недостаёт " .. VP.MoneyFull(total - gold)
@@ -180,6 +183,18 @@ function T.MoneyLines(plan)
     end
   end
   return lines
+end
+
+function T.MoneyLines(plan)
+  local gold = tonumber((VP.Safe(GetMoney))) or 0
+  local spend = VP.Spend and VP.Spend.Totals() or nil
+  if plan then
+    local total, unknown = purchaseCost(plan, plan.buyTotal)
+    local now = purchaseCost(plan, plan.buyNow)
+    return moneyReport(gold, spend, total, unknown, "Ещё нужно (оценка): " .. VP.MoneyFull(total)
+      .. " до " .. tostring(plan.prof.target) .. " (текущий шаг: " .. VP.MoneyFull(now) .. ")")
+  end
+  return moneyReport(gold, spend, 0, 0, nil)
 end
 
 function T.Build(d, plan)
@@ -679,6 +694,9 @@ function T.StepKey(plan)
   if not plan then return "none" end
   local prof = plan.prof or {}
   local key = tostring(prof.key or prof.name or "")
+  if plan.enchMode and plan.step then
+    return key .. ":ench:" .. tostring(plan.step.from)
+  end
   if plan.current then
     local c = plan.current
     return key .. ":step:" .. tostring(c.step.id or c.index) .. ":" .. tostring(c.index)
@@ -701,17 +719,6 @@ end
 function T.BuildStable(d, plan, width, measure)
   width = width or 480
   measure = measure or T.EstimateWidth
-  if plan and plan.enchMode and VP.Enchant then
-    local out = { sections = {} }
-    local text = UI.Instruction(d, plan)
-    for line in tostring(text):gmatch("[^\n]+") do
-      for _, w in ipairs(T.Wrap(line, 3, width or 480, measure or T.EstimateWidth)) do out[#out + 1] = w end
-    end
-    for _, line in ipairs(VP.Enchant.TooltipLines(plan)) do
-      for _, w in ipairs(T.Wrap(line, 2, width or 480, measure or T.EstimateWidth)) do out[#out + 1] = w end
-    end
-    return out
-  end
   if plan and plan.earnMode and VP.Earn then
     local out = { sections = {} }
     local text = UI.Instruction(d, plan)
@@ -746,7 +753,9 @@ function T.BuildStable(d, plan, width, measure)
   -- 1. Action / instruction
   begin("action")
   local instruction = UI.Instruction(d, plan)
-  local color = plan and UI.HasAction(d) and VP.IsActive() and GREEN or YELLOW
+  local ench = plan and plan.enchMode and VP.Enchant
+  local enchAction = ench and d and type(d.click) == "string" and d.click:sub(1, 4) == "ench"
+  local color = plan and (UI.HasAction(d) or enchAction) and VP.IsActive() and GREEN or YELLOW
   -- Keep the main task and the optional tasks on separate lines.
   local parts = {}
   for line in tostring(instruction):gmatch("[^\n]+") do parts[#parts + 1] = line end
@@ -765,7 +774,7 @@ function T.BuildStable(d, plan, width, measure)
       end
     end
     local here = nil
-    if d and plan and UI.TaskView and not UI.PausedInstruction() and not UI.BusyStatus(d) then
+    if d and plan and not ench and UI.TaskView and not UI.PausedInstruction() and not UI.BusyStatus(d) then
       local view = UI.TaskView(d, plan)
       here = view.here
     end
@@ -778,7 +787,7 @@ function T.BuildStable(d, plan, width, measure)
     end
     -- Errors remain the primary message; don't add unrelated click details to them.
     local expected = nil
-    if d and plan and UI.TaskView and here and not shownHere then
+    if d and plan and not ench and UI.TaskView and here and not shownHere then
       local view = UI.TaskView(d, plan)
       expected = view.main
       local matches = first == expected
@@ -816,7 +825,33 @@ function T.BuildStable(d, plan, width, measure)
     else
       put(col(RED, prof.name .. ": не изучено"))
     end
-    if plan.current then
+    if ench and plan.enchTip and plan.state == "level" and plan.step then
+      local c = plan.enchTip
+      local function line(text)
+        for _, w in ipairs(T.Wrap(text, 2, width, measure)) do lines[#lines + 1] = w end
+      end
+      line(col(YELLOW, "Шаг " .. c.index .. " (" .. plan.step.from .. "-" .. plan.step.to .. "): " .. plan.recipe.name)
+        .. " (" .. c.colorCode .. c.color .. "|r)")
+      local text
+      if c.rodStep then
+        text = "Осталось сделать: 1 шт. (жезл), до навыка " .. c.curEnd
+      else
+        text = "Осталось сделать: ~" .. plan.crafts .. " шт. до навыка " .. c.curEnd
+      end
+      if plan.maxRank and plan.skill >= plan.maxRank and plan.maxRank < prof.target then
+        text = "Достигнут предел ранга " .. plan.maxRank .. ": сначала выучи следующий ранг у тренера наложения чар"
+      elseif plan.maxRank and c.curEnd >= plan.maxRank and plan.maxRank < prof.target then
+        text = text .. " (затем тренер)"
+      end
+      line(col(plan.skill >= (plan.maxRank or 0) and RED or YELLOW, text))
+      if c.nextColorAt then
+        local t = c.colorCode .. "С навыка " .. c.nextColorAt .. "|r" .. " станет " .. c.nextColorCode .. c.nextColor .. "|r"
+        line(t .. " (~" .. c.nextColorCrafts .. " шт.)"
+          .. (c.endSkill > c.curEnd and (" | отрезок закупки: " .. plan.skill .. "-" .. c.endSkill) or ""))
+      elseif c.endSkill ~= c.curEnd and c.endSkill > plan.skill then
+        line(col(YELLOW, "Отрезок закупки: " .. plan.skill .. "-" .. c.endSkill))
+      end
+    elseif plan.current then
       local st = plan.current
       put(col(YELLOW, "Шаг " .. st.index .. " (" .. st.step.from .. "-" .. st.step.to .. "): " .. recipesText(st)))
       put(col(st.crafts > 0 and YELLOW or GREEN,
@@ -834,6 +869,144 @@ function T.BuildStable(d, plan, width, measure)
 
   -- 4. Materials for the current step
   begin("materials")
+  if ench then
+    local c = plan.enchTip
+    if not c then return lines end
+    local function flow(text, limit)
+      if not text or text == "" then return end
+      for _, w in ipairs(T.Wrap(text, limit or 2, width, measure)) do lines[#lines + 1] = w end
+    end
+    if plan.state ~= "level" then
+      if #c.learn > 0 then
+        begin("learn")
+        put(col(HEAD, "Обучение"))
+        for _, l in ipairs(c.learn) do flow(col(YELLOW, l)) end
+      end
+      begin("money")
+      for _, l in ipairs(moneyReport(c.gold, c.spend, 0, 0, nil)) do flow(l) end
+    else
+      put(col(HEAD, "Материалы для прокачки до навыка " .. tostring(c.endSkill)))
+      for _, r in ipairs(c.rows) do
+        local name = r.name
+        if r.kind == "свитки" then name = name .. " (для свитков)"
+        elseif r.kind == "жезл" then name = name .. " (жезл)"
+        elseif r.kind == "формула" then name = name .. " (формула)" end
+        flow(string.format("%s%s: нужно %d | сумки %d | банк %d | почта %d | в пути %d|r",
+          T.RowColor(r), name, r.need, r.bags, r.bank, r.mail, r.transit))
+      end
+      if #c.rows == 0 then put(col(GREY, "Для этого отрезка материалы не нужны")) end
+      if plan.step and ((plan.step.rod or 0) > 0 or c.rod or c.missingRod) then
+        if c.missingRod then
+          flow(col(RED, "Жезл: нет " .. c.missingRod .. " - " .. (c.missingRodKnown and "сделай " or "выучи и сделай ")
+            .. c.missingRodRecipe .. " x1"))
+        elseif c.rod then
+          put(col(HEAD, "Жезл: ") .. col(GREEN, c.rod))
+        end
+      end
+
+      begin("buy")
+      local buys = 0
+      for _, r in ipairs(c.rows) do
+        if r.buy > 0 then
+          if buys == 0 then put(col(HEAD, "Купить")) end
+          buys = buys + 1
+          local kind = r.kind and (" [" .. r.kind .. "]") or ""
+          flow(col(YELLOW, T.PurchaseText(r) .. kind))
+        end
+      end
+      if buys > 0 then
+        put(sumLine(plan, c.rows, "До " .. tostring(c.endSkill)))
+      else
+        put(col(GREEN, "Купить: нечего, все материалы есть, на почте или в пути"))
+      end
+
+      begin("money")
+      local total, unknown = 0, 0
+      for _, r in ipairs(c.rows) do
+        if r.buy > 0 then
+          if r.price then total = total + r.price * r.buy else unknown = unknown + 1 end
+        end
+      end
+      local ml = moneyReport(c.gold, c.spend, total, unknown,
+        "Ещё нужно (оценка): " .. VP.MoneyFull(total) .. " до " .. tostring(c.endSkill))
+      for _, l in ipairs(ml) do flow(l) end
+      if plan.goldCapped or c.availableCost < total then
+        local parts = {}
+        for _, r in ipairs(c.rows) do
+          if r.now < r.buy then
+            parts[#parts + 1] = r.name .. " x" .. r.now .. " из " .. r.buy
+          end
+        end
+        if #parts > 0 then
+          flow(col(YELLOW, "Лимит по золоту, сейчас купит: " .. table.concat(parts, ", ")
+            .. " (~" .. VP.Money(c.availableCost) .. ")"), 3)
+        end
+      end
+      if c.spend then
+        local t = c.spend
+        flow("Потрачено на покупки: " .. VP.MoneyFull(t.purchases) .. " | Потрачено на обучение: "
+          .. VP.MoneyFull(t.training))
+        flow("Получено от продаж: " .. VP.MoneyFull(t.sales) .. " | Итого на прокачку: " .. VP.MoneyFull(t.net))
+      end
+
+      begin("details")
+      local mail, transit, pending = {}, {}, {}
+      for _, r in ipairs(c.rows) do
+        if r.mail > 0 then mail[#mail + 1] = r.name .. " x" .. r.mail end
+        if r.transit > 0 then
+          transit[#transit + 1] = r.name .. " x" .. r.transit .. (r.eta and (" (ещё ~" .. r.eta .. ")") or "")
+        end
+        if r.pending > 0 then pending[#pending + 1] = r.name .. " x" .. r.pending end
+      end
+      flow(col(HEAD, "На почте: ") .. (#mail > 0 and col(YELLOW, table.concat(mail, ", ") .. " - забери письма") or col(GREY, "-")), 2)
+      flow(col(HEAD, "Письма в пути: ") .. (#transit > 0 and col(YELLOW, table.concat(transit, ", ")) or col(GREY, "-")), 2)
+      if #pending > 0 then flow(col(HEAD, "Покупка подтверждается: ") .. col(YELLOW, table.concat(pending, ", "))) end
+
+      begin("craft")
+      put(col(HEAD, "Что делать дальше"))
+      if c.missingRod then
+        flow(col(YELLOW, "Сначала: " .. (c.missingRodKnown and "" or "выучи и ") .. "сделай " .. c.missingRodRecipe
+          .. " x1" .. (c.missingRodBags and " (материалы в сумках есть)" or " (сначала собери материалы)")))
+      end
+      for i, q in ipairs(c.craft) do
+        if i > 3 then
+          put(col(GREY, "... и ещё шагов в этом отрезке: " .. (#c.craft - 3)))
+          break
+        end
+        local verb = q.kind == "enchant" and "Наложить чары: " or "Сделать: "
+        local text = verb .. q.name .. " x" .. q.count .. " (" .. q.from .. "-" .. q.to .. ")"
+        if q.target then text = text .. " -> " .. q.target end
+        if i == 1 then
+          if plan.maxRank and plan.skill >= plan.maxRank and plan.maxRank < plan.prof.target then text = text .. " | сначала выучи следующий ранг"
+          elseif not q.known then text = text .. " | сначала выучи рецепт"
+          elseif c.missingRod then text = text .. " | сначала нужен жезл"
+          else text = text .. " | из сумок сейчас: " .. q.can .. " шт." end
+        end
+        flow(col(i == 1 and YELLOW or GREY, text))
+      end
+      if #c.craft == 0 then
+        put(col(YELLOW, "Сначала выучи следующий ранг у тренера наложения чар"))
+      end
+      if c.own then flow(col(HEAD, c.own)) end
+
+      begin("learn")
+      if #c.learn > 0 then
+        put(col(HEAD, "Предстоит выучить / купить рецепты"))
+        for _, l in ipairs(c.learn) do flow(col(YELLOW, l)) end
+      end
+
+      begin("next")
+      flow(col(HEAD, "Дальше: ") .. col(GREY, c.next or ("прокачка до " .. plan.prof.target)))
+    end
+
+    begin("warnings")
+    if VP.lastError then flow(col(RED, "Последняя ошибка: " .. tostring(VP.lastError))) end
+    if VP.Bags and VP.Bags.full then flow(col(RED, VP.Sell.FullBagsText(plan, true))) end
+    for _, w in ipairs(c.warnings) do flow(col(YELLOW, w)) end
+    flow(col(GREY, [[Распыление: ненужные зелёные, синие и эпические вещи. Надетые вещи, комплекты Outfitter и отмеченные "не продавать" остаются.]]))
+    put(col(GREY, "ПКМ: окно. Перетащить: переместить."))
+    return lines
+  end
   put(col(HEAD, "Материалы для текущего шага"))
   local capacity = T.MaterialCapacity(plan)
   local rows = plan and T.MaterialRows(plan, false) or {}

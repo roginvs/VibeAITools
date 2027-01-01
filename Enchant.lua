@@ -1153,6 +1153,325 @@ function EN.Perform(d)
   return nil
 end
 
+-- Snapshot for the detailed hover tooltip. Built during refresh, never scans bags on hover.
+function EN.CacheTooltip(plan, decision)
+  if plan.enchTip then return plan.enchTip end
+  local prof, d = plan.prof, db()
+  local c = { rows = {}, learn = {}, craft = {}, warnings = {} }
+  plan.enchTip = c
+  c.gold = tonumber(VP.Safe(GetMoney)) or 0
+  if VP.Spend then
+    local t = VP.Spend.Totals()
+    c.spend = { purchases = t.purchases, training = t.training, sales = t.sales, net = t.net }
+  end
+  c.bankCachedAt = d.bank and d.bank.updatedAt or nil
+  if c.bankCachedAt and time and time() - c.bankCachedAt > 7 * 86400 then
+    c.warnings[#c.warnings + 1] = "Банк давно не открывали: открой банк, чтобы обновить данные"
+  elseif not c.bankCachedAt and plan.state == "level" then
+    c.warnings[#c.warnings + 1] = "Банк ещё не сохранён: открой банк, чтобы аддон учёл его содержимое"
+  end
+
+  local prices = {}
+  local function price(id)
+    if prices[id] == nil then
+      local unit = VP.Prices and VP.Prices.ByID and VP.Prices.ByID(prof, id)
+      if (not unit or unit <= 0) and VP.Auction and VP.Auction.Reference then
+        unit = VP.Auction.Reference(prof, id)
+      end
+      prices[id] = (unit and unit > 0) and unit or false
+    end
+    return prices[id] or nil
+  end
+
+  local pending = {}
+  for _, p in ipairs(d.mailPending or {}) do
+    pending[p.id] = (pending[p.id] or 0) + (tonumber(p.count) or 0)
+  end
+
+  local trainerCosts = {}
+  if VP.Craft and VP.Craft.TrainerOpen() then
+    for i = 1, VP.Safe(GetNumTrainerServices) or 0 do
+      local name = VP.Safe(GetTrainerServiceInfo, i)
+      local cost = tonumber(VP.Safe(GetTrainerServiceCost, i))
+      if name and cost and cost >= 0 then trainerCosts[name] = cost end
+    end
+  end
+  local function trainerName(rank)
+    local where = (rank and rank.trainer) or "Лукан Корделл, Штормград или Таладан, Дарнас"
+    return "тренер наложения чар (" .. where .. ")"
+  end
+  local function trainCost(name)
+    local v = trainerCosts[name]
+    return v and (" (" .. VP.Money(v) .. ")") or ""
+  end
+
+  if plan.state == "learn" then
+    local rank = prof.ranks[1]
+    c.learn[1] = "Сейчас: иди к тренеру наложения чар (Лукан Корделл, Штормград или Таладан, Дарнас), выучи Наложение чар" .. trainCost("Наложение чар")
+    return c
+  end
+  if plan.state ~= "level" or not plan.step or not plan.recipe then return c end
+
+  local step, recipe, skill = plan.step, plan.recipe, plan.skill
+  local idx = 1
+  for i, s in ipairs(prof.steps) do
+    if s == step then idx = i; break end
+  end
+  c.index = idx
+  local endSkill = plan.segmentTo or skill
+  c.endSkill = endSkill
+
+  local function colour(r, at)
+    local k = r.colors
+    if at < k[2] then return 1, "оранжевый", "|cffff7f00" end
+    if at < k[3] then return 2, "жёлтый", "|cffffff00" end
+    if at < k[4] then return 3, "зелёный", "|cff40ff40" end
+    return 4, "серый", "|cffaaaaaa"
+  end
+  local ci, cname, ccode = colour(recipe, skill)
+  c.color, c.colorCode = cname, ccode
+  local curEnd = math.min(step.to, plan.maxRank or step.to)
+  if curEnd < skill then curEnd = skill end
+  c.curEnd = curEnd
+  c.rodStep = isRodStep(prof, step)
+  c.known = EN.Knows(plan.spell)
+
+  for k = 2, 4 do
+    local threshold = recipe.colors[k]
+    if threshold and threshold > skill then
+      if not c.rodStep then
+        local _, nn, nc = colour(recipe, threshold)
+        c.nextColor = nn
+        c.nextColorCode = nc
+        c.nextColorAt = threshold
+        c.nextColorCrafts = craftsToReach(recipe, skill, threshold)
+      end
+      break
+    end
+  end
+
+  local bestRod = rodTierOwned(plan)
+  if bestRod > 0 then c.rod = EN.Name(prof.rods[bestRod].item) end
+
+  local order, map = {}, {}
+  local function row(id, kind)
+    if not map[id] then
+      local r = { id = id, name = EN.Name(id), need = 0, bags = n(plan.bags, id), bank = n(plan.bank, id),
+        mail = n(plan.mail, id), transit = n(plan.transit, id), pending = pending[id] or 0, buy = 0, kind = kind }
+      r.have = r.bags + r.bank
+      if r.transit > 0 and VP.Mail and VP.Mail.TransitRemaining then
+        local left = VP.Mail.TransitRemaining(id)
+        if left then r.eta = VP.Mail.FormatRemaining(left) end
+      end
+      map[id] = r
+      order[#order + 1] = r
+    end
+    return map[id]
+  end
+  for _, id in ipairs(plan.needOrder or {}) do
+    local r = row(id, n(plan.vellumGross, id) > 0 and "свитки" or nil)
+    r.need = n(plan.gross, id) + n(plan.vellumGross, id)
+  end
+
+  -- Formula or replacement tool rod required before the current step.
+  if not c.known and step.formula then
+    local r = row(step.formula, "формула")
+    r.need = math.max(r.need, 1)
+  end
+  if (step.rod or 0) > bestRod then
+    local rod = prof.rods[step.rod]
+    local rr = prof.recipes[rod.spell]
+    local incoming
+    for i = step.rod, #prof.rods do
+      local id = prof.rods[i].item
+      if n(plan.mail, id) + n(plan.transit, id) + (pending[id] or 0) > 0 then incoming = id; break end
+    end
+    if incoming then
+      local r = row(incoming, "жезл")
+      r.need = math.max(r.need, 1)
+    else
+      c.missingRod = EN.Name(rod.item)
+      c.missingRodKnown = EN.Knows(rod.spell)
+      c.missingRodRecipe = rr.name
+      for _, rg in ipairs(rr.reagents) do
+        local r = row(rg[1], "жезл")
+        r.need = r.need + rg[2]
+      end
+      local can = 1
+      for _, rg in ipairs(rr.reagents) do
+        can = math.min(can, math.floor(n(plan.bags, rg[1]) / math.max(1, rg[2])))
+      end
+      c.missingRodBags = can > 0
+    end
+  end
+  local extra = {}
+  for id, count in pairs(plan.buyNow or {}) do
+    if count > 0 and not map[id] then extra[#extra + 1] = id end
+  end
+  table.sort(extra)
+  for _, id in ipairs(extra) do
+    local r = row(id, "жезл")
+    r.need = plan.buyNow[id] + countOwned(plan, id)
+  end
+
+  local availableCost = 0
+  for _, r in ipairs(order) do
+    r.buy = math.max(0, r.need - r.have - r.mail - r.transit - r.pending)
+    r.now = r.buy
+    if plan.need and plan.needFull then
+      local inSegment = false
+      for _, id in ipairs(plan.needOrder or {}) do if id == r.id then inSegment = true; break end end
+      if inSegment and plan.goldCapped and r.need <= n(plan.gross, r.id) + n(plan.vellumGross, r.id) then
+        r.now = math.min(r.buy, math.max(0, n(plan.need, r.id) - r.pending))
+      end
+    end
+    if r.buy > 0 then
+      r.price = price(r.id)
+      if r.price then availableCost = availableCost + r.price * r.now end
+    end
+  end
+  c.rows = order
+  c.availableCost = availableCost
+
+  -- Next craft / enchant queue, using the same plan as the purchase decision.
+  local sim = {}
+  for _, id in ipairs(plan.needOrder or {}) do sim[id] = n(plan.bags, id) end
+  for i, seg in ipairs(plan.segment or {}) do
+    local s = seg.step
+    local reqs = {}
+    for _, rg in ipairs(seg.recipe.reagents) do reqs[#reqs + 1] = { rg[1], rg[2] } end
+    local target
+    if s.kind == "enchant" then
+      if i == 1 and EN.OwnGearOn() then
+        local t, why = EN.OwnTarget(seg.spell)
+        if t then
+          target = t.slotName .. " (" .. t.item .. ")"
+          c.own = "«Чарить свои вещи»: включено - " .. target
+          if t.foreign and not t.approved then c.own = c.own .. "; там чужие чары, перед заменой аддон спросит" end
+        else
+          c.own = "«Чарить свои вещи»: включено, но свои вещи не подходят (" .. tostring(why) .. ")"
+        end
+      end
+      if not target then
+        local v = vellumFor(s)
+        if v then
+          reqs[#reqs + 1] = { v, 1 }
+          target = EN.Name(v)
+        end
+      end
+    end
+    local can = seg.crafts
+    for _, rg in ipairs(reqs) do
+      local have = sim[rg[1]]
+      if have == nil then have = n(plan.bags, rg[1]) end
+      can = math.min(can, math.floor(have / math.max(1, rg[2])))
+    end
+    for _, rg in ipairs(reqs) do
+      local have = sim[rg[1]]
+      if have == nil then have = n(plan.bags, rg[1]) end
+      sim[rg[1]] = have - rg[2] * can
+    end
+    c.craft[#c.craft + 1] = { name = seg.recipe.name, count = seg.crafts, can = can,
+      kind = s.kind, target = target, from = seg.from, to = seg.to, known = EN.Knows(seg.spell) }
+  end
+  if step.kind == "enchant" then
+    if not EN.OwnGearOn() then
+      c.own = "«Чарить свои вещи»: выключено - чары накладываются на " .. EN.Name(vellumFor(step))
+    elseif not c.own then
+      local t, why = EN.OwnTarget(plan.spell)
+      c.own = t and ("«Чарить свои вещи»: включено - " .. t.slotName .. " (" .. t.item .. ")")
+        or ("«Чарить свои вещи»: включено, но свои вещи не подходят (" .. tostring(why) .. ")")
+    end
+  end
+
+  -- Upcoming rank, trainer recipes and formulas.
+  local maxRank = plan.maxRank or skill
+  if maxRank < prof.target then
+    for _, rank in ipairs(prof.ranks) do
+      if rank.max > maxRank then
+        local when = skill >= rank.req and "уже можно" or ("с навыка " .. rank.req)
+        c.learn[#c.learn + 1] = rank.name .. " (до " .. rank.max .. "): " .. when .. " - " .. trainerName(rank) .. trainCost(rank.name)
+        break
+      end
+    end
+  end
+
+  local function learnLine(s, at)
+    local sp = s.spell
+    if s.alt and not EN.Knows(sp) and EN.Knows(s.alt) then sp = s.alt end
+    local r = prof.recipes[sp]
+    if not r or EN.Knows(sp) then return nil, sp end
+    local prefix = at <= skill and "Сейчас" or ("С навыка " .. math.max(at, s.from))
+    local text
+    if s.formula then
+      local f = s.formula
+      local fname = EN.Name(f)
+      if n(plan.bags, f) > 0 then
+        text = prefix .. ": выучи " .. r.name .. " - " .. fname .. " лежит в сумках"
+      elseif n(plan.bank, f) > 0 then
+        text = prefix .. ": забери из банка " .. fname .. " x1 и выучи " .. r.name
+      elseif n(plan.mail, f) + n(plan.transit, f) > 0 then
+        text = prefix .. ": забери с почты " .. fname .. " x1 и выучи " .. r.name
+      else
+        local fp = price(f)
+        text = prefix .. ": купи " .. fname .. " x1 - " .. tostring(s.where or "торговец") .. " или аукцион"
+          .. (fp and (" (~" .. VP.Money(fp) .. ")") or "")
+      end
+    else
+      text = prefix .. ": выучи " .. r.name .. " - " .. trainerName((at >= 350) and { trainer = "Налтанис, Даларан" } or nil) .. trainCost(r.name)
+    end
+    return text, sp
+  end
+
+  local learnedSeen = {}
+  local unknownCount = 0
+  for i = idx, #prof.steps do
+    local s = prof.steps[i]
+    if not learnedSeen[s.spell] then
+      learnedSeen[s.spell] = true
+      local text = learnLine(s, i == idx and skill or s.from)
+      if text then
+        c.learn[#c.learn + 1] = text
+        unknownCount = unknownCount + 1
+        if unknownCount >= 2 then break end
+      end
+    end
+  end
+
+  -- What comes after the purchased segment.
+  if endSkill >= prof.target then
+    c.next = "это последний отрезок до " .. prof.target
+  else
+    local search = math.max(endSkill, skill)
+    for i = idx, #prof.steps do
+      local s = prof.steps[i]
+      if s.to > search then
+        local sp = s.spell
+        if s.alt and not EN.Knows(sp) and EN.Knows(s.alt) then sp = s.alt end
+        local r = prof.recipes[sp]
+        if r then
+          c.next = "с навыка " .. math.max(search, s.from) .. " (" .. s.from .. "-" .. s.to .. "): " .. r.name
+          if endSkill >= maxRank and skill < maxRank and maxRank < prof.target then
+            c.next = "выучи следующий ранг у тренера наложения чар; затем " .. c.next
+          end
+          if (s.rod or 0) > 0 then
+            local craftedRod = bestRod
+            for _, seg in ipairs(plan.segment or {}) do
+              local rod, tier = isRodStep(prof, seg.step)
+              if rod and tier > craftedRod then craftedRod = tier end
+            end
+            if s.rod > craftedRod then
+              c.next = c.next .. " | нужен " .. EN.Name(prof.rods[s.rod].item)
+            end
+          end
+        end
+        break
+      end
+    end
+  end
+  return c
+end
+
 function EN.TooltipLines(plan)
   local lines = {}
   if plan.step and plan.recipe then
