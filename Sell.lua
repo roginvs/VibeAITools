@@ -27,8 +27,15 @@ function S.IsOpen()
 end
 
 -- Final products of all plan recipes (including alternatives), minus intermediates.
+local ENCH_RODS_SELL_NEVER = {
+  [6217] = true, [6218] = true, [6338] = true, [6339] = true, [11128] = true, [11130] = true,
+  [11144] = true, [11145] = true, [16206] = true, [16207] = true, [25843] = true, [22461] = true,
+  [25844] = true, [22462] = true, [25845] = true, [22463] = true, [41741] = true, [44451] = true,
+  [41745] = true, [44452] = true, [20815] = true,
+}
+
 function S.Products(prof)
-  if prof._products then return prof._products end
+  if prof._products and prof.key ~= "ench" then return prof._products end
   local products = {}
   for _, r in pairs(prof.recipes) do
     if r.item and not prof.crafted[r.item] then products[r.item] = true end
@@ -38,6 +45,17 @@ function S.Products(prof)
     if r.design then products[r.design] = nil end
   end
   if prof.reserve then for id in pairs(prof.reserve) do products[id] = nil end end
+  -- 0.13.15: enchanting leveling crafts (wands) and items the game refused to disenchant
+  -- go to the vendor. Enchanting rods and profession tools are never products.
+  if prof.key == "ench" and not (VP.SellRules and VP.SellRules.IsEarn and VP.SellRules.IsEarn()) then
+    for _, id in ipairs({ 11287, 11288, 11289, 11290 }) do products[id] = true end
+    local blocked = VP.InitDB().deBlocked
+    if type(blocked) == "table" then
+      for id in pairs(blocked) do products[tonumber(id) or id] = true end
+    end
+    for _, r in ipairs(prof.rods or {}) do products[r.item] = nil end
+    for id in pairs(ENCH_RODS_SELL_NEVER) do products[id] = nil end
+  end
   prof._products = products
   return products
 end

@@ -566,11 +566,56 @@ local function deQuestItem(bag, slot, name, objectives)
   return false
 end
 
+-- 0.13.15: enchanting rods (runed and unruned), profession tools and enchanter-crafted wands
+-- (green, but flagged non-disenchantable) are never disenchanted.
+local DE_NEVER = {
+  [6217] = true, [6218] = true, [6338] = true, [6339] = true, [11128] = true, [11130] = true,
+  [11144] = true, [11145] = true, [16206] = true, [16207] = true, [25843] = true, [22461] = true,
+  [25844] = true, [22462] = true, [25845] = true, [22463] = true, [41741] = true, [44451] = true,
+  [41745] = true, [44452] = true, [20815] = true,
+  [11287] = true, [11288] = true, [11289] = true, [11290] = true, -- Lesser/Greater Magic/Mystic Wand
+}
+EN.DENever = DE_NEVER
+
+-- Item ids that belong to a saved equipment set (Equipment Manager, 3.3.5).
+local function equipmentSetIDs()
+  local set = {}
+  if not GetNumEquipmentSets or not GetEquipmentSetInfo or not GetEquipmentSetLocations then return set end
+  for i = 1, tonumber((VP.Safe(GetNumEquipmentSets))) or 0 do
+    local name = VP.Safe(GetEquipmentSetInfo, i)
+    local locs = name and VP.Safe(GetEquipmentSetLocations, name)
+    if type(locs) == "table" then
+      for _, loc in pairs(locs) do
+        loc = tonumber(loc)
+        if loc and loc >= 0 then
+          local equipped = loc % 2 == 1
+          local rest = math.floor(loc / 2)
+          local bank = rest % 2 == 1
+          rest = math.floor(rest / 2)
+          local bags = rest % 2 == 1
+          rest = math.floor(rest / 2)
+          local link
+          if equipped then
+            link = VP.Safe(GetInventoryItemLink, "player", rest)
+          elseif bags and not bank then
+            link = VP.Safe(GetContainerItemLink, rest % 32, math.floor(rest / 32))
+          end
+          local id = VP.Inventory.ItemID(link)
+          if id then set[id] = true end
+        end
+      end
+    end
+  end
+  return set
+end
+
 function EN.DisenchantCandidates(plan, wantID)
   if db().enchDEOff then return {} end
   local d = db()
   local bought = d.enchBought or {}
   local equipped = equippedIDs()
+  local inSets = equipmentSetIDs()
+  local blocked = type(d.deBlocked) == "table" and d.deBlocked or {}
   local learned, skill = VP.Planner.GetSkill(EN.Prof())
   if not learned then return {} end
   local level = tonumber((VP.Safe(UnitLevel, "player"))) or (plan and tonumber(plan.level)) or 80
@@ -581,7 +626,9 @@ function EN.DisenchantCandidates(plan, wantID)
     local name, _, quality, ilvl, reqLevel, itype, _, _, equipLoc = VP.Safe(GetItemInfo, link or id)
     quality = tonumber(quality) or 0
     ilvl, reqLevel = tonumber(ilvl), tonumber(reqLevel)
-    if quality < 2 or quality > 4 then return end
+    if quality < 2 or quality > 4 then return end -- white/grey never
+    if DE_NEVER[id] or blocked[id] or blocked[tostring(id)] or inSets[id] then return end
+    if VP.Bags and VP.Bags.IsEnchRod and VP.Bags.IsEnchRod(id) then return end
     if quality == 3 and d.enchDEBlueOff then return end
     if quality == 4 and (d.enchDEEpicOff or not reqLevel or reqLevel >= 80) then return end
     if itype ~= "Доспехи" and itype ~= "Оружие" and itype ~= "Armor" and itype ~= "Weapon" then return end
@@ -621,7 +668,10 @@ function EN.DisenchantCandidates(plan, wantID)
     if deQuestItem(bag, slot, name, objectives) then return end
     if keepCache[id] == nil then keepCache[id] = EN.KeepFromDisenchant(id) and true or false end
     if keepCache[id] then return end
-    for _ = 1, count do out[#out + 1] = { id = id, bag = bag, slot = slot, link = link, yield = y, reason = reason, name = name } end
+    for _ = 1, count do
+      out[#out + 1] = { id = id, bag = bag, slot = slot, link = link, yield = y, reason = reason, name = name,
+        ilvl = ilvl, quality = quality }
+    end
   end)
   return out
 end
@@ -717,6 +767,12 @@ EN.AhBuy = ahBuy
 
 local function deDecision(c)
   local what = tostring(c.name or VP.Safe(GetItemInfo, c.link) or EN.Name(c.id))
+  EN.lastDE = { id = c.id, name = what, ilvl = c.ilvl, quality = c.quality, bag = c.bag, slot = c.slot, at = GetTime and GetTime() or 0 }
+  local sig = tostring(c.id) .. ":" .. tostring(c.bag) .. ":" .. tostring(c.slot)
+  if VP.Debug and VP.Debug.Add and EN.loggedDE ~= sig then
+    EN.loggedDE = sig
+    VP.Debug.Add("DE кандидат: " .. what .. " (" .. tostring(c.id) .. ", ilvl " .. tostring(c.ilvl) .. ", q " .. tostring(c.quality) .. ")")
+  end
   local text = "Главное: распыляю " .. what .. " x1: " .. (c.reason or "тебе не нужна")
   if not db().enchDEConfirmed then
     return { click = "enchdeconfirm", cand = c, label = text .. " (ЛКМ: подтвердить распыление)" }
@@ -1740,6 +1796,15 @@ function EN.Macro(d)
     local bag, slot = d.cand.bag, d.cand.slot
     local spell = VP.Safe(GetSpellInfo, 13262) or "Распыление"
     if not bag or not spell then return nil end
+    -- Bags may have been sorted since the decision: never target a slot holding another item.
+    local here = VP.Inventory.ItemID(VP.Safe(GetContainerItemLink, bag, slot))
+    if here ~= d.cand.id then
+      bag, slot = nil, nil
+      VP.Inventory.EachSlot(function(b, sl, id)
+        if not bag and id == d.cand.id then bag, slot = b, sl end
+      end)
+      if not bag then return nil end
+    end
     return "/cast " .. spell .. "\n/use " .. tostring(bag) .. " " .. tostring(slot)
   end
   local prof = EN.Prof()
@@ -1869,8 +1934,33 @@ function EN.BuyGreen(lot)
   return "Лот изменился: нажми ЛКМ, чтобы поискать снова."
 end
 
+-- 0.13.15: the game refused to disenchant the chosen item: blacklist it for this character.
+local function deError(msg)
+  local low = msg:lower()
+  if low:find("нельзя распылить", 1, true) or low:find("cannot be disenchanted", 1, true)
+    or low:find("can't be disenchanted", 1, true) then return true end
+  if (low:find("распыл", 1, true) or low:find("disenchant", 1, true))
+    and (low:find("навык", 1, true) or low:find("умение", 1, true) or low:find("skill", 1, true)) then return true end
+  return false
+end
+EN.DEError = deError
+
 VP.On("UI_ERROR_MESSAGE", function(_, msg)
   if type(msg) ~= "string" then return end
+  local last = EN.lastDE
+  if last and deError(msg) and (not GetTime or GetTime() - (last.at or 0) < 10) then
+    local d = db()
+    d.deBlocked = type(d.deBlocked) == "table" and d.deBlocked or {}
+    d.deBlocked[last.id] = true
+    local ench = VP.professions and VP.professions.ench
+    if ench then ench._products = nil end
+    if VP.Debug and VP.Debug.Add then
+      VP.Debug.Add("DE нельзя: " .. tostring(last.name) .. " (" .. tostring(last.id) .. ", ilvl " .. tostring(last.ilvl) .. ", q " .. tostring(last.quality) .. ")")
+    end
+    EN.lastDE = nil
+    EN.loggedDE = nil
+    if VP.RequestUpdate then VP.RequestUpdate() end
+  end
   local low = msg:lower()
   if low:find("не хватает компонент", 1, true) or low:find("не хватает реагент", 1, true) or low:find("недостаточно реагент", 1, true)
       or low:find("требуется реагент", 1, true) or low:find("reagents", 1, true) then
