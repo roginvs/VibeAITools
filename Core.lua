@@ -468,7 +468,27 @@ function VP.IsActive()
   return VP.State() == "active"
 end
 
+-- Once per session, on the first addon click: warn when Auctionator prices are old or missing.
+VP.PRICE_STALE_DAYS = 3
+local freshnessChecked = false
+function VP.CheckPriceFreshness()
+  if freshnessChecked then return end
+  freshnessChecked = true
+  local now = time and time() or 0
+  local scanned = tonumber(_G.AUCTIONATOR_LAST_SCAN_TIME)
+  if not _G.AUCTIONATOR_PRICE_DATABASE then
+    VP.Print("|cffff8000Цен Аукционатора нет (аддон не загружен?). Покупка и продажа будут без рыночных цен.|r")
+  elseif not scanned or scanned <= 0 then
+    VP.Print("|cffff8000Аукционатор ещё ни разу не делал полное сканирование. Сделай его на аукционе, иначе цены неточные.|r")
+  elseif now - scanned > VP.PRICE_STALE_DAYS * 86400 then
+    local days = math.floor((now - scanned) / 86400)
+    VP.Print("|cffff8000Цены Аукционатора устарели: последнее полное сканирование " .. days
+      .. " дн. назад. Сделай полное сканирование на аукционе.|r")
+  end
+end
+
 function VP.WithClick(fn, ...)
+  pcall(VP.CheckPriceFreshness)
   if not VP.IsPassive() then return fn(...) end
   wakeDepth = wakeDepth + 1
   local res = pack(pcall(fn, ...))
