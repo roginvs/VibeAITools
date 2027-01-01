@@ -577,7 +577,7 @@ updateFrame:SetScript("OnUpdate", function(self, elapsed)
   if not VP.IsActive() then return end
   if VP.Refresh then
     local t0 = VP.Debug and VP.Debug.NowMs and VP.Debug.NowMs() or nil
-    local ok, err = pcall(VP.Refresh)
+    local ok, err = pcall(VP.RefreshThrottled or VP.Refresh)
     if t0 and VP.Debug and VP.Debug.NoteSlow then
       VP.Debug.NoteSlow("Core.OnUpdate", VP.Debug.NowMs() - t0)
     end

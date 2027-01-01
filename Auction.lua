@@ -262,19 +262,24 @@ function A.SendPage(page)
   A.rejectedBatch = nil
   A.queryAt = GetTime and GetTime() or 0
   A.status = "Ищу: " .. tostring(A.itemName) .. ", стр. " .. tostring(page + 1)
-  -- 3.3.5 has no unitprice sort column; buyout is supported. Lots are sorted per unit locally.
-  -- Sorting can fire AUCTION_ITEM_LIST_UPDATE for the old list: do it before waiting for results.
-  A.sortedByUnit = false
-  A.sorting = true
-  if SortAuctionClearSort and SortAuctionSetSort then
-    local ok = pcall(function()
-      SortAuctionClearSort("list")
-      SortAuctionSetSort("list", "buyout", false)
-      if SortAuctionApplySort then SortAuctionApplySort("list") end
-    end)
-    A.sortedByUnit = ok and true or false
+  -- 3.3.5 has no unitprice sort column; buyout ascending puts cheapest first.
+  -- Sort only on page 0 (or if not yet sorted) to avoid extra server work on every page.
+  if page == 0 or not A.sortedByUnit then
+    A.sortedByUnit = false
+    A.sorting = true
+    if SortAuctionClearSort and SortAuctionSetSort then
+      local ok = pcall(function()
+        SortAuctionClearSort("list")
+        SortAuctionSetSort("list", "buyout", false)
+        if SortAuctionApplySort then SortAuctionApplySort("list") end
+      end)
+      A.sortedByUnit = ok and true or false
+    elseif SortAuctionItems then
+      local ok = pcall(SortAuctionItems, "list", "buyout")
+      A.sortedByUnit = ok and true or false
+    end
+    A.sorting = nil
   end
-  A.sorting = nil
   A.visitQueries = (A.visitQueries or 0) + 1
   A.visitPages = (A.visitPages or 0) + 1
   local f = A.filter or {}
@@ -427,6 +432,8 @@ function A.Search(prof, itemID, force)
   A.skippedNoBuyout = 0
   A.cheapestOver = nil
   A.pagesSeen = 0
+  A.firstMatchPage = nil
+  A.lastPageSig = nil
   A.mode = "scan"
   log("search " .. tostring(A.itemName) .. " id=" .. tostring(itemID) .. (force and " (rescan)" or ""))
   if not canQuery() then
@@ -649,6 +656,19 @@ function A.Poll()
       and not (A.posting and A.posting.before) and A.poll then A.poll:Hide() end
 end
 
+local function pageSignature(page, batch, total)
+  local first, last = "", ""
+  if batch > 0 then
+    local n1, _, c1, _, _, _, _, _, b1 = VP.Safe(GetAuctionItemInfo, "list", 1)
+    first = tostring(n1) .. ":" .. tostring(c1) .. ":" .. tostring(b1)
+    if batch > 1 then
+      local n2, _, c2, _, _, _, _, _, b2 = VP.Safe(GetAuctionItemInfo, "list", batch)
+      last = tostring(n2) .. ":" .. tostring(c2) .. ":" .. tostring(b2)
+    end
+  end
+  return tostring(page) .. ":" .. tostring(batch) .. ":" .. tostring(total) .. ":" .. first .. ":" .. last
+end
+
 VP.On("AUCTION_ITEM_LIST_UPDATE", function()
   if not VP.IsActive() then return end
   if A.waiting and A.itemID and not A.sorting then
@@ -662,7 +682,17 @@ VP.On("AUCTION_ITEM_LIST_UPDATE", function()
       A.rejectedBatch = true
       log("ignored unrelated AUCTION_ITEM_LIST_UPDATE page " .. tostring(A.page))
     end
+    VP.RequestUpdate()
+    return
   end
+  if A.sell and A.sell.waiting then
+    VP.RequestUpdate()
+    return
+  end
+  local b, t = VP.Safe(GetNumAuctionItems, "list")
+  local sig = pageSignature(A.loadedPage or 0, tonumber(b) or 0, tonumber(t) or 0)
+  if sig == A.lastIdleSig then return end
+  A.lastIdleSig = sig
   VP.RequestUpdate()
 end)
 
@@ -701,6 +731,9 @@ function A.ClearSession()
   A.buyCache = {}
   A.filter = nil
   A.filterFallback = nil
+  A.firstMatchPage = nil
+  A.lastPageSig = nil
+  A.lastIdleSig = nil
   if A.poll then A.poll:Hide() end
 end
 
@@ -931,6 +964,12 @@ function A.CollectResults(prof, needed)
   local batch, total = VP.Safe(GetNumAuctionItems, "list")
   batch = tonumber(batch) or 0
   total = tonumber(total) or batch
+  local sig = pageSignature(A.loadedPage, batch, total)
+  if A.mode == "scan" and A.lastPageSig and sig == A.lastPageSig then
+    log("page " .. tostring(A.loadedPage) .. " unchanged, skipped")
+    return
+  end
+  A.lastPageSig = sig
   -- Safety: a filtered query that returns nothing at all may mean a wrong filter.
   -- Repeat once without filters before concluding the item is absent.
   if A.filter and not A.filterFallback and A.mode == "scan" and (A.page or 0) == 0 and batch == 0 and total == 0 then
@@ -977,9 +1016,14 @@ function A.CollectResults(prof, needed)
     .. " matched=" .. tostring(#lots) .. " overCap=" .. tostring(info.expensive or 0)
     .. " noBuyout=" .. tostring(info.noBuyout or 0)
     .. (info.over and (" cheapestOver=" .. tostring(info.over.unit)) or ""))
+  if #lots > 0 and A.firstMatchPage == nil then
+    A.firstMatchPage = A.loadedPage
+  end
+  -- With buyout ascending, once matches appear, at most one more page is needed.
+  local enoughAfterMatch = A.sortedByUnit and A.firstMatchPage ~= nil and A.loadedPage >= (A.firstMatchPage + 1)
   -- Every matching lot found so far is above the cap: report the price immediately.
   local allOver = #(A.collected or {}) == 0 and A.cheapestOver ~= nil and (info.expensive or 0) > 0
-  if nextPage < pages and nextPage < A.MAX_PAGES and not A.EnoughCollected(needed) and not allOver then
+  if nextPage < pages and nextPage < A.MAX_PAGES and not A.EnoughCollected(needed) and not enoughAfterMatch and not allOver then
     if canQuery() then A.SendPage(nextPage) else A.QueuePage(nextPage) end
     return
   end
@@ -1320,6 +1364,8 @@ local function buyOne(prof, needed)
         end
         A.found = A.results
         A.requery = nil
+        A.lastPageSig = nil
+        A.lastIdleSig = nil
         log("bought " .. tostring(lot.name) .. " x" .. tostring(lot.count) .. " needed=" .. tostring(needed)
           .. " cached=" .. tostring(#A.results))
         if tonumber(needed) and lot.count >= tonumber(needed) then

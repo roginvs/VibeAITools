@@ -77,7 +77,7 @@ local function records(d)
   return d.mailBuys
 end
 
-function M.AddRecord(id, count, key)
+function M.AddRecord(id, count, key, confirmed)
   local d = db()
   local list = records(d)
   if key then
@@ -85,7 +85,7 @@ function M.AddRecord(id, count, key)
       if r.key == key then return end
     end
   end
-  list[#list + 1] = { id = id, count = count, at = wall(), state = "transit", key = key }
+  list[#list + 1] = { id = id, count = count, at = wall(), state = "transit", key = key, confirmed = (confirmed ~= false) }
 end
 
 -- Old saved counts become in-transit records once.
@@ -97,7 +97,7 @@ function M.MigrateRecords()
   for id, count in pairs(d.mail or {}) do
     local m = d.mailMeta and d.mailMeta[id]
     local at = type(m) == "table" and tonumber(m.at) or wall()
-    list[#list + 1] = { id = id, count = count, at = at or wall(), state = "transit" }
+    list[#list + 1] = { id = id, count = count, at = at or wall(), state = "transit", confirmed = false }
   end
 end
 
@@ -135,13 +135,14 @@ function M.TransitPending()
   expireRecords()
   local out, bought = {}, {}
   local now = wall()
+  local maxAge = math.min(M.TRANSIT_TTL or 600, 3600)
   for _, r in ipairs(records(db())) do
     local age = now - (tonumber(r.at) or now)
-    if age <= M.TRANSIT_TTL and age >= -86400 then
+    if r.confirmed ~= false and age <= maxAge and age >= -86400 then
       bought[r.id] = (bought[r.id] or 0) + r.count
-    end
-    if r.state ~= "inbox" then
-      out[r.id] = (out[r.id] or 0) + r.count
+      if r.state ~= "inbox" then
+        out[r.id] = (out[r.id] or 0) + r.count
+      end
     end
   end
   for id, n in pairs(out) do
@@ -519,7 +520,7 @@ end
 -- Match confirmed purchase records against auction-won mails in the inbox.
 -- When the mailbox is fully read, stale transit records whose expected arrival
 -- time has passed without appearing in the inbox are dropped and logged.
-function M.ScanInbox()
+function M.ScanInbox(prevBagsOverride)
   if not VP.IsActive() or not M.IsOpen() then return false end
   M.MigrateRecords()
   local d = db()
@@ -527,7 +528,7 @@ function M.ScanInbox()
   expireRecords()
   local inbox = M.ReadInbox()
   local bags = bagCounts()
-  local prevBags = M.bagsAtScan or bags
+  local prevBags = prevBagsOverride or M.bagsAtScan or bags
   local nowWall = wall()
   local shownCount, totalCount = VP.Safe(GetInboxNumItems)
   shownCount = tonumber(shownCount) or 0
@@ -618,6 +619,7 @@ function M.ScanInbox()
     if not r.remove then kept[#kept + 1] = r end
   end
   d.mailBuys = kept
+  M.bagsAtScan = bags
 
   local result = {}
   for id, c in pairs(inbox) do
@@ -675,7 +677,7 @@ function M.OnBagUpdate()
       end
     end
   end
-  M.ScanInbox()
+  M.ScanInbox(before)
   VP.RequestUpdate()
 end
 

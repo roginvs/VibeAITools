@@ -1032,15 +1032,35 @@ function EN.KnownEnchantIDs()
   return set
 end
 
-local function fits(info, it)
+EN.ownBlocked = EN.ownBlocked or {}
+
+local function isTwoHandSpell(spell, subMask)
+  if subMask == 1378 then return true end
+  local prof = EN.Prof()
+  local r = prof and prof.recipes and prof.recipes[spell]
+  local sc = prof and prof.scrolls and prof.scrolls[spell]
+  local name = (r and r.name) or (sc and sc.name) or VP.Safe(GetSpellInfo, spell)
+  if type(name) == "string" and name:lower():find("двуручного оружия", 1, true) then return true end
+  return false
+end
+
+local function fits(info, it, spell)
   if not it then return false end
-  local class, subMask, invMask = info[2], info[3], info[4]
+  if spell and EN.ownBlocked[tostring(it.slot) .. ":" .. tostring(spell)] then return false end
+  local class, subMask = info[2], info[3]
   if class == 2 then
     if it.slot ~= 16 and it.slot ~= 17 then return false end
     if it.equipLoc == "INVTYPE_SHIELD" or it.equipLoc == "INVTYPE_HOLDABLE" then return false end
     if it.slot == 17 and not (it.equipLoc == "INVTYPE_WEAPON" or it.equipLoc == "INVTYPE_WEAPONOFFHAND") then return false end
-    if subMask == 189939 and it.sub and NOT_WEAPON_SUB[it.sub] then return false end
+    if isTwoHandSpell(spell, subMask) then
+      return it.slot == 16 and it.equipLoc == "INVTYPE_2HWEAPON"
+    end
     if subMask == 1024 and it.sub ~= "Посох" then return false end
+    if subMask == 189939 and it.sub and NOT_WEAPON_SUB[it.sub] then return false end
+    if it.slot == 16 and it.equipLoc and it.equipLoc ~= "INVTYPE_WEAPON"
+        and it.equipLoc ~= "INVTYPE_WEAPONMAINHAND" and it.equipLoc ~= "INVTYPE_2HWEAPON" then
+      return false
+    end
     return true
   end
   if class == 4 and subMask == 64 then
@@ -1067,7 +1087,7 @@ function EN.OwnTarget(spell)
     local it = equipped(slot)
     if it then
       anyEquipped = true
-      if fits(info, it) then
+      if fits(info, it, spell) then
         local c = { slot = slot, slotName = SLOT_NAMES[slot] or ("слот " .. slot), item = it.name, link = it.link,
           ench = it.ench, newEnch = info[1] }
         if it.ench == 0 or known[it.ench] then
@@ -1196,6 +1216,9 @@ end
 EN.autoReplace = nil
 
 function EN.ArmReplace(d)
+  if d and d.click == "enchown" and d.target and d.spell then
+    EN.lastOwn = { slot = d.target.slot, spell = d.spell, item = d.target.item, at = GetTime and GetTime() or 0 }
+  end
   if d and d.click == "enchown" and d.replace then
     EN.autoReplace = { at = GetTime and GetTime() or 0 }
   else
@@ -2348,6 +2371,18 @@ VP.On("UI_ERROR_MESSAGE", function(_, msg)
     if VP.RequestUpdate then VP.RequestUpdate() end
   end
   local low = msg:lower()
+  local own = EN.lastOwn
+  if own and (not GetTime or GetTime() - (own.at or 0) < 10)
+      and (low:find("нельзя наложить чары", 1, true) or low:find("cannot be enchanted", 1, true)
+        or low:find("cannot enchant", 1, true) or low:find("неподходящая цель", 1, true)
+        or low:find("invalid target", 1, true)) then
+    EN.ownBlocked[tostring(own.slot) .. ":" .. tostring(own.spell)] = true
+    if VP.Debug and VP.Debug.Add then
+      VP.Debug.Add("ench own-gear blocked for session: slot=" .. tostring(own.slot) .. " spell=" .. tostring(own.spell) .. " (" .. tostring(own.item) .. ")")
+    end
+    EN.lastOwn = nil
+    VP.RequestUpdate()
+  end
   if low:find("не хватает компонент", 1, true) or low:find("не хватает реагент", 1, true) or low:find("недостаточно реагент", 1, true)
       or low:find("требуется реагент", 1, true) or low:find("reagents", 1, true) then
     if VP.Debug then VP.Debug.Add("ench: игра сообщила о нехватке реагентов, план пересчитан") end

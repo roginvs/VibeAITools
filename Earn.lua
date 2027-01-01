@@ -825,6 +825,16 @@ function E.MailFirst(d, plan)
   local ahOpen = VP.Auction.IsOpen()
   if ahOpen and (c == "buy" or c == "search") then return nil end
   if ahOpen and (c == "sell" or c == "repost" or c == "repostpost") then return nil end
+  if ahOpen and plan.earn and plan.earn.planned then
+    local A = VP.Auction
+    for _, row in ipairs(plan.earn.planned) do
+      local need = row.buyQty or 0
+      if need > 0 and not unpostedCutOf(plan, row) and E.AffordableCount(plan.prof, row, need) > 0
+          and not (A and A.IsUnavailable and A.IsUnavailable(row.cut.gem)) then
+        return nil
+      end
+    end
+  end
   if d.daily and d.activeDaily and (c == "dailyaccept" or c == "dailyturnin" or c == "dailycombine") then return nil end
   local prof = plan.prof
   local parts = {}

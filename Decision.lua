@@ -1792,6 +1792,23 @@ function VP.RefreshIfStale(maxAge)
   return true
 end
 
+VP.AH_REFRESH_INTERVAL = 0.25
+
+function VP.RefreshThrottled()
+  if not VP.IsActive() then return end
+  if VP.Auction and VP.Auction.IsOpen and VP.Auction.IsOpen() and GetTime then
+    local now = tonumber((GetTime())) or 0
+    local last = VP.lastAHRefreshAt
+    if last and now >= last and (now - last) < VP.AH_REFRESH_INTERVAL then
+      VP.refreshThrottled = (VP.refreshThrottled or 0) + 1
+      if VP.RequestUpdate then VP.RequestUpdate() end
+      return
+    end
+    VP.lastAHRefreshAt = now
+  end
+  VP.Refresh()
+end
+
 function VP.Refresh()
   if not VP.IsActive() then return end
   -- 0.12.17: never re-enter a refresh that is still running (event storms).
