@@ -1781,8 +1781,20 @@ function UI.WatchDesignLock(d)
   UI.designPoll:Show()
 end
 
+-- 0.12.16: hover/tooltip refresh uses the cached decision unless it is older than maxAge.
+function VP.RefreshIfStale(maxAge)
+  local now = GetTime and GetTime() or 0
+  if VP.lastRefreshAt and VP.decision and (now - VP.lastRefreshAt) < (maxAge or 1) then
+    VP.hoverSkipped = (VP.hoverSkipped or 0) + 1
+    return false
+  end
+  VP.Refresh()
+  return true
+end
+
 function VP.Refresh()
   if not VP.IsActive() then return end
+  VP.lastRefreshAt = GetTime and GetTime() or 0
   local db = VP.InitDB()
   local prof = VP.professions[db.prof] or VP.professions.jc
   if VP.Craft.TradeSkillOpen(prof) then VP.Planner.CacheTradeSkill(prof) end

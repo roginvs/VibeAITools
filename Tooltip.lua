@@ -1393,10 +1393,14 @@ function UI.ShowLauncherTooltip()
       self.elapsed = self.elapsed + (elapsed or 0)
       if self.elapsed < 0.5 then return end
       self.elapsed = 0
-      local ok, err = pcall(VP.Refresh)
+      -- 0.12.16: the tooltip shows the cached decision; events refresh it.
+      -- Recompute at most once per second while hovered, never every frame.
+      local ok, err = pcall(VP.RefreshIfStale or VP.Refresh, 1)
       if not ok then
         self:Hide()
         VP.Print("|cffff4040Ошибка обновления подсказки:|r " .. tostring(err))
+      else
+        UI.RenderLauncherTooltip(false)
       end
     end)
   end

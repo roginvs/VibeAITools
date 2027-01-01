@@ -168,7 +168,8 @@ function UI.CreateButton()
   end)
   btn:SetScript("OnEnter", function(self)
     self.hovered = true
-    if VP.IsActive() then VP.Refresh() end
+    -- 0.12.16: use the cached decision; recompute at most once per second on hover.
+    if VP.IsActive() and VP.RefreshIfStale then VP.RefreshIfStale(1) elseif VP.IsActive() then VP.Refresh() end
     UI.ShowLauncherTooltip(self)
   end)
   btn:SetScript("OnLeave", function(self)
