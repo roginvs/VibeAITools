@@ -2477,6 +2477,8 @@ function EN.Macro(d)
   local prof = EN.Prof()
   local openName = VP.Safe(GetSpellInfo, prof and prof.openSpell or 7411) or "Наложение чар"
   local prefix = tradeOpen() and "" or ("/cast " .. openName .. "\n")
+  -- 0.13.30: an open mailbox can stop the enchanting window from opening: close it first.
+  if MailFrame and MailFrame.IsShown and MailFrame:IsShown() then prefix = "/run CloseMail()\n" .. prefix end
   if d.click == "enchenchant" and d.spell then
     local bag, slot = VP.UI.FindDesign(d.vellum)
     if not bag then return nil end
