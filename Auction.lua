@@ -999,6 +999,13 @@ function A.RemainingNeed(prof, itemID)
     local want = c(p.need)
     -- Rods and formulas bought as single items are listed in buyNow.
     if want <= 0 then want = c(p.buyNow) end
+    local db = VP.InitDB()
+    if VP.Mail and VP.Mail.Expire then VP.Mail.Expire() end
+    for _, pending in ipairs(db.mailPending or {}) do
+      if pending.id == itemID then
+        want = want - (tonumber(pending.count) or 0)
+      end
+    end
     return math.max(0, want)
   end
   if VP.Daily and VP.Daily.Need then

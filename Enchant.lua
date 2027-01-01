@@ -50,43 +50,30 @@ local function gain(recipe, skill)
   return 0
 end
 
-function EN.Build()
-  local prof = EN.Prof()
-  local base = VP.Planner.Build("jc")
-  local plan = { prof = prof, bags = base.bags or {}, bank = base.bank or {}, owned = {}, mail = base.mail or {},
-    transit = base.transit or {}, buyNow = {}, enchMode = true, state = "level" }
-  for id, c in pairs(plan.bags) do plan.owned[id] = (plan.owned[id] or 0) + c end
-  for id, c in pairs(plan.bank) do plan.owned[id] = (plan.owned[id] or 0) + c end
-  local learned, skill, maxRank = VP.Planner.GetSkill(prof)
-  plan.learned, plan.skill, plan.maxRank = learned, skill, maxRank
-  if not learned then plan.state = "learn"; return plan end
-  if skill >= prof.target then plan.state = "done"; return plan end
-  local step
-  for _, s in ipairs(prof.steps) do
-    if skill >= s.from and skill < s.to then step = s; break end
+-- Expected crafts to advance from fromSkill to toSkill using recipe colour thresholds.
+local function craftsToReach(recipe, fromSkill, toSkill)
+  if not recipe or fromSkill >= toSkill then return 0, fromSkill end
+  local s = fromSkill
+  local count = 0
+  local guard = 0
+  while s < toSkill and guard < 2000 do
+    guard = guard + 1
+    local g = gain(recipe, math.floor(s + 1e-6))
+    if g <= 0 then break end
+    s = s + g
+    count = count + 1
   end
-  step = step or prof.steps[#prof.steps]
-  plan.step = step
-  local spell = step.spell
-  if step.alt and not EN.Knows(spell) and EN.Knows(step.alt) then spell = step.alt end
-  plan.spell = spell
-  plan.recipe = prof.recipes[spell]
-  local g = gain(plan.recipe, skill)
-  plan.gain = g
-  local crafts = 1
-  if g > 0 then crafts = math.ceil((step.to - skill) / g - 1e-6) end
-  if step.kind == "craft" and step.item and prof.rods then
-    for _, r in ipairs(prof.rods) do if r.item == step.item then crafts = 1 end end
+  return count, s
+end
+EN.CraftsToReach = craftsToReach
+
+local function isRodStep(prof, step)
+  if step and step.kind == "craft" and step.item and prof and prof.rods then
+    for i, r in ipairs(prof.rods) do
+      if r.item == step.item then return true, i end
+    end
   end
-  plan.crafts = math.max(1, crafts)
-  -- Materials for the remaining crafts of this step, minus what is owned.
-  local need = {}
-  for _, rg in ipairs(plan.recipe.reagents) do
-    local miss = rg[2] * plan.crafts - countOwned(plan, rg[1])
-    if miss > 0 then need[rg[1]] = miss end
-  end
-  plan.need = need
-  return plan
+  return false, 0
 end
 
 local function rodTierOwned(plan)
@@ -103,6 +90,145 @@ local function vellumFor(step)
   return prof.vellum[step.slot or "armor"][step.req or 0]
 end
 EN.VellumFor = vellumFor
+
+local function usesScrolls(step, spell)
+  if not step or step.kind ~= "enchant" then return false end
+  if not EN.OwnGearOn or not EN.OwnGearOn() then return true end
+  if EN.OwnTarget and EN.OwnTarget(spell) then return false end
+  return true
+end
+
+local function isYieldMat(prof, id)
+  if not prof or not prof.yields or not id then return false end
+  for _, y in ipairs(prof.yields) do
+    if y.dust == id or y.extra == id then return true end
+  end
+  return false
+end
+
+function EN.Build()
+  local prof = EN.Prof()
+  local base = VP.Planner.Build("jc")
+  local plan = { prof = prof, bags = base.bags or {}, bank = base.bank or {}, owned = {}, mail = base.mail or {},
+    transit = base.transit or {}, buyNow = {}, enchMode = true, state = "level" }
+  for id, c in pairs(plan.bags) do plan.owned[id] = (plan.owned[id] or 0) + c end
+  for id, c in pairs(plan.bank) do plan.owned[id] = (plan.owned[id] or 0) + c end
+  local learned, skill, maxRank = VP.Planner.GetSkill(prof)
+  plan.learned, plan.skill, plan.maxRank = learned, skill, maxRank
+  if not learned then plan.state = "learn"; return plan end
+  if skill >= prof.target then plan.state = "done"; return plan end
+
+  local step, stepIdx
+  for i, s in ipairs(prof.steps) do
+    if skill >= s.from and skill < s.to then step, stepIdx = s, i; break end
+  end
+  if not step then stepIdx = #prof.steps; step = prof.steps[stepIdx] end
+  plan.step = step
+  local spell = step.spell
+  if step.alt and not EN.Knows(spell) and EN.Knows(step.alt) then spell = step.alt end
+  plan.spell = spell
+  plan.recipe = prof.recipes[spell]
+  plan.gain = gain(plan.recipe, skill)
+
+  -- Cap the segment at the current rank limit (trainer needed beyond maxRank).
+  local segLimit = (maxRank and maxRank > skill) and math.min(prof.target, maxRank) or prof.target
+  local curTo = math.min(step.to, segLimit)
+  local curRod = isRodStep(prof, step)
+  local curCrafts = 1
+  if not curRod then
+    local c = craftsToReach(plan.recipe, skill, math.max(skill + 1, curTo))
+    curCrafts = math.max(1, c)
+  end
+  plan.crafts = curCrafts
+
+  -- 0.13.8: sum reagents (and vellum when using scrolls) over the whole upcoming route
+  -- segment until the next recipe/trainer/rod boundary, minus bags/bank/mail/transit,
+  -- and cap by current gold when reference prices are known.
+  local simSkill = skill
+  local simRod = rodTierOwned(plan)
+  local segment, gross, vellumGross, order, seen = {}, {}, {}, {}, {}
+  local function track(id)
+    if id and not seen[id] then seen[id] = true; order[#order + 1] = id end
+  end
+
+  for i = stepIdx, #prof.steps do
+    local s = prof.steps[i]
+    if simSkill >= segLimit then break end
+    local sSpell = s.spell
+    if s.alt and not EN.Knows(sSpell) and EN.Knows(s.alt) then sSpell = s.alt end
+    local sRecipe = prof.recipes[sSpell]
+    if not sRecipe then break end
+    if i > stepIdx then
+      if not EN.Knows(sSpell) then break end
+      if (s.rod or 0) > simRod then break end
+      if s.from > simSkill then break end
+    end
+    local sTo = math.min(s.to, segLimit)
+    if sTo <= simSkill then break end
+    local rod, rodTier = isRodStep(prof, s)
+    local c = rod and 1 or craftsToReach(sRecipe, simSkill, sTo)
+    if c <= 0 then break end
+    for _, rg in ipairs(sRecipe.reagents) do
+      gross[rg[1]] = (gross[rg[1]] or 0) + rg[2] * c
+      track(rg[1])
+    end
+    if usesScrolls(s, sSpell) then
+      local v = vellumFor(s)
+      if v then
+        vellumGross[v] = (vellumGross[v] or 0) + c
+        track(v)
+      end
+    end
+    if rod and rodTier > simRod then simRod = rodTier end
+    segment[#segment + 1] = { step = s, spell = sSpell, recipe = sRecipe, crafts = c, from = simSkill, to = sTo }
+    simSkill = sTo
+    if i == stepIdx and not EN.Knows(sSpell) then break end
+  end
+
+  plan.segment = segment
+  plan.segmentTo = simSkill
+  plan.gross = gross
+  plan.vellumGross = vellumGross
+  plan.needOrder = order
+
+  local needFull, need = {}, {}
+  for _, id in ipairs(order) do
+    local total = (gross[id] or 0) + (vellumGross[id] or 0)
+    local miss = total - countOwned(plan, id)
+    if miss > 0 then needFull[id] = miss end
+  end
+
+  local money = GetMoney and tonumber(GetMoney()) or nil
+  if money and money >= 0 then
+    local budget = money
+    for _, id in ipairs(order) do
+      local miss = needFull[id]
+      if miss and miss > 0 then
+        local unit = VP.Prices and VP.Prices.ByID and VP.Prices.ByID(prof, id)
+        if (not unit or unit <= 0) and VP.Auction and VP.Auction.Reference then
+          unit = VP.Auction.Reference(prof, id)
+        end
+        if unit and unit > 0 then
+          local afford = math.floor(budget / unit)
+          local take = math.min(miss, afford)
+          if take < miss then plan.goldCapped = true end
+          if take > 0 then
+            need[id] = take
+            budget = budget - take * unit
+          end
+        else
+          need[id] = miss
+        end
+      end
+    end
+  else
+    for id, miss in pairs(needFull) do need[id] = miss end
+  end
+
+  plan.needFull = needFull
+  plan.need = need
+  return plan
+end
 
 -- Never disenchant jewelcrafting items the jewelcrafting plan may still need,
 -- enchanting rods, or items this character posted / queued for the auction house.
@@ -338,11 +464,33 @@ function EN.MarkJunk()
 end
 
 local function firstMissing(plan)
-  local best
-  for id, miss in pairs(plan.need or {}) do
-    if not best or id < best then best = id end
+  local need = plan.need or {}
+  local list = {}
+  if type(plan.needOrder) == "table" and #plan.needOrder > 0 then
+    local seen = {}
+    for _, id in ipairs(plan.needOrder) do
+      if (need[id] or 0) > 0 then list[#list + 1] = id; seen[id] = true end
+    end
+    local extra = {}
+    for id, miss in pairs(need) do
+      if miss > 0 and not seen[id] then extra[#extra + 1] = id end
+    end
+    table.sort(extra)
+    for _, id in ipairs(extra) do list[#list + 1] = id end
+  else
+    for id, miss in pairs(need) do
+      if miss > 0 then list[#list + 1] = id end
+    end
+    table.sort(list)
   end
-  return best, best and plan.need[best]
+  if #list == 0 then return nil, nil end
+  local A = VP.Auction
+  if A and A.IsOpen and A.IsOpen() and A.IsUnavailable then
+    for _, id in ipairs(list) do
+      if not A.IsUnavailable(id) then return id, need[id] end
+    end
+  end
+  return list[1], need[list[1]]
 end
 
 local function ahBuy(plan, id, count, why)
@@ -350,18 +498,6 @@ local function ahBuy(plan, id, count, why)
   plan.buyNow[id] = count
   if VP.Mail and VP.Mail.IsOpen and VP.Mail.IsOpen() then
     return { click = "mail", ench = true, label = "ЛКМ: забрать почту", todo = "Забери почту." }
-  end
-  if n(plan.mail, id) > 0 then
-    local text = "Иди на почту: забери " .. name .. " x" .. n(plan.mail, id)
-    return { click = "window", ench = true, label = text, todo = text }
-  end
-  if n(plan.transit, id) > 0 then
-    local text = "Дождись доставки и забери " .. name .. " x" .. n(plan.transit, id) .. " (почта)"
-    return { click = "window", ench = true, label = text, todo = text }
-  end
-  if n(plan.bank, id) > 0 then
-    local text = "Забери " .. name .. " x" .. n(plan.bank, id) .. " из банка"
-    return { click = "window", ench = true, label = text, todo = text }
   end
   if VP.Auction.IsOpen() then
     if VP.Mail and VP.Mail.HasPending and VP.Mail.HasPending() then
@@ -381,6 +517,18 @@ local function ahBuy(plan, id, count, why)
       text = "ЛКМ: найти на аукционе " .. name .. " x" .. count
     end
     return { click = kind == "buy" and "buy" or "search", buy = { id = id, count = count }, ench = true, label = text, todo = text }
+  end
+  if n(plan.mail, id) > 0 then
+    local text = "Иди на почту: забери " .. name .. " x" .. n(plan.mail, id)
+    return { click = "window", ench = true, label = text, todo = text }
+  end
+  if n(plan.transit, id) > 0 then
+    local text = "Дождись доставки и забери " .. name .. " x" .. n(plan.transit, id) .. " (почта)"
+    return { click = "window", ench = true, label = text, todo = text }
+  end
+  if n(plan.bank, id) > 0 then
+    local text = "Забери " .. name .. " x" .. n(plan.bank, id) .. " из банка"
+    return { click = "window", ench = true, label = text, todo = text }
   end
   local text = "Иди к аукционеру: купи " .. name .. " x" .. count .. (why and (" " .. why) or "")
   return { click = "window", ench = true, label = text, todo = text }
@@ -669,6 +817,21 @@ function EN.BagShortage(plan, spell)
   return nil
 end
 
+local function maxBagCrafts(plan, spell)
+  local prof = EN.Prof()
+  local recipe = prof and prof.recipes and prof.recipes[spell or plan.spell]
+  if not recipe or not recipe.reagents or #recipe.reagents == 0 then return 1 end
+  local best
+  for _, rg in ipairs(recipe.reagents) do
+    local have = bagsNow(rg[1])
+    if have == nil then have = n(plan.bags, rg[1]) end
+    local can = math.floor(have / math.max(1, rg[2]))
+    if not best or can < best then best = can end
+  end
+  return best or 0
+end
+EN.MaxBagCrafts = maxBagCrafts
+
 local function shortageDecision(plan, id, miss, main)
   local name = EN.Name(id)
   if VP.Mail and VP.Mail.IsOpen and VP.Mail.IsOpen() and (n(plan.mail, id) > 0 or n(plan.transit, id) > 0) then
@@ -681,7 +844,9 @@ local function shortageDecision(plan, id, miss, main)
   if n(plan.bank, id) > 0 then
     return { click = "window", label = main("забери " .. name .. " x" .. n(plan.bank, id) .. " из банка") }
   end
-  local b = ahBuy(plan, id, miss, "для " .. tostring(plan.recipe and plan.recipe.name or "чар"))
+  -- 0.13.8: ask for the full segment need, not just the 1-craft bag shortage.
+  local want = math.max(miss, n(plan.need, id))
+  local b = ahBuy(plan, id, want, "для " .. tostring(plan.recipe and plan.recipe.name or "чар"))
   if b.click ~= "unavailable" then
     if b.click == "window" and type(b.label) == "string" and b.label:find("^Иди") then
       b.label = main(b.label:gsub("^Иди", "иди"))
@@ -770,6 +935,35 @@ function EN.Decide(plan)
     return done({ click = "window", label = main("иди к тренеру наложения чар: выучи " .. recipe.name) })
   end
 
+  -- 0.13.8: while the auction house is open, buy the full remaining pack for the
+  -- upcoming route segment before offering single crafts or mailbox steps.
+  if VP.Auction.IsOpen() then
+    local missID, missN = firstMissing(plan)
+    if missID then
+      local cands = EN.DisenchantCandidates(plan, missID)
+      if #cands > 0 then return done(deDecision(cands[1])) end
+      if isYieldMat(prof, missID) and not db().enchDEOff and not db().enchBuyGreensOff then
+        local lot = EN.CheaperGreen(prof, missID)
+        if lot then
+          local text = "Главное: купи для распыления " .. tostring(lot.name) .. " x1 за " .. VP.Money(lot.buyout)
+            .. " (дешевле за " .. EN.Name(missID) .. ", чем покупать сам материал)"
+          return done({ click = "enchgreenbuy", lot = lot, label = text })
+        end
+        local g = EN.green
+        if not g or g.mat ~= missID or (not g.scanned and not g.waiting) then
+          return done({ click = "enchgreenscan", mat = missID, label = "Главное: проверить на аукционе зеленые и синие вещи для распыления на " .. EN.Name(missID) .. " (ЛКМ)" })
+        end
+        if g.waiting then
+          return done({ click = "wait", label = "Ищу зеленые и синие вещи для распыления" })
+        end
+      end
+      local b = ahBuy(plan, missID, missN, "для " .. recipe.name)
+      b.ench = true
+      if b.click == "window" and b.label:find("^Иди") then b.label = main(b.label:gsub("^Иди", "иди")) end
+      return b
+    end
+  end
+
   -- 0.11.5: never offer a cast or craft unless every reagent is in the bags now.
   do
     local sid, miss = EN.BagShortage(plan, spell)
@@ -787,11 +981,12 @@ function EN.Decide(plan)
     local rr = prof.recipes[rod.spell]
     -- If the rod recipe is a route step already passed but rod missing, craft it if known.
     if EN.Knows(rod.spell) or rr.source == "auto" then
-      local missing
+      local missing, missN
       for _, rg in ipairs(rr.reagents) do
-        if countOwned(plan, rg[1]) < rg[2] then missing = rg[1]; break end
+        local needN = rg[2] - countOwned(plan, rg[1])
+        if needN > 0 then missing, missN = rg[1], needN; break end
       end
-      if missing then return ahBuy(plan, missing, 1, "для " .. rr.name) end
+      if missing then return ahBuy(plan, missing, missN, "для " .. rr.name) end
       if tradeOpen() then return done({ click = "enchcraft", spell = rod.spell, count = 1, label = main("сделай " .. rr.name .. " x1 (ЛКМ)") }) end
       return done({ click = "window", openJC = true, label = main("открой окно наложения чар: сделай " .. rr.name .. " x1") })
     end
@@ -814,60 +1009,47 @@ function EN.Decide(plan)
   if step.kind == "enchant" then
     vellum = vellumFor(step)
     if n(plan.bags, vellum) < 1 then
+      if VP.Mail and VP.Mail.IsOpen and VP.Mail.IsOpen() and (n(plan.mail, vellum) > 0 or n(plan.transit, vellum) > 0) then
+        return done({ click = "mail", label = main("забери почту: " .. EN.Name(vellum)) })
+      end
+      if n(plan.mail, vellum) > 0 or n(plan.transit, vellum) > 0 then
+        return done({ click = "window", label = main("иди на почту: забери " .. EN.Name(vellum) .. " x" .. (n(plan.mail, vellum) + n(plan.transit, vellum))) })
+      end
+      if n(plan.bank, vellum) > 0 then
+        return done({ click = "window", label = main("забери " .. EN.Name(vellum) .. " x" .. n(plan.bank, vellum) .. " из банка") })
+      end
       if VP.Sell.IsOpen() then
         return done({ click = "enchvellum", vellum = vellum, label = main("купи у торговца " .. EN.Name(vellum) .. " x" .. math.min(20, plan.crafts) .. " (ЛКМ)") })
       end
-      if n(plan.bank, vellum) > 0 then
-        return done({ click = "window", label = main("забери " .. EN.Name(vellum) .. " из банка") })
+      local wantV = math.max(1, n(plan.need, vellum))
+      local b = ahBuy(plan, vellum, wantV, "для " .. recipe.name)
+      b.ench = true
+      if b.click == "window" then
+        local why = ownFallback and ("свои вещи не подходят: " .. ownFallback .. ". ") or ""
+        b.label = main(why .. "иди к аукционеру: купи " .. EN.Name(vellum) .. " x" .. wantV .. " (в 3.3.5 торговцы его не продают)")
       end
-      local why = ownFallback and ("свои вещи не подходят: " .. ownFallback .. ". ") or ""
-      return done({ click = "window", label = main(why .. "купи " .. EN.Name(vellum) .. " x" .. math.min(20, plan.crafts) .. " на аукционе (в 3.3.5 торговцы его не продают)") })
+      return b
     end
   end
 
-  -- Materials.
-  local missID, missN = firstMissing(plan)
-  if missID then
-    -- Prefer disenchanting safe greens already in bags if the missing material is a dust.
-    local cands = EN.DisenchantCandidates(plan, missID)
-    if #cands > 0 then return done(deDecision(cands[1])) end
-    if VP.Auction.IsOpen() and not db().enchDEOff and not db().enchBuyGreensOff then
-      local lot = EN.CheaperGreen(prof, missID)
-      if lot then
-        local text = "Главное: купи для распыления " .. tostring(lot.name) .. " x1 за " .. VP.Money(lot.buyout)
-          .. " (дешевле за " .. EN.Name(missID) .. ", чем покупать сам материал)"
-        return done({ click = "enchgreenbuy", lot = lot, label = text })
-      end
-      local g = EN.green
-      if not g or g.mat ~= missID or (not g.scanned and not g.waiting) then
-        return done({ click = "enchgreenscan", mat = missID, label = "Главное: проверить на аукционе зеленые и синие вещи для распыления на " .. EN.Name(missID) .. " (ЛКМ)" })
-      end
-      if g.waiting then
-        return done({ click = "wait", label = "Ищу зеленые и синие вещи для распыления" })
-      end
-    end
-    local b = ahBuy(plan, missID, missN, "для " .. recipe.name)
-    b.ench = true
-    if b.click == "window" and b.label:find("^Иди") then b.label = main(b.label:gsub("^Иди", "иди")) end
-    return b
-  end
-
-  -- Do the step.
+  -- Do the step (reagents in bags allow as many crafts in a row as bags hold).
+  local bagCap = math.max(1, maxBagCrafts(plan, spell))
   if step.kind == "enchant" and ownFallback then
-    local count = math.min(plan.crafts, n(plan.bags, vellum))
+    local count = math.min(plan.crafts, bagCap, n(plan.bags, vellum))
     return done({ click = "enchenchant", spell = spell, vellum = vellum, secureSpell = recipe.name,
       label = main("свои вещи не подходят: " .. ownFallback .. ". сделай " .. recipe.name .. " x" .. count .. " на " .. EN.Name(vellum) .. " (ЛКМ)") })
   end
   if step.kind == "enchant" then
-    local count = math.min(plan.crafts, n(plan.bags, vellum))
+    local count = math.min(plan.crafts, bagCap, n(plan.bags, vellum))
     return done({ click = "enchenchant", spell = spell, vellum = vellum, secureSpell = recipe.name,
       label = main("сделай " .. recipe.name .. " x" .. count .. " на " .. EN.Name(vellum) .. " (ЛКМ)") })
   end
+  local craftCount = isRodStep(prof, step) and 1 or math.min(plan.crafts, bagCap)
   if tradeOpen() then
-    return done({ click = "enchcraft", spell = spell, count = step.kind == "craft" and 1 or plan.crafts,
-      label = main("сделай " .. recipe.name .. " x" .. (step.kind == "craft" and 1 or plan.crafts) .. " (ЛКМ)") })
+    return done({ click = "enchcraft", spell = spell, count = craftCount,
+      label = main("сделай " .. recipe.name .. " x" .. craftCount .. " (ЛКМ)") })
   end
-  return done({ click = "window", openJC = true, label = main("открой окно наложения чар: сделай " .. recipe.name) })
+  return done({ click = "window", openJC = true, label = main("открой окно наложения чар: сделай " .. recipe.name .. " x" .. craftCount) })
 end
 
 -- Scrolls made on vellums: post at the AH with the fast-sell price.
