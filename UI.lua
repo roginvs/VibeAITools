@@ -6,7 +6,7 @@ local VP = _G.VibeProf
 VP.UI = VP.UI or {}
 local UI = VP.UI
 
-local BUTTON_SIZE = 32
+local BUTTON_SIZE = 45 -- 2x area of old 32
 -- Default: just left of VibeExport's bottom-right button (-20, 40).
 UI._DEFAULT_BUTTON = { point = "BOTTOMRIGHT", relPoint = "BOTTOMRIGHT", x = -62, y = 40 }
 
@@ -54,13 +54,13 @@ function UI.CreateButton()
 
   local icon = btn:CreateTexture(nil, "BACKGROUND")
   icon:SetTexture("Interface\\Icons\\INV_Misc_Gem_02")
-  icon:SetSize(BUTTON_SIZE - 8, BUTTON_SIZE - 8)
+  icon:SetSize(BUTTON_SIZE * 0.75, BUTTON_SIZE * 0.75)
   icon:SetPoint("CENTER", btn, "CENTER", 0, 0)
   icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 
   local border = btn:CreateTexture(nil, "OVERLAY")
   border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
-  border:SetSize(BUTTON_SIZE + 20, BUTTON_SIZE + 20)
+  border:SetSize(BUTTON_SIZE * 52 / 32, BUTTON_SIZE * 52 / 32)
   border:SetPoint("TOPLEFT", btn, "TOPLEFT", 0, 0)
   btn:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
 
