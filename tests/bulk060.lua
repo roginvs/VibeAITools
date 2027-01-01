@@ -137,7 +137,7 @@ if st then
   local ok, msg = VP.Auction.PostOne(plan.prof, st)
   check(ok, "post one stack: " .. tostring(msg))
   check(#posted == 1, "one click posts one stack: " .. #posted)
-  check(posted[1] and posted[1].duration == 2, "duration 24h")
+  check(posted[1] and posted[1].duration == 3, "duration 48h by default")
   check(posted[1] and posted[1].stack == math.min(20, st.count), "stack of 20 for trade goods (0.12.17)")
   local floor = math.ceil(100 * 1.2)
   check(posted[1] and posted[1].buyout / st.count >= floor, "not below vendor x1.2")

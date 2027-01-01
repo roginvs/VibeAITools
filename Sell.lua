@@ -790,10 +790,11 @@ function S.AllAHStacks(plan)
   return out
 end
 
--- Deposit for one stack of count items for 24h.
+-- Deposit for one stack of count items for the chosen duration (24h or 48h).
 function S.Deposit(id, count, vendor)
   vendor = vendor or sellPrice(id)
-  return math.floor(vendor * count * S.DEPOSIT_RATE * S.DEPOSIT_MULT)
+  local mult = VP.AuctionDuration() == 3 and 4 or S.DEPOSIT_MULT
+  return math.floor(vendor * count * S.DEPOSIT_RATE * mult)
 end
 
 -- Decide where one item goes. Returns "ah" or "vendor", ahNet, vendorTotal.

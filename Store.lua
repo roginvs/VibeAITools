@@ -8,7 +8,7 @@ local ST = {}
 VP.Store = ST
 
 ST.OWNERS = {
-  Core = { "schema", "capPercent", "prof", "button", "window", "hidden", "capMigrated200", "launcherShown041", "capHintShown", "sellAH", "sellFirst", "sellPriceMode", "autoBags", "autoBagsEvict", "evictDefault108", "sellFirstDefault109", "enchOwnGear", "enchOwnDefault110", "enchOwnApproved", "enchOwnDeclined", "sellKeep" },
+  Core = { "schema", "capPercent", "prof", "button", "window", "hidden", "capMigrated200", "launcherShown041", "capHintShown", "sellAH", "sellFirst", "auction48h", "sellPriceMode", "autoBags", "autoBagsEvict", "evictDefault108", "sellFirstDefault109", "enchOwnGear", "enchOwnDefault110", "enchOwnApproved", "enchOwnDeclined", "sellKeep" },
   Modes = { "tab", "workMode", "optionsGeneral" },
   Planner = { "choices", "bank", "milestones" },
   Recipes = { "recipes", "recipesUnknown", "recipesScanned" },

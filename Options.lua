@@ -809,6 +809,10 @@ function UI.CreateOptions(f)
     d.sellFirst = not VP.Sell.SellFirst()
   end, "При открытом аукционе сначала продавать все излишки (остатки прокачки, материалы чар, огранённые камни и свитки), а потом покупать для профессии. Выключи, чтобы сначала покупать.")
 
+  check("auction48hToggle", "Выставлять на 48 часов", function(d)
+    d.auction48h = VP.AuctionDuration() ~= 3
+  end, "Включено: выставлять и перевыставлять лоты на 48 часов. Выключено: на 24 часа. Залог за 48 часов вдвое больше.")
+
   check("dailyToggle", "Ежедневки ювелира", function()
     if VP.Daily then VP.Daily.SetEnabled(not VP.Daily.Enabled()) end
   end, "Включить или выключить подсказки по ежедневным заданиям ювелира в Даларане (от 375).")
@@ -1019,7 +1023,7 @@ function UI.LayoutOptions(f)
     "bagToggle", "bagNow", "bagEvictToggle", "emblemToggle", "emblemMinus", "emblemPlus", "emblemReserveLabel",
     "mailStop", "cutToggle", "prospectToggle", "enchMatsToggle",
     "ownGearToggle", "deToggle", "deBlueToggle", "deEpicToggle", "deBuyToggle", "deClear", "deConfirm", "materialsToggle",
-    "sellFirstToggle", "sellKeepToggle", "dailyToggle", "necklaceToggle", "liqToggle", "cookDailyToggle", "scrollToggle", "cookToggle",
+    "sellFirstToggle", "auction48hToggle", "sellKeepToggle", "dailyToggle", "necklaceToggle", "liqToggle", "cookDailyToggle", "scrollToggle", "cookToggle",
   }
   for _, key in ipairs(controls) do
     local w = f[key]
@@ -1323,6 +1327,7 @@ function UI.LayoutOptions(f)
 
     section("Продажа и сумки")
     checks({ f.sellFirstToggle })
+    checks({ f.auction48hToggle })
     checks({ f.sellKeepToggle })
     checks({ f.sellToggle, f.sellPriceMode })
     checks({ f.bagToggle })
@@ -1516,6 +1521,9 @@ function UI.RefreshSections()
       end
     end
     if f.sellFirstToggle.SetChecked then f.sellFirstToggle:SetChecked(VP.Sell.SellFirst()) end
+  end
+  if f.auction48hToggle and f.auction48hToggle.SetChecked then
+    f.auction48hToggle:SetChecked(VP.AuctionDuration() == 3)
   end
   if f.sellPriceMode then
     if f.sellPriceMode.SetChecked then f.sellPriceMode:SetChecked(VP.Auction.SellPriceMode() ~= "high") end

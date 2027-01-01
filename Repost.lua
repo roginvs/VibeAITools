@@ -133,7 +133,7 @@ function RP.PlacePending()
   local total = math.floor(p.newUnit * p.count)
   local bid = math.floor(total * 0.95)
   if VP.Earn and VP.Earn.TrackPosted then VP.Earn.TrackPosted(p.id) end
-  StartAuction(bid, total, 2, p.count, 1)
+  StartAuction(bid, total, VP.AuctionDuration(), p.count, 1)
   RP.pending = nil
   return "Выставлено заново: " .. tostring(p.name) .. " x" .. p.count .. " по " .. VP.Money(p.newUnit) .. "/шт."
 end

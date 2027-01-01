@@ -79,6 +79,7 @@ local defaults = {
   bulk = nil,       -- { on, target, auth, budget, spent, base }
   sellAH = true,    -- sell surplus on the auction house when it pays clearly more
   sellFirst = true, -- post all AH-destined surplus before buying or crafting
+  auction48h = true, -- post auctions for 48h (otherwise 24h)
   workMode = "level",  -- "level" or "earn"
   earnLimit = 3,      -- crafts per cut in earning mode
   sellPriceMode = "fast", -- "fast" sells quickly, "high" posts at lowest - 1c
@@ -158,6 +159,9 @@ function VP.ValidateDB(d)
     if d.sellPriceMode ~= "fast" and d.sellPriceMode ~= "high" then d.sellPriceMode = defaults.sellPriceMode end
   end)
 
+  section("auction48h", function()
+    if type(d.auction48h) ~= "boolean" then d.auction48h = defaults.auction48h end
+  end)
   section("autoBags", function()
     if type(d.autoBags) ~= "boolean" then d.autoBags = defaults.autoBags end
     if type(d.autoBagsEvict) ~= "boolean" then d.autoBagsEvict = defaults.autoBagsEvict end
@@ -320,6 +324,13 @@ function VP.ValidateDB(d)
   end)
   d.schema = VP.SCHEMA
   return fixed
+end
+
+-- WotLK 3.3.5a StartAuction / CalculateAuctionDeposit: 2 = 24 hours, 3 = 48 hours.
+function VP.AuctionDuration()
+  local d = _G.VibeAIToolsDB
+  if type(d) == "table" and d.auction48h == false then return 2 end
+  return 3
 end
 
 function VP.InitDB()

@@ -132,7 +132,7 @@ local ok, msg = A.PostOne(prof, st)
 check(ok, "PostOne succeeds: " .. tostring(msg))
 check(#posted == 1 and posted[1].stack == 20 and posted[1].stacks == 1,
   "PostOne caps to surplus (20), not totalCount (60): stack=" .. tostring(posted[1] and posted[1].stack) .. " stacks=" .. tostring(posted[1] and posted[1].stacks))
-check(depositArgs and depositArgs.dur == 2 and depositArgs.total == 20 and depositArgs.extra == nil,
+check(depositArgs and depositArgs.dur == 3 and depositArgs.total == 20 and depositArgs.extra == nil,
   "CalculateAuctionDeposit called with 3.3.5a 2-arg signature")
 
 -- 7. A.PostOne checks A.posting BEFORE touching the sell slot, and VP.Bags blocks during A.posting

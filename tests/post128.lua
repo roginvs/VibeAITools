@@ -19,6 +19,7 @@ MOCK.load()
 local VP = VibeProf
 local E, UI = VP.Earn, VP.UI
 local db = VP.InitDB()
+db.auction48h = false -- this scenario uses 24h deposits
 local cut
 for _, c in ipairs(VP.EarnCuts) do if c.name == "Насыщенное Око Зула" then cut = c end end
 MOCK.itemNames[cut.item] = cut.name

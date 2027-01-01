@@ -27,6 +27,7 @@ function GetItemInfo(id)
 end
 MOCK.load()
 local VP = VibeProf
+VP.db.auction48h = false -- this scenario uses 24h deposits
 VP.db.sellAH = true
 VP.db.recipes = { jc = { [26902] = true, [26883] = true, [36526] = true, [26880] = true } }
 VP.db.mailBuys = {}

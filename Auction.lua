@@ -479,7 +479,7 @@ function A.CheckPosting()
       f.n = f.n + 1
       local now2 = GetTime and GetTime() or 0
       f.until_ = now2 + math.min(60, 10 * f.n)
-      local dep = CalculateAuctionDeposit and tonumber((VP.Safe(CalculateAuctionDeposit, 2, p.stackSize or 1))) or nil
+      local dep = CalculateAuctionDeposit and tonumber((VP.Safe(CalculateAuctionDeposit, p.duration or VP.AuctionDuration(), p.stackSize or 1))) or nil
       local money = GetMoney and GetMoney() or nil
       local name = p.name or tostring(p.id)
       if dep and money and dep > money then
@@ -1887,16 +1887,17 @@ function A.PostOne(prof, st)
   local buyout = unit * stackSize
   local bid = math.max(1, math.floor(buyout * 0.95))
   if bid > buyout then bid = buyout end
+  local duration = VP.AuctionDuration()
   local deposit = 0
   if CalculateAuctionDeposit then
     -- WotLK 3.3.5a signature: CalculateAuctionDeposit(runTime, totalCount)
-    deposit = tonumber((VP.Safe(CalculateAuctionDeposit, 2, stackSize * numStacks))) or 0
+    deposit = tonumber((VP.Safe(CalculateAuctionDeposit, duration, stackSize * numStacks))) or 0
   end
   local reducedDeposit = false
   if GetMoney and GetMoney() < deposit then
     local have = GetMoney()
     local function dep(n)
-      return tonumber((VP.Safe(CalculateAuctionDeposit, 2, n))) or 0
+      return tonumber((VP.Safe(CalculateAuctionDeposit, duration, n))) or 0
     end
     local single = A.singleOnly and A.singleOnly[st.id]
     local size, num, fitted = A.FitDeposit(stackSize * numStacks, stackSize, maxStack, have, dep, single)
@@ -1913,13 +1914,13 @@ function A.PostOne(prof, st)
     if bid > buyout then bid = buyout end
     reducedDeposit = true
   end
-  -- 24 hours. WotLK 3.3.5 also accepts stack size and number of stacks.
+  -- Duration follows the option. WotLK 3.3.5 also accepts stack size and number of stacks.
   local postedCount = stackSize * numStacks
   local now = GetTime and GetTime() or 0
-  A.posting = { id = st.id, name = st.name, stackSize = stackSize, stacks = numStacks, at = now, before = inventoryBefore,
+  A.posting = { duration = duration, id = st.id, name = st.name, stackSize = stackSize, stacks = numStacks, at = now, before = inventoryBefore,
     expected = postedCount, removed = 0, progressAt = now }
   if VP.Earn and VP.Earn.TrackPosted then VP.Earn.TrackPosted(st.id) end
-  StartAuction(bid, buyout, 2, stackSize, numStacks)
+  StartAuction(bid, buyout, duration, stackSize, numStacks)
   if inventoryBefore == nil and numStacks == 1 then A.posting = nil end
   if isMaterial and beforeTotal then
     Sell.TrackRemoval(st.id, beforeTotal, postedCount, "ah")
@@ -1935,7 +1936,7 @@ function A.PostOne(prof, st)
   db.ahPosted = db.ahPosted or {}
   db.ahPosted[#db.ahPosted + 1] = { id = st.id, count = postedCount, buyout = buyout, at = time and time() or 0 }
   while #db.ahPosted > 50 do table.remove(db.ahPosted, 1) end
-  A.status = "Выставлено: " .. st.name .. " x" .. postedCount .. " за " .. VP.Money(buyout) .. " (" .. VP.Money(unit) .. "/шт), 24 ч"
+  A.status = "Выставлено: " .. st.name .. " x" .. postedCount .. " за " .. VP.Money(buyout) .. " (" .. VP.Money(unit) .. "/шт), " .. (duration == 3 and "48 ч" or "24 ч")
   if reducedDeposit then
     A.status = A.status .. ". Меньше, потому что не хватает золота на залог за всё количество"
   end
