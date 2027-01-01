@@ -385,6 +385,10 @@ function VP.InitDB()
   end
   VP.db = VibeAIToolsDB
   if VP.Store then VP.Store.Bind() end
+  -- An error saved by an older addon version is stale: it was fixed by the update.
+  if VibeAIToolsDB.lastError and VibeAIToolsDB.lastErrorVersion ~= VP.version then
+    VibeAIToolsDB.lastError, VibeAIToolsDB.lastErrorAt, VibeAIToolsDB.lastErrorStack = nil, nil, nil
+  end
   if VP.lastError == nil and type(VibeAIToolsDB.lastError) == "string" then
     VP.lastError = VibeAIToolsDB.lastError
     VP.lastErrorAt = VibeAIToolsDB.lastErrorAt
@@ -400,6 +404,7 @@ function VP.RecordError(where, err)
   db.lastError = VP.lastError
   db.lastErrorAt = VP.lastErrorAt
   db.lastErrorStack = stack
+  db.lastErrorVersion = VP.version
   if VP.Debug then VP.Debug.Add("ошибка " .. VP.lastError .. " " .. tostring(stack):gsub("\n", " | ")) end
 end
 
