@@ -1096,6 +1096,104 @@ local function shortageDecision(plan, id, miss, main)
   return b
 end
 
+-- 0.13.17: buy every missing route formula sold by the open merchant, one per click.
+local formulaPending = {}
+local formulaBought = {}
+
+local function formulaNow() return GetTime and GetTime() or 0 end
+
+local function formulaMerchantInfo(i)
+  local _, _, price, _, available, purchasable, _, extended = VP.Safe(GetMerchantItemInfo, i)
+  price = tonumber(price)
+  if not price or price < 0 then return nil end
+  if tonumber(available) == 0 or purchasable == false or purchasable == 0 then return nil end
+  if extended and extended ~= 0 then return nil end
+  return price
+end
+
+local function formulaVendorDecision(plan)
+  local prof = plan.prof or EN.Prof()
+  local d = db()
+  local owned
+  local function has(f)
+    if countOwned(plan, f) > 0 then return true end
+    owned = owned or VP.Inventory.BagCounts()
+    return (owned[f] or 0) > 0
+  end
+
+  if VP.Sell and VP.Sell.IsOpen and VP.Sell.IsOpen() and not VP.InCombat() then
+    local sold = {}
+    for i = 1, tonumber((VP.Safe(GetMerchantNumItems))) or 0 do
+      local id = VP.Inventory.ItemID(VP.Safe(GetMerchantItemLink, i))
+      if id then
+        local price = formulaMerchantInfo(i)
+        if price then
+          sold[id] = { index = i, price = price }
+          d.enchFormulaPrices = type(d.enchFormulaPrices) == "table" and d.enchFormulaPrices or {}
+          d.enchFormulaPrices[id] = price
+        end
+      end
+    end
+    local money = tonumber((VP.Safe(GetMoney))) or 0
+    local steps = {}
+    if plan.step then steps[#steps + 1] = plan.step end
+    for _, s in ipairs(prof.steps or {}) do if s ~= plan.step then steps[#steps + 1] = s end end
+    for _, s in ipairs(steps) do
+      local f = s.formula
+      local m = f and sold[f]
+      if m and not EN.Knows(s.spell) and not has(f) then
+        local pending = formulaPending[f]
+        if pending and formulaNow() - pending < 5 then
+          return { click = "wait", label = main("покупка формулы подтверждается: " .. EN.Name(f)) }
+        end
+        if money >= m.price then
+          return { click = "enchformulabuy", formula = f, spell = s.spell, index = m.index, price = m.price,
+            label = main("купи у торговца " .. EN.Name(f) .. " x1 за " .. VP.Money(m.price) .. " (ЛКМ)") }
+        end
+      end
+    end
+  end
+
+  -- Learn formulas bought earlier as soon as the skill is sufficient.
+  for _, s in ipairs(prof.steps or {}) do
+    local f = s.formula
+    if f and formulaBought[f] then
+      if EN.Knows(s.spell) then
+        formulaBought[f] = nil
+      elseif n(plan.bags, f) > 0 and (tonumber(plan.skill) or 0) >= (s.from or 0) then
+        return { click = "enchformula", formula = f, spell = s.spell,
+          label = main("выучи " .. tostring(prof.recipes[s.spell] and prof.recipes[s.spell].name or s.spell) .. " по формуле (сумки): " .. EN.Name(f)) }
+      elseif formulaPending[f] and formulaNow() - formulaPending[f] < 5 then
+        return { click = "wait", label = main("покупка формулы подтверждается: " .. EN.Name(f)) }
+      end
+    end
+  end
+  return nil
+end
+
+local function formulaAHCheaper(plan, f)
+  local d = db()
+  local vendor = type(d.enchFormulaPrices) == "table" and tonumber(d.enchFormulaPrices[f]) or nil
+  if VP.Auction and VP.Auction.IsOpen and VP.Auction.IsOpen() then
+    local kind = VP.Auction.NextClickKind(f)
+    local lot = kind == "buy" and VP.Auction.results and VP.Auction.results[1]
+    local unit = lot and tonumber(lot.buyout) and tonumber(lot.buyout) / math.max(1, tonumber(lot.count) or 1)
+    if unit and unit > 0 then return not vendor or unit < vendor end
+    return false
+  end
+  if not vendor then return false end
+  local ah = VP.Prices and VP.Prices.ByName and tonumber((VP.Prices.ByName(EN.Name(f))))
+  return ah ~= nil and ah > 0 and ah < vendor
+end
+
+local VENDOR_GENITIVE = {
+  ["Дальрия"] = "Дальрии",
+  ["Митрин'дир"] = "Митрин'дира",
+  ["Лорелея Песнь Зимы"] = "Лорелеи Песнь Зимы",
+  ["Мадам Рубина"] = "мадам Рубины",
+  ["Водесиин"] = "Водесиина",
+}
+
 function EN.Decide(plan)
   local prof = plan.prof
   local d
@@ -1116,6 +1214,11 @@ function EN.Decide(plan)
   end
   if plan.state == "done" then
     return done({ click = "window", done = true, label = "Хватит: наложение чар 450" })
+  end
+
+  if not VP.InCombat() then
+    local fd = formulaVendorDecision(plan)
+    if fd then return done(fd) end
   end
 
   local sd = EN.ScrollDecision()
@@ -1160,8 +1263,17 @@ function EN.Decide(plan)
       end
       if f then
         local buy = ahBuy(plan, f, 1, "(или " .. tostring(step.where) .. ")")
-        buy.label = main("купи " .. EN.Name(f) .. " x1: " .. tostring(step.where) .. ", либо на аукционе")
-        if buy.click == "window" and not VP.Auction.IsOpen() then buy.label = main("иди " .. tostring(step.where) .. ": купи " .. EN.Name(f) .. " x1 (или на аукционе)") end
+        local elsewhere = n(plan.bank, f) + n(plan.mail, f) + n(plan.transit, f) > 0
+        if step.where and not elsewhere and not formulaAHCheaper(plan, f) then
+          local npc = tostring(step.where):match("^(.-),") or tostring(step.where)
+          local loc = VP.NPCMap and VP.NPCMap.Find(step.where)
+          local coords = loc and (" (" .. VP.NPCMap.Format(loc) .. ")") or ""
+          local text = main("купи у " .. (VENDOR_GENITIVE[npc] or npc) .. ": " .. EN.Name(f) .. " x1" .. coords)
+          buy = { click = "window", label = text }
+        elseif not formulaAHCheaper(plan, f) then
+          buy.label = main("купи " .. EN.Name(f) .. " x1: " .. tostring(step.where) .. ", либо на аукционе")
+          if buy.click == "window" and not VP.Auction.IsOpen() then buy.label = main("иди " .. tostring(step.where) .. ": купи " .. EN.Name(f) .. " x1 (или на аукционе)") end
+        end
         buy.ench = true
         return buy
       end
@@ -1328,6 +1440,32 @@ function EN.Perform(d)
     db_.recipes.ench = db_.recipes.ench or {}
     db_.recipes.ench[d.spell] = true
     return "Изучаю формулу: " .. EN.Name(d.formula)
+  elseif d.click == "enchformulabuy" then
+    if VP.InCombat() then return "Нельзя покупать формулы в бою." end
+    if not (VP.Sell and VP.Sell.IsOpen and VP.Sell.IsOpen()) then return "Открой окно торговца, который продаёт " .. EN.Name(d.formula) end
+    local f = d.formula
+    local plan = EN.Build()
+    if EN.Knows(d.spell) or countOwned(plan, f) > 0 or (VP.Inventory.BagCounts()[f] or 0) > 0 then
+      return "Формула уже есть или изучена: " .. EN.Name(f)
+    end
+    if formulaPending[f] and formulaNow() - formulaPending[f] < 5 then
+      return "Покупка формулы подтверждается: " .. EN.Name(f)
+    end
+    for i = 1, tonumber((VP.Safe(GetMerchantNumItems))) or 0 do
+      if VP.Inventory.ItemID(VP.Safe(GetMerchantItemLink, i)) == f then
+        local price = formulaMerchantInfo(i)
+        if not price then return "Этот торговец сейчас не продаёт " .. EN.Name(f) end
+        if price ~= d.price then return "Цена изменилась: нажми ЛКМ ещё раз." end
+        if (tonumber((VP.Safe(GetMoney))) or 0) < price then return "Не хватает денег: " .. EN.Name(f) .. " стоит " .. VP.Money(price) end
+        BuyMerchantItem(i, 1)
+        formulaPending[f] = formulaNow()
+        formulaBought[f] = true
+        local text = "формула куплена: " .. EN.Name(f) .. " за " .. VP.Money(price)
+        if VP.Debug and VP.Debug.Add then VP.Debug.Add(text) end
+        return text
+      end
+    end
+    return "У этого торговца нет " .. EN.Name(f)
   elseif d.click == "enchvellum" then
     local num = VP.Safe(GetMerchantNumItems) or 0
     for i = 1, num do

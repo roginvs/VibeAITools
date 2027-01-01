@@ -12,7 +12,7 @@ local NPCS = {
   { key = "Таладан", name = "Таладан", zone = "Дарнас", x = 58.4, y = 13.1, map = "Darnassus", faction = "Alliance" },
   { key = "Налтанис", name = "Чаротворец Налтанис", zone = "Даларан", x = 39.1, y = 39.8, map = "Dalaran" },
   { key = "Митрин'дир", name = "Митрин'дир", zone = "Дарнас", x = 61.0, y = 17.7, map = "Darnassus" },
-  { key = "Кийя", name = "Кийя", zone = "Зимние Ключи", x = 61.2, y = 37.2, map = "Winterspring" },
+  { key = "Кий", name = "Кийя", zone = "Зимние Ключи", x = 61.2, y = 37.2, map = "Winterspring" },
   { key = "Лорелея", name = "Лорелея Песнь Зимы", zone = "Лунная поляна", x = 48.2, y = 40.1, map = "Moonglade" },
   { key = "Мадам Рубина", name = "Мадам Рубина", zone = "Шаттрат", x = 63.3, y = 71.0, map = "ShattrathCity" },
   { key = "Водесиин", name = "Водесиин", zone = "Полуостров Адского Пламени", x = 24.4, y = 38.8, map = "Hellfire" },
