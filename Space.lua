@@ -545,6 +545,7 @@ local movedInPass = false
 B.full = false
 
 function B.Pause(seconds)
+  if VP.InGroupInstance() then return end
   local untilTime = now() + (seconds or 0.75)
   if untilTime > pauseUntil then pauseUntil = untilTime end
   if B.Enabled() or manual then
@@ -700,6 +701,7 @@ end
 
 function B.Tick()
   if not running then return end
+  if VP.InGroupInstance() then frame:Hide(); return end
   if not manual and not B.Enabled() then stop(); return end
   local t = now()
   if t - lastAction < B.THROTTLE - 0.000001 then return end
@@ -747,6 +749,7 @@ end
 -- Start a pass. The window button is an explicit manual pass and also works
 -- when automatic sorting is disabled.
 function B.Start(isManual)
+  if not isManual and VP.InGroupInstance() then return false end
   if not isManual and not B.Enabled() then return false end
   if isManual then
     manual = true
@@ -812,6 +815,7 @@ function B.OnClick(d)
 end
 
 frame:SetScript("OnUpdate", function(self, elapsed)
+  if VP.InGroupInstance() then self:Hide(); return end
   elapsedTotal = elapsedTotal + (elapsed or 0)
   self.acc = (self.acc or 0) + (elapsed or 0)
   if self.acc < B.THROTTLE - 0.000001 then return end
@@ -856,6 +860,7 @@ watchdog:Show()
 
 -- BAG_UPDATE also fires when another addon, such as Postal, takes mail.
 VP.On("BAG_UPDATE", function(_, bag)
+  if VP.InGroupInstance() then return end
   if type(bag) == "number" and (bag < 0 or bag > (NUM_BAG_SLOTS or 4)) then return end
   if not B.Enabled() and not manual then return end
   if not moving and not inflight then
@@ -872,6 +877,7 @@ VP.On("BAG_UPDATE", function(_, bag)
 end)
 
 VP.On("ITEM_LOCK_CHANGED", function()
+  if VP.InGroupInstance() then return end
   if running then frame:Show() end
 end)
 
@@ -879,6 +885,19 @@ for _, ev in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENA
   "ZONE_CHANGED_NEW_AREA", "MAIL_CLOSED", "MERCHANT_CLOSED", "AUCTION_HOUSE_CLOSED",
   "BANKFRAME_CLOSED", "TRADE_CLOSED", "LOOT_CLOSED" }) do
   VP.On(ev, function()
+    if VP.InGroupInstance() then
+      manual = false
+      frame:Hide()
+      if watchdog:IsShown() then
+        watchdog.pausedInInstance = true
+        watchdog:Hide()
+      end
+      return
+    end
+    if watchdog.pausedInInstance then
+      watchdog.pausedInInstance = nil
+      watchdog:Show()
+    end
     if B.Enabled() or manual then
       running = true
       frame:Show()

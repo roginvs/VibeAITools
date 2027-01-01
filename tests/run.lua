@@ -169,7 +169,7 @@ MOCK.fire("ZONE_CHANGED_NEW_AREA")
 check(VP.dormant, "dormant in raid")
 check(not VibeProfEventFrame:IsEventRegistered("BAG_UPDATE"), "BAG_UPDATE unregistered in raid")
 check(VibeProfEventFrame:IsEventRegistered("ZONE_CHANGED_NEW_AREA"), "zone event kept")
-check(not VP.UI.button:IsShown(), "button hidden in raid")
+check(VP.UI.button:IsShown(), "button shown passively in raid")
 MOCK.instance = nil
 MOCK.fire("ZONE_CHANGED_NEW_AREA")
 check(not VP.dormant, "active outside instance")

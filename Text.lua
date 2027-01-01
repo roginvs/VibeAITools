@@ -8,7 +8,11 @@ local UI = VP.UI
 function UI.PausedInstruction()
   local state = VP.State and VP.State() or "active"
   if state == "instance" then
-    return "Выйди из подземелья или рейда, затем нажми ЛКМ по VibeProf, чтобы продолжить прокачку ювелирного дела"
+    if VP.IsActive() then return nil end
+    if VP.InCombat() then
+      return "Выйди из подземелья или рейда, затем нажми ЛКМ по VibeProf, чтобы продолжить прокачку ювелирного дела"
+    end
+    return "Нажми ЛКМ по VibeProf, чтобы обновить и выполнить действие; ПКМ — открыть окно"
   elseif state == "combat" then
     return "Дождись окончания боя, затем нажми ЛКМ по VibeProf, чтобы продолжить прокачку ювелирного дела"
   end
@@ -420,8 +424,14 @@ end
 
 function UI.ShowConfirmPopup(which, text)
   if not StaticPopup_Show then return nil end
-  local dialog = StaticPopup_Show(which, text)
+  if VP.InGroupInstance() and not VP.IsActive() and not VP.InCombat() then return nil end
   local info = StaticPopupDialogs and StaticPopupDialogs[which]
+  if info and info.OnAccept and info.OnAccept ~= info._vpClickAccept then
+    local accept = info.OnAccept
+    info._vpClickAccept = function(...) return VP.WithClick(accept, ...) end
+    info.OnAccept = info._vpClickAccept
+  end
+  local dialog = StaticPopup_Show(which, text)
   if info and not info._vpRestore then
     info._vpRestore = true
     local prev = info.OnHide
@@ -435,6 +445,7 @@ function UI.ShowConfirmPopup(which, text)
 end
 
 function UI.ShowHint(text)
+  if VP.InGroupInstance() and not VP.IsActive() and not VP.InCombat() then return end
   text = VP.Clean(text or "VibeProf")
   if not UI.hint then
     local f = CreateFrame("Frame", "VibeProfHint", UIParent)
@@ -450,7 +461,7 @@ function UI.ShowHint(text)
     f.text = fs
     f:SetScript("OnUpdate", function(self, elapsed)
       self.remaining = (self.remaining or 0) - (elapsed or 0)
-      if self.remaining <= 0 or (not VP.IsActive() and not self.paused) then self:Hide() end
+      if self.remaining <= 0 or (not VP.IsActive() and not VP.IsPassive() and not self.paused) then self:Hide() end
     end)
     UI.hint = f
   end

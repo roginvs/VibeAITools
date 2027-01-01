@@ -181,6 +181,11 @@ function UI.CreateButton()
     self.hovered = false
   end)
 
+  for _, name in ipairs({ "PreClick", "PostClick" }) do
+    local handler = btn:GetScript(name)
+    btn:SetScript(name, function(...) return VP.WithClick(handler, ...) end)
+  end
+
   UI._applyPos(btn, db.button, UI._DEFAULT_BUTTON)
   UI.button = btn
   UI.UpdateLauncher(VP.decision, VP.plan)
@@ -371,6 +376,13 @@ function UI.UpdateLauncher(d, plan)
     if not btn.waitPulse then
       btn.waitPulse = true
       btn:SetScript("OnUpdate", function(self)
+        if VP.InGroupInstance() then
+          self.waitPulse = nil
+          self.waiting = nil
+          self:SetScript("OnUpdate", nil)
+          if self.waitText then self.waitText:Hide() end
+          return
+        end
         if not self.waiting then
           self.waitPulse = nil
           self:SetScript("OnUpdate", nil)
@@ -415,6 +427,12 @@ function UI.UpdateLauncher(d, plan)
     if not btn.doneFlashTimer then
       btn.doneFlashTimer = true
       btn:SetScript("OnUpdate", function(self)
+        if VP.InGroupInstance() then
+          self.doneFlashTimer = nil
+          self.doneFlash = nil
+          self:SetScript("OnUpdate", nil)
+          return
+        end
         if not self.doneFlash or (GetTime and GetTime() or 0) >= self.doneFlash then
           self.doneFlashTimer = nil
           self:SetScript("OnUpdate", nil)
@@ -1135,6 +1153,38 @@ function UI.UpdateWindow(d, plan)
   f.lastDecision, f.lastPlan = d, plan
   f.updatingWindow = nil
   layoutWindow(f, s, tables)
+  if VP.IsPassive() then UI.BindWindowClicks() end
+end
+
+-- Controls in the options window also wake the addon only when the user uses them.
+local clickWrappers = setmetatable({}, { __mode = "k" })
+local windowScripts = { "OnClick", "OnEnterPressed", "OnEditFocusLost", "OnMouseDown" }
+
+local function bindClicks(f)
+  if not f then return end
+  for _, name in ipairs(windowScripts) do
+    local ok, handler = pcall(f.GetScript, f, name)
+    if ok and type(handler) == "function" and not clickWrappers[handler] then
+      local wrapper = function(...)
+        local function run(...)
+          local result = handler(...)
+          if VP.IsPassive() and UI.window and UI.window:IsShown() then UI.BindWindowClicks() end
+          return result
+        end
+        return VP.WithClick(run, ...)
+      end
+      clickWrappers[wrapper] = true
+      f:SetScript(name, wrapper)
+    end
+  end
+  local ok, children = pcall(function() return { f:GetChildren() } end)
+  if ok and children then
+    for _, child in ipairs(children) do bindClicks(child) end
+  end
+end
+
+function UI.BindWindowClicks()
+  bindClicks(UI.window)
 end
 
 function UI.ShowWindow()
@@ -1142,6 +1192,7 @@ function UI.ShowWindow()
   local f = UI.CreateWindow()
   f:Show()
   VP.Refresh()
+  if VP.IsPassive() then UI.BindWindowClicks() end
 end
 
 function UI.ToggleWindow()
@@ -1152,9 +1203,31 @@ end
 
 -- State ---------------------------------------------------------------------
 
+local wasPassive = false
 function UI.ApplyState()
   local db = VP.InitDB()
   local active = VP.IsActive()
+  if VP.IsPassive() then
+    local entering = not wasPassive
+    if entering and UI.window then UI.window:Hide() end
+    wasPassive = true
+    if not UI.button then UI.CreateButton() end
+    if db.hidden then UI.button:Hide() else UI.button:Show() end
+    local btn = UI.button
+    if btn:GetScript("OnUpdate") then
+      btn:SetScript("OnUpdate", nil)
+      btn.waitPulse = nil
+      btn.waiting = nil
+      btn.doneFlashTimer = nil
+      btn.doneFlash = nil
+      if btn.waitText then btn.waitText:Hide() end
+    end
+    if UI.designPoll then UI.designPoll:Hide() end
+    if VP.Auction and VP.Auction.poll then VP.Auction.poll:Hide() end
+    if entering then UI.UpdateSecure(nil, nil) end
+    return
+  end
+  wasPassive = false
   if not active then
     if UI.hint then UI.hint:Hide() end
     if UI.button then

@@ -445,6 +445,7 @@ function M.StartTimer()
     timer = CreateFrame("Frame", "VibeProfMailTimer")
     timer.elapsed = 0
     timer:SetScript("OnUpdate", function(self, elapsed)
+      if VP.InGroupInstance() then self:Hide(); return end
       self.elapsed = (self.elapsed or 0) + (elapsed or 0)
       if self.elapsed < 0.25 then return end
       self.elapsed = 0
@@ -883,6 +884,11 @@ local function schedule(delay)
   if not openFrame then
     openFrame = CreateFrame("Frame", "VibeProfMailOpenAll")
     openFrame:SetScript("OnUpdate", function(self, elapsed)
+      if VP.InGroupInstance() then
+        if M.openAll and M.openAll.running then stopOpenAll("inactive") end
+        self:Hide()
+        return
+      end
       local st = M.openAll
       if not st or not st.running then self:Hide(); return end
       st.wait = (st.wait or 0) - (elapsed or 0)

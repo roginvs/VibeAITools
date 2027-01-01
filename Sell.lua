@@ -244,6 +244,11 @@ S.splitFrame = splitFrame
 if splitFrame then
   splitFrame:Hide()
   splitFrame:SetScript("OnUpdate", function(self)
+    if VP.InGroupInstance() then
+      if S.splitting then S.splitting.ticked = true end
+      self:Hide()
+      return
+    end
     if S.splitting then S.splitting.ticked = true end
     local ok, busy = pcall(S.SplitStatus)
     if not ok then

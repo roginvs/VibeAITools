@@ -500,7 +500,7 @@ function UI.CreateOptions(f)
         if elapsed >= 0.5 then
           local pending = f.capPending
           cancelCapTimer(f)
-          if pending then UI.SaveCapText(pending, false) end
+          if pending then VP.WithClick(UI.SaveCapText, pending, false) end
         end
       end)
     end

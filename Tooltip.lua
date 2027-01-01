@@ -1293,7 +1293,7 @@ end
 
 function UI.RenderLauncherTooltip(initial)
   local btn = UI.button
-  if not btn or not VP.IsActive() then return end
+  if not btn or not (VP.IsActive() or VP.IsPassive()) then return end
   local f = createTooltip()
   local sw = screenSize()
   local width = math.min(TIP_WIDTH, math.max(100, sw - 2 * TIP_MARGIN))
@@ -1372,9 +1372,15 @@ function UI.RenderLauncherTooltip(initial)
 end
 
 function UI.ShowLauncherTooltip()
-  if not VP.IsActive() then return end
+  if not (VP.IsActive() or VP.IsPassive()) then return end
   local btn = UI.button
   if not btn then return end
+  if VP.IsPassive() and not VP.IsActive() then
+    btn.hovered = true
+    if updater then updater:Hide() end
+    UI.RenderLauncherTooltip(true)
+    return
+  end
   if not updater then
     updater = CreateFrame("Frame", "VibeProfTooltipUpdater")
     updater.elapsed = 0

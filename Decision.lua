@@ -1733,6 +1733,10 @@ end
 
 -- A locked design slot unlocks without an event we can rely on, so re-check it.
 function UI.WatchDesignLock(d)
+  if VP.InGroupInstance() then
+    if UI.designPoll then UI.designPoll:Hide() end
+    return
+  end
   if not d or not d.designLocked then
     if UI.designPoll then UI.designPoll:Hide() end
     return

@@ -430,8 +430,25 @@ function VP.State()
   return "active"
 end
 
+-- In dungeon/raid instances the addon wakes only for the duration of a user click.
+local wakeDepth = 0
+
+function VP.IsPassive()
+  return VP.InGroupInstance() and not VP.InCombat()
+end
+
 function VP.IsActive()
+  if wakeDepth > 0 and VP.InGroupInstance() then return not VP.InCombat() end
   return VP.State() == "active"
+end
+
+function VP.WithClick(fn, ...)
+  if not VP.IsPassive() then return fn(...) end
+  wakeDepth = wakeDepth + 1
+  local res = pack(pcall(fn, ...))
+  wakeDepth = wakeDepth - 1
+  if not res[1] then error(res[2], 0) end
+  return unpack(res, 2, res.n)
 end
 
 -- Event dispatch ------------------------------------------------------------
@@ -519,7 +536,7 @@ local pending, elapsedAcc = false, 0
 local THROTTLE = 0.4
 
 function VP.RequestUpdate()
-  if not VP.IsActive() then return end
+  if VP.InGroupInstance() or not VP.IsActive() then return end
   pending = true
   updateFrame:Show()
 end

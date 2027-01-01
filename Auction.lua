@@ -234,11 +234,16 @@ local function log(msg)
 end
 
 local function ensurePoll()
+  if VP.InGroupInstance() then
+    if A.poll then A.poll:Hide() end
+    return
+  end
   if A.poll then A.poll.elapsed = 0; A.poll:Show(); return end
   if not CreateFrame then return end
   local f = CreateFrame("Frame", "VibeProfAuctionPoll")
   f.elapsed = 0
   f:SetScript("OnUpdate", function(self, elapsed)
+    if VP.InGroupInstance() then self:Hide(); return end
     self.elapsed = (self.elapsed or 0) + (elapsed or 0)
     if self.elapsed < 0.1 then return end
     self.elapsed = 0

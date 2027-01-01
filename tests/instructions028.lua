@@ -265,7 +265,7 @@ local states = {
   { "450 design owned", function() reset(450,{max=450,bags={[42306]=1}}) end, "ЛКМ: выучи Эскиз:" },
   { "450 dragon eye", function() reset(450,{max=450,known={56081},bags={[42225]=1}}) end, "Ясное око дракона" },
   { "combat", function() reset(120,{known=jade}); MOCK.combat=true end, "окончания боя" },
-  { "instance", function() reset(120,{known=jade}); MOCK.instance="party" end, "Выйди из подземелья" },
+  { "instance", function() reset(120,{known=jade}); MOCK.instance="party" end, "Нажми ЛКМ по VibeProf, чтобы обновить" },
 }
 
 for _, st in ipairs(states) do
@@ -287,7 +287,11 @@ for _, st in ipairs(states) do
     if st[3] then check(has(instructionText, st[3]), st[1] .. ": expected '" .. st[3] .. "', got: " .. line) end
 
     if UI.hint then UI.hint:Hide(); UI.hint.text:SetText("") end
-    UI.Perform(VP.decision)
+    if st[1] == "instance" then
+      VP.WithClick(function() VP.Refresh(); UI.Perform(VP.decision) end)
+    else
+      UI.Perform(VP.decision)
+    end
     local hint = UI.hint and plain(UI.hint.text:GetText()) or ""
     check(UI.hint and UI.hint:IsShown() and #hint > 0 and hasVerb(hint), st[1] .. ": click hint lacks instruction: " .. hint)
     if os.getenv("VP_PRINT") then print(st[1] .. " => " .. line .. " || " .. hint) end
