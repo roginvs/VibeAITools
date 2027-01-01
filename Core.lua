@@ -153,7 +153,7 @@ function VP.ValidateDB(d)
   end)
   section("earnLimit", function()
     local n = tonumber(d.earnLimit)
-    if not n then d.earnLimit = 10 else d.earnLimit = math.max(1, math.min(20, math.floor(n))) end
+    if not n then d.earnLimit = 10 else d.earnLimit = math.max(1, math.min((VP.Earn and VP.Earn.MAX_LIMIT) or 50, math.floor(n))) end
     if not d.earnLimit10 then d.earnLimit10 = true; if d.earnLimit == 3 then d.earnLimit = 10 end end
   end)
   section("sellPriceMode", function()

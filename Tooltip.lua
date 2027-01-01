@@ -718,6 +718,11 @@ function T.BuildStable(d, plan, width, measure)
     for line in tostring(text):gmatch("[^\n]+") do
       for _, w in ipairs(T.Wrap(line, 3, width or 480, measure or T.EstimateWidth)) do out[#out + 1] = w end
     end
+    if VP.Earn.StatusLines then
+      for _, line in ipairs(VP.Earn.StatusLines(plan, d)) do
+        for _, w in ipairs(T.Wrap(line, 2, width or 480, measure or T.EstimateWidth)) do out[#out + 1] = w end
+      end
+    end
     for _, line in ipairs(VP.Earn.TooltipLines(plan)) do
       for _, w in ipairs(T.Wrap(line, 2, width or 480, measure or T.EstimateWidth)) do out[#out + 1] = w end
     end

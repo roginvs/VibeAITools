@@ -834,11 +834,15 @@ local function confirmMailLog(st, p)
       es.earned = (es.earned or 0) + money
     end
     st.gotMoney = (st.gotMoney or 0) + money
+    M.sessionGotMoney = (M.sessionGotMoney or 0) + money
   else
     addCollected(log.items, log.order, p.name, p.count)
     st.gotItems = st.gotItems or {}
     st.gotOrder = st.gotOrder or {}
     addCollected(st.gotItems, st.gotOrder, p.name, p.count)
+    M.sessionGot = M.sessionGot or {}
+    M.sessionGotOrder = M.sessionGotOrder or {}
+    addCollected(M.sessionGot, M.sessionGotOrder, p.name, p.count)
   end
   if not collectible(p.mail) then flushMailLog(st) end
 end

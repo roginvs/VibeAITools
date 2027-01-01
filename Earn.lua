@@ -9,6 +9,7 @@ VP.Earn = E
 E.MIN_PROFIT = 50000     -- 5 gold per craft
 E.MIN_MARGIN = 0.10      -- and 10% of the reagent cost
 E.DEFAULT_LIMIT = 10      -- crafts per cut
+E.MAX_LIMIT = 50          -- highest limit selectable in the options
 E.TOP = 3                -- crafts planned at once
 
 -- Enchanting reagents (dusts, essences, shards, crystals). Names checked on ru.wowhead WotLK.
@@ -45,7 +46,7 @@ end
 function E.Limit()
   local n = tonumber(db().earnLimit)
   if not n or n < 1 then return E.DEFAULT_LIMIT end
-  return math.min(20, math.floor(n))
+  return math.min(E.MAX_LIMIT, math.floor(n))
 end
 
 function E.Stats()
@@ -247,6 +248,11 @@ function E.Plan(plan)
         local room = limit - posted - inBags
         row.posted = posted
         row.qty = math.max(0, math.min(room, limit))
+        -- 0.13.7: raw gems to buy = room minus raw already in bags, mailbox or in transit.
+        -- (row.qty stays the craft target; owned raw gems used to cancel buying entirely.)
+        local rawHave = count(bags, cut.gem) + count(mail, cut.gem) + count(plan.transit, cut.gem)
+        row.rawHave = rawHave
+        row.buyQty = math.max(0, row.qty - rawHave)
         -- Buying is limited by nothing else; owned gems limit crafts from stock.
         known[#known + 1] = row
       end
@@ -267,7 +273,7 @@ function E.Plan(plan)
     if row.qty > 0 then planned[#planned + 1] = row end
   end
   -- 0.12.13: rotate raw gems and prefer cuts that actually sell.
-  if E.ApplyLiquidity then planned = E.ApplyLiquidity(known, planned, limit) end
+  if E.ApplyLiquidity then planned = E.ApplyLiquidity(known, planned, limit, plan) end
   return { known = known, planned = planned, designs = designs, limit = limit }
 end
 
@@ -353,8 +359,8 @@ function E.Need(prof, itemID)
   local need = 0
   for _, row in ipairs(ep.planned) do
     if row.cut.gem == itemID then
-      local have = count(plan.bags, itemID) + count(plan.mail, itemID)
-      need = math.max(need, row.qty - have)
+      local have = count(plan.bags, itemID) + count(plan.mail, itemID) + count(plan.transit, itemID)
+      need = math.max(need, (row.buyQty or row.qty) - have)
     end
   end
   if need <= 0 and VP.ScrollEarn and VP.ScrollEarn.Enabled and VP.ScrollEarn.Enabled() then
@@ -418,6 +424,28 @@ local function designWhere(cut)
 end
 E.DesignWhere = designWhere
 
+-- 0.13.7: a cut of this row is crafted and still unposted in bags (kept items excluded).
+local function unpostedCutOf(plan, row)
+  return count(plan.bags, row.cut.item) > 0
+    and not (VP.SellRules and VP.SellRules.Kept and VP.SellRules.Kept(row.cut.item))
+end
+
+-- How many raw gems of this row the current gold can buy (including the deposit
+-- for posting the cuts). Unknown price: no reduction.
+function E.AffordableCount(prof, row, need)
+  local m = GetMoney and tonumber((VP.Safe(GetMoney)))
+  if not m then return need end
+  local price = E.BuyPrice(prof, row.cut.gem)
+  if not price or price <= 0 then return need end
+  local dep = 0
+  if VP.Sell and VP.Sell.Deposit then dep = tonumber(VP.Sell.Deposit(row.cut.item, 1)) or 0 end
+  local each = price + dep
+  local can = math.floor(m / each)
+  if can >= need then return need end
+  if can < 1 then return need end -- funds check explains the missing gold
+  return can
+end
+
 -- Decision for the earning mode.
 function E.Decide(plan)
   local prof = plan.prof
@@ -469,11 +497,19 @@ function E.Decide(plan)
   plan.earnSales = sales
 
   -- Bought reagents waiting in the mailbox.
-  local mailWaiting = {}
+  local mailWaiting, transitWaiting = {}, {}
+  local seenGem = {}
   for _, row in ipairs(ep.planned) do
-    local m = count(plan.mail, row.cut.gem)
-    if m > 0 and count(plan.bags, row.cut.gem) < row.qty then
-      mailWaiting[#mailWaiting + 1] = E.ItemName(prof, row.cut.gem) .. " x" .. m
+    local g = row.cut.gem
+    if not seenGem[g] then
+      seenGem[g] = true
+      local m = count(plan.mail, g)
+      local t = count(plan.transit, g)
+      if m > 0 and count(plan.bags, g) < row.qty then
+        mailWaiting[#mailWaiting + 1] = E.ItemName(prof, g) .. " x" .. m
+      elseif t > 0 and count(plan.bags, g) < row.qty then
+        transitWaiting[#transitWaiting + 1] = E.ItemName(prof, g) .. " x" .. t
+      end
     end
   end
 
@@ -527,21 +563,42 @@ function E.Decide(plan)
     end
   end
 
-  -- 3. Mail with bought reagents.
-  if #mailWaiting > 0 then
+  -- 3. Mail with bought reagents. Buying more comes first while the AH is open
+  -- and some planned raw gems are still missing (0.13.7).
+  local buyMore = false
+  if ahOpen then
+    for _, row in ipairs(ep.planned) do
+      if (row.buyQty or 0) > 0 and not unpostedCutOf(plan, row) then buyMore = true; break end
+    end
+  end
+  if #mailWaiting > 0 and not buyMore then
     local text = "Иди на почту / забери покупки: " .. table.concat(mailWaiting, ", ")
     return { click = "window", earn = true, label = text, todo = text }
+  end
+
+  -- 3b. Bought reagents still on the way / in the mailbox.
+  local function mailStep()
+    if #mailWaiting > 0 then
+      local text = "Иди на почту / забери покупки: " .. table.concat(mailWaiting, ", ")
+      return { click = "window", earn = true, label = text, todo = text }
+    end
+    if #transitWaiting > 0 then
+      local text = "Дождись доставки на почту: " .. table.concat(transitWaiting, ", ") .. ", затем забери письма"
+      return { click = "window", earn = true, mailItems = 1, label = text, todo = text }
+    end
+    return nil
   end
 
   -- 4. Buy raw gems (skip gems already found unavailable during this AH visit,
   -- and never buy raw gems for a cut while unposted cuts of that gem are still in bags).
   local firstUnavail = nil
   for _, row in ipairs(ep.planned) do
-    local have = count(plan.bags, row.cut.gem) + count(plan.mail, row.cut.gem)
-    local need = row.qty - have
-    local unpostedCut = count(plan.bags, row.cut.item) > 0
-      and not (VP.SellRules and VP.SellRules.Kept and VP.SellRules.Kept(row.cut.item))
-    if need > 0 and not row.info.owned and not unpostedCut then
+    local need = row.buyQty or math.max(0, row.qty - count(plan.bags, row.cut.gem) - count(plan.mail, row.cut.gem) - count(plan.transit, row.cut.gem))
+    local unpostedCut = unpostedCutOf(plan, row)
+    if need > 0 and not unpostedCut then
+      need = E.AffordableCount(prof, row, need)
+    end
+    if need > 0 and not unpostedCut then
       local gemName = E.ItemName(prof, row.cut.gem)
       if ahOpen then
         if A.IsUnavailable and A.IsUnavailable(row.cut.gem) then
@@ -568,6 +625,9 @@ function E.Decide(plan)
       end
     end
   end
+
+  local ms = mailStep()
+  if ms then return ms end
 
   -- Sales waiting outside the AH.
   local saleCount = 0
@@ -661,6 +721,89 @@ function E.TooltipLines(plan)
   local net = (st.earned or 0) - (st.spent or 0)
   lines[#lines + 1] = "Итого: " .. (net < 0 and "-" or "+") .. VP.MoneyFull(math.abs(net))
   return lines
+end
+
+-- 0.13.7: compact earn status for the launcher tooltip (reads cached plan only).
+local function joinList(parts, maxn)
+  if #parts <= maxn then return table.concat(parts, ", ") end
+  local t = {}
+  for i = 1, maxn do t[i] = parts[i] end
+  return table.concat(t, ", ") .. " и ещё " .. (#parts - maxn)
+end
+
+function E.StatusLines(plan, d)
+  local prof = plan.prof
+  local ep = plan.earn or E.Plan(plan)
+  local out = {}
+  -- Plan at the auction house.
+  local todo = {}
+  local sales = plan.earnSales or {}
+  local totals, order = {}, {}
+  for _, s in ipairs(sales) do
+    if not totals[s.id] then order[#order + 1] = s.id end
+    totals[s.id] = (totals[s.id] or 0) + (s.sell or s.count or 1)
+  end
+  for _, id in ipairs(order) do todo[#todo + 1] = "выставить " .. E.ItemName(prof, id) .. " x" .. totals[id] end
+  local buys, seen = {}, {}
+  for _, row in ipairs(ep.planned or {}) do
+    local g = row.cut.gem
+    local n = row.buyQty or 0
+    if n > 0 and not seen[g] and not unpostedCutOf(plan, row) then
+      seen[g] = true
+      buys[#buys + 1] = "купить " .. E.ItemName(prof, g) .. " x" .. n .. " (для " .. row.cut.name .. ")"
+    end
+  end
+  for _, b in ipairs(buys) do todo[#todo + 1] = b end
+  if d and d.necklaceShop and d.buy then
+    todo[#todo + 1] = "купить " .. E.ItemName(prof, d.buy.id) .. " x" .. tostring(d.buy.count)
+  end
+  out[#out + 1] = "|cffffb347На аукционе:|r " .. (#todo > 0 and joinList(todo, 5) or "ничего не планируется")
+
+  -- Bought this session.
+  local bought = {}
+  local A = VP.Auction
+  local ids = {}
+  for id, n in pairs(A and A.bought or {}) do if (tonumber(n) or 0) > 0 then ids[#ids + 1] = id end end
+  table.sort(ids)
+  for _, id in ipairs(ids) do bought[#bought + 1] = E.ItemName(prof, id) .. " x" .. A.bought[id] end
+  out[#out + 1] = "|cffffb347Куплено за сессию:|r " .. (#bought > 0 and joinList(bought, 6) or "-")
+
+  -- Waiting in the mailbox.
+  local wait = {}
+  local mids = {}
+  for id, n in pairs(plan.mail or {}) do if (tonumber(n) or 0) > 0 then mids[#mids + 1] = id end end
+  table.sort(mids)
+  for _, id in ipairs(mids) do wait[#wait + 1] = E.ItemName(prof, id) .. " x" .. plan.mail[id] end
+  local tids = {}
+  for id, n in pairs(plan.transit or {}) do if (tonumber(n) or 0) > 0 then tids[#tids + 1] = id end end
+  table.sort(tids)
+  for _, id in ipairs(tids) do wait[#wait + 1] = E.ItemName(prof, id) .. " x" .. plan.transit[id] .. " (в пути)" end
+  local money = VP.Mail and VP.Mail.MoneyMail and VP.Mail.MoneyMail() or 0
+  if money > 0 then wait[#wait + 1] = "деньги " .. VP.Money(money) end
+  out[#out + 1] = "|cffffb347Ждём на почте:|r " .. (#wait > 0 and joinList(wait, 6) or "-")
+
+  -- Received from the mail this session.
+  local got = {}
+  local M = VP.Mail
+  if M and M.sessionGotOrder then
+    for _, name in ipairs(M.sessionGotOrder) do got[#got + 1] = name .. " x" .. tostring(M.sessionGot[name]) end
+  end
+  if M and (M.sessionGotMoney or 0) > 0 then got[#got + 1] = "деньги " .. VP.Money(M.sessionGotMoney) end
+  out[#out + 1] = "|cffffb347Получено с почты:|r " .. (#got > 0 and joinList(got, 6) or "-")
+
+  -- Next steps.
+  local nxt = {}
+  local raw = E.RawPlan and E.On() and E.RawPlan(plan) or nil
+  if raw then
+    for _, row in ipairs(raw.cuts) do
+      nxt[#nxt + 1] = "огранить " .. E.ItemName(prof, row.cut.gem) .. " x" .. row.qty .. " -> " .. row.cut.name
+    end
+  end
+  for _, id in ipairs(order) do nxt[#nxt + 1] = "выставить " .. E.ItemName(prof, id) .. " x" .. totals[id] end
+  if #mids > 0 or #tids > 0 or money > 0 then nxt[#nxt + 1] = "забрать почту" end
+  if d and d.necklace and not d.necklaceShop then nxt[#nxt + 1] = "сдать задание на ожерелье" end
+  if #nxt > 0 then out[#out + 1] = "|cffffb347Дальше:|r " .. joinList(nxt, 4) end
+  return out
 end
 
 -- Enchanting materials whose auction price is below what the vendor pays.
@@ -1252,7 +1395,10 @@ end
 
 -- Reorder planned cuts: one best cut per raw gem, gems in rotation after the last bought one,
 -- cuts that do not sell are skipped except a rare re-test.
-function E.ApplyLiquidity(known, planned, limit)
+function E.ApplyLiquidity(known, planned, limit, plan)
+  local pmail = plan and plan.mail or {}
+  local ptransit = plan and plan.transit or {}
+  local pbags = plan and plan.bags or {}
   if not E.LiquidityOn() then return planned end
   cutIndex()
   local r = liq()
@@ -1297,6 +1443,14 @@ function E.ApplyLiquidity(known, planned, limit)
   local out, used = {}, {}
   local function push(row)
     if row and not used[row] and #out < E.TOP then used[row] = true; out[#out + 1] = row end
+  end
+  -- 0.13.7: finish a gem that is already partly bought (in transit / mailbox) before rotating on.
+  for _, row in ipairs(known) do
+    if (row.buyQty or 0) > 0 and row.liqState ~= "bad" then
+      local g = row.cut.gem
+      local pending = count(pmail, g) + count(ptransit, g)
+      if pending > 0 and count(pbags, g) == 0 then push(row) end
+    end
   end
   -- Owned raw gems first: cutting what is already bought does not spend gold.
   for _, row in ipairs(planned) do

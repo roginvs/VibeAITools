@@ -404,11 +404,11 @@ function UI.CreateOptions(f)
   earnPlus:SetScript("OnClick", function()
     if not optionsAllowed() then return end
     local db = VP.InitDB()
-    db.earnLimit = math.min(20, VP.Earn.Limit() + 1)
+    db.earnLimit = math.min(VP.Earn.MAX_LIMIT, VP.Earn.Limit() + 1)
     VP.Refresh()
   end)
-  tip(earnPlus, "Лимит на огранку", "Сколько камней одной огранки делать и держать на аукционе. По умолчанию 3.")
-  tip(earnMinus, "Лимит на огранку", "Сколько камней одной огранки делать и держать на аукционе. По умолчанию 3.")
+  tip(earnPlus, "Лимит на огранку", "Сколько камней одной огранки делать и держать на аукционе. По умолчанию " .. tostring(VP.Earn.DEFAULT_LIMIT) .. ", максимум " .. tostring(VP.Earn.MAX_LIMIT) .. ".")
+  tip(earnMinus, "Лимит на огранку", "Сколько камней одной огранки делать и держать на аукционе. По умолчанию " .. tostring(VP.Earn.DEFAULT_LIMIT) .. ", максимум " .. tostring(VP.Earn.MAX_LIMIT) .. ".")
 
   -- Режим
   f.sections[1] = { title = sectionTitle(box, "Режим"), widgets = {} }
