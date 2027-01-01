@@ -158,7 +158,7 @@ performAction = function(d)
   if not d or not plan then UI.ShowHint(UI.Instruction(d, plan)); return end
   local prof = plan.prof
   local msg
-  if d.ench and d.click and d.click:sub(1, 5) == "ench" and VP.Enchant then
+  if d.ench and d.click and d.click:sub(1, 4) == "ench" and VP.Enchant then
     msg = VP.Enchant.Perform(d)
     if msg then UI.ShowHint(msg) end
     VP.RequestUpdate()
