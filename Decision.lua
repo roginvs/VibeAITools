@@ -1137,6 +1137,50 @@ local function findSale(plan, post)
   return nil
 end
 
+-- Earning priority: the first rule that returns an action wins.
+UI.EarnRules = {
+  { name = "sell", run = function(ctx)
+    local d, plan = ctx.d, ctx.plan
+    local sale
+    UI.earnNeedsMoney = ctx.funds ~= nil
+    if ctx.funds or (VP.Sell.SellFirst() and not ctx.atNPC) then
+      if isSale(d) then
+        sale = d
+        if d.sell and (d.click == "post" or d.click == "sellscan") and not E.DepositAffordable(d.sell) then
+          sale = findSale(plan, ctx.post)
+        end
+      else
+        sale = findSale(plan, ctx.post)
+      end
+    elseif isSale(d) then
+      sale = d
+    end
+    UI.earnNeedsMoney = nil
+    ctx.sale = sale
+    return sale
+  end },
+  { name = "emblems", run = function(ctx)
+    -- Away from the emblem vendor, emblems are only a secondary hint.
+    local e = VP.Emblem and VP.Emblem.Decide and VP.Sell.IsOpen() and VP.Emblem.Decide(ctx.plan) or nil
+    if e and (e.click == "emblemgem" or e.click == "emblemexchange") then
+      e.emblemStep = true
+      return e
+    end
+    return nil
+  end },
+  { name = "buy", run = function(ctx)
+    local A = VP.Auction
+    if ctx.funds then
+      if A.IsOpen() and (A.queued or A.waiting or A.resultsReady) and A.mode ~= "post" then
+        A.StopScan()
+      end
+      local text = "добудь ресурсы или собери деньги с почты, затем возвращайся к покупке"
+      return { click = "window", earn = true, label = text, todo = text }
+    end
+    return ctx.d
+  end },
+}
+
 function UI.EarnPriority(d, plan, post)
   if not d then return d end
   local A = VP.Auction
@@ -1155,51 +1199,21 @@ function UI.EarnPriority(d, plan, post)
     return d
   end
 
-  local emblem = VP.Emblem and VP.Emblem.Decide and VP.Emblem.Decide(plan) or nil
-  if emblem then emblem.emblemStep = true end
-
-  local result = d
-  local atNPC = VP.Daily and d.daily and (d.click == "dailyaccept" or d.click == "dailyturnin" or d.click == "dailycombine")
-  local sale
-  UI.earnNeedsMoney = funds ~= nil
-  if not protectedWait then
-    if funds or (VP.Sell.SellFirst() and not atNPC) then
-      if isSale(d) then
-        sale = d
-        if d.sell and (d.click == "post" or d.click == "sellscan") and not E.DepositAffordable(d.sell) then
-          sale = findSale(plan, post)
-        end
-      else
-        sale = findSale(plan, post)
-      end
-    elseif isSale(d) then
-      sale = d
-    end
-  end
-  UI.earnNeedsMoney = nil
-
-  if sale then
-    result = sale
-  elseif protectedWait then
+  local ctx = {
+    d = d, plan = plan, post = post, funds = funds,
+    atNPC = VP.Daily and d.daily and (d.click == "dailyaccept" or d.click == "dailyturnin" or d.click == "dailycombine"),
+  }
+  local result
+  if protectedWait then
     result = d
-  elseif funds then
-    -- Cancel a buy search that is no longer affordable.
-    if A.IsOpen() and (A.queued or A.waiting or A.resultsReady) and A.mode ~= "post" then
-      A.StopScan()
-    end
-    result = emblem
-    if not result then
-      local text = "добудь ресурсы или собери деньги с почты, затем возвращайся к покупке"
-      result = { click = "window", earn = true, label = text, todo = text }
-    end
-  elseif emblem then
-    local atEmblemVendor = emblem.click == "emblemgem" or emblem.click == "emblemexchange"
-    if atEmblemVendor then
-      result = emblem
-    elseif d.click == "unavailable" or d.done or d.dailyReminder or d.dailySkipped then
-      result = emblem
+  else
+    for _, rule in ipairs(UI.EarnRules) do
+      result = rule.run(ctx)
+      if result then break end
     end
   end
+  result = result or d
+  local sale = ctx.sale
 
   if result ~= d then
     local copy = {}
@@ -1226,7 +1240,7 @@ function UI.EarnPriority(d, plan, post)
       local st = sale.sell
       local what = st and saleName(st) or tostring(sale.label or "излишки")
       result.label = prefix .. "сначала продаю " .. what .. ". " .. tostring(sale.label or "")
-    elseif emblem and (result.emblemStep) then
+    elseif result.emblemStep then
       result.label = prefix .. "сначала продаю: продавать нечего, обмениваю эмблемы. " .. tostring(result.label or "")
     else
       result.label = prefix .. "сначала продаю: продавать нечего. " .. tostring(result.label or "")
@@ -1250,8 +1264,16 @@ function UI.EarnPriority(d, plan, post)
     result.optionalCookDaily = nil
   end
 
-  if emblem and not result.emblemStep and result.click ~= "emblemgem" and result.click ~= "emblemexchange" and not result.optionalEmblem then
-    result.optionalEmblem = emblem
+  if VP.Emblem and not result.emblemStep and result.click ~= "emblemgem" and result.click ~= "emblemexchange" then
+    local hint = VP.Emblem.Hint(plan)
+    if result.optionalEmblem or hint then
+      if result == d then
+        local copy = {}
+        for k, v in pairs(result) do copy[k] = v end
+        result = copy
+      end
+      result.optionalEmblem = hint
+    end
   end
   return result
 end
@@ -1843,10 +1865,6 @@ function VP.Refresh()
       local rd = VP.Repost.Decide(plan)
       if rd and (d.done or rd.click == "repostpost") then d = rd end
     end
-    if VP.Emblem and d and d.done then
-      local md = VP.Emblem.Decide(plan)
-      if md then d = md end
-    end
   end
   local beforeDaily = d
   -- Jewelcrafting dailies.
@@ -1915,10 +1933,6 @@ function VP.Refresh()
         d.optionalCookDaily = cd
       end
     end
-  end
-  if VP.Emblem and d and VP.Sell.IsOpen() and d.click ~= "sell" and d.click ~= "earnvendor" and not d.emblem then
-    local od = VP.Emblem.Optional(plan)
-    if od then d.optionalEmblem = od end
   end
   if VP.Account and d and d.click ~= "mail" and d.click ~= "sendowl" then
     local sd = VP.Account.SendDecision()

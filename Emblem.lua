@@ -174,6 +174,32 @@ function EM.Optional(plan)
   return nil
 end
 
+-- Secondary hint away from the emblem vendors.
+function EM.Hint(plan)
+  if not EM.Enabled() or not VP.Earn.On() then return nil end
+  local triumph = itemCount(47241)
+  local text
+  if triumph > EM.Reserve() then
+    text = "Есть " .. triumph .. " Эмблема триумфа — можно обменять у " .. VP.EmblemVendors.exchange
+  else
+    for _, e in ipairs(VP.Emblems) do
+      local n = itemCount(e.id)
+      if e.id ~= 47241 and e.id ~= 40752 and n > 0 then
+        text = "Есть " .. n .. " " .. e.name .. " — можно обменять у " .. VP.EmblemVendors.exchange
+        break
+      end
+    end
+    if not text then
+      local heroism = itemCount(40752)
+      if heroism >= 10 and EM.Decide(plan) then
+        text = "Есть " .. heroism .. " Эмблема героизма — можно обменять у " .. gemsVendorText()
+      end
+    end
+  end
+  if text then return { click = "window", earn = true, emblemHint = true, label = text, todo = text } end
+  return nil
+end
+
 function EM.Perform(d)
   if not VP.IsActive() then return "Дождись окончания боя." end
   if not merchantOpen() then return "Открой окно торговца." end

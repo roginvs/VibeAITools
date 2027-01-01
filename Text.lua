@@ -315,7 +315,7 @@ function UI.TaskView(d, plan)
   return view
 end
 
-function UI.Instruction(d, plan)
+local function instruction(d, plan)
   local err = recentGameError()
   if err then return err end
   local busy = UI.BusyStatus and UI.BusyStatus(d)
@@ -372,6 +372,16 @@ function UI.Instruction(d, plan)
     lines[#lines + 1] = "Можно заодно: " .. plan.tasks.optional[1].action
   elseif view.optional then lines[#lines + 1] = view.optional end
   return table.concat(lines, "\n")
+end
+
+function UI.Instruction(d, plan)
+  local t = instruction(d, plan)
+  local hint = d and d.optionalEmblem and d.optionalEmblem.emblemHint and d.optionalEmblem.label
+  if hint and type(t) == "string" and plan and not (UI.BusyStatus and UI.BusyStatus(d)) and not UI.PausedInstruction()
+      and not t:find(hint, 1, true) then
+    t = t .. "\nМожно заодно: " .. hint
+  end
+  return t
 end
 
 -- Confirmation popups sit next to the launcher, never under it, so spam clicks

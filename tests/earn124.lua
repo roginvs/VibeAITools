@@ -80,6 +80,11 @@ local function refresh()
 end
 local function desc(d) return tostring(d.click) .. " / " .. tostring(d.label) end
 local function contains(s, sub) return type(s) == "string" and s:find(sub, 1, true) ~= nil end
+local function emblemHint(d, vendor)
+  local h = d and d.optionalEmblem and d.optionalEmblem.label
+  return h and contains(h, vendor) and not contains(d.label, vendor)
+    and contains(UI.Instruction(d, VP.plan), h)
+end
 
 AuctionFrame:Show()
 MOCK.fire("AUCTION_HOUSE_SHOW")
@@ -118,20 +123,20 @@ for _, withDaily in ipairs({ false, true }) do
   d = refresh()
   check(d.click ~= "post" and d.click ~= "sellscan" and d.click ~= "sell" and d.click ~= "earnvendor",
     tag .. "respected keep mark: " .. desc(d))
-  check(contains(d.label, "Усури Златоблям"), tag .. "no sellable items -> emblems: " .. desc(d))
+  check(emblemHint(d, "Усури Златоблям"), tag .. "no sellable items -> emblems: " .. desc(d))
 
   VP.SellRules.SetKeep(SELL, false)
   setBags(false)
   MOCK.money = 1000
   d = refresh()
   check(d.click ~= "buy" and d.click ~= "search", tag .. "no unaffordable purchase: " .. desc(d))
-  check(contains(d.label, "Усури Златоблям") and contains(d.label, "не хватает золота"),
+  check(emblemHint(d, "Усури Златоблям") and contains(d.label, "не хватает золота"),
     tag .. "emblems away from vendor: " .. desc(d))
 
   db.emblemOn = false
   d = refresh()
   check(d.click ~= "buy" and d.click ~= "search" and d.noGold, tag .. "no sale and no emblems still blocks purchase: " .. desc(d))
-  check(not contains(d.label, "Усури Златоблям"), tag .. "disabled emblems not suggested: " .. desc(d))
+  check(not d.optionalEmblem and not contains(d.label, "Усури Златоблям"), tag .. "disabled emblems not suggested: " .. desc(d))
 
   MOCK.money = 10000000
   d = refresh()
@@ -148,7 +153,7 @@ for _, withDaily in ipairs({ false, true }) do
     tag .. "stale purchase click is blocked: " .. desc(VP.decision or {}))
 end
 
--- Away from the auction house.
+
 daily = true
 MOCK.money = 1000
 db.emblemOn = true
@@ -157,15 +162,16 @@ MOCK.fire("AUCTION_HOUSE_CLOSED")
 setBags(true)
 local d = refresh()
 check(contains(d.label, "Иди к аукционеру: выставить") and d.noGold, "away from AH: go sell first: " .. desc(d))
+-- Away from the auction house.
 setBags(false)
 d = refresh()
-check(contains(d.label, "Иди к") and contains(d.label, "Усури Златоблям"), "away from AH: go to emblem vendor: " .. desc(d))
+check(contains(UI.Instruction(d, VP.plan), "Можно заодно: Есть 328 Эмблема триумфа — можно обменять у Усури Златоблям"), "away from AH: go to emblem vendor: " .. desc(d))
 
 daily = false
 setBags(false)
 MOCK.money = 0
 d = refresh()
-check(d.click ~= "buy" and d.click ~= "search" and contains(d.label, "Усури Златоблям"), "zero gold -> emblems: " .. desc(d))
+check(d.click ~= "buy" and d.click ~= "search" and emblemHint(d, "Усури Златоблям"), "zero gold -> emblems: " .. desc(d))
 
 -- Not enough for the auction deposit: suggest selling one surplus item to a vendor.
 daily = true
@@ -182,7 +188,7 @@ emblems = { [40752] = 40 }
 AuctionFrame:Hide()
 MOCK.fire("AUCTION_HOUSE_CLOSED")
 d = refresh()
-check(contains(d.label, "Чародейка Ивренна"), "heroism emblems -> gem vendor: " .. desc(d))
+check(emblemHint(d, "Чародейка Ивренна"), "heroism emblems -> gem vendor: " .. desc(d))
 
 -- Earn-only emblem fallback when nothing else remains.
 daily = false
@@ -191,6 +197,20 @@ emblems = { [47241] = 328 }
 db.earnStrategies = { cuts = false, prospect = false }
 MOCK.money = 10000000
 d = refresh()
-check(contains(d.label, "Усури Златоблям"), "emblem hint with enough gold and no other work: " .. desc(d))
+check(emblemHint(d, "Усури Златоблям"), "emblem hint with enough gold and no other work: " .. desc(d))
+
+check(#UI.EarnRules == 3 and UI.EarnRules[1].name == "sell" and UI.EarnRules[2].name == "emblems"
+  and UI.EarnRules[3].name == "buy", "ordered earning rules")
+
+-- At the exchange vendor, exchanging emblems becomes the main action.
+MerchantFrame:Show()
+MOCK.fire("MERCHANT_SHOW")
+VP.Sell.IsOpen = function() return true end
+GetMerchantNumItems = function() return 1 end
+GetMerchantItemLink = function() return "|Hitem:45624|h[Эмблема завоевания]|h" end
+d = refresh()
+check(d.click == "emblemexchange" and not d.optionalEmblem, "at emblem vendor exchange is main action: " .. desc(d))
+VP.Sell.IsOpen = function() return false end
+MerchantFrame:Hide()
 
 print("earn124: " .. checks .. " checks")
