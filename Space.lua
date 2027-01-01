@@ -440,11 +440,95 @@ local function nextMoveFor(state, prof, target, belongsFn, keepFn, profKey, avoi
   return nil, { target = target, full = true }
 end
 
+-- 0.13.13: the bag the user last put the key item (rod / JC kit) into is the profession bag.
+-- Several rods can exist (old tiers stay), so the first rod found must not win: when a key
+-- item moves from one bag to another, its new bag becomes the chosen bag. The choice is
+-- saved (db.enchKeyBag / db.jcKeyBag) but only used while that bag still holds the key item.
+local keyTrack = {
+  ench = { prev = nil, chosen = nil, dbKey = "enchKeyBag" },
+  jc = { prev = nil, chosen = nil, dbKey = "jcKeyBag" },
+}
+
+local function keyBags(state, pred)
+  local byBag, has = {}, {}
+  for _, bag in ipairs(state.order) do
+    for _, s in ipairs(state.bags[bag]) do
+      if s.id and pred(s.id) then
+        byBag[bag] = byBag[bag] or {}
+        byBag[bag][s.id] = (byBag[bag][s.id] or 0) + 1
+        has[bag] = true
+      end
+    end
+  end
+  return byBag, has
+end
+
+-- Bag where a key item arrived from another bag (same id lost somewhere and gained here).
+local function movedKeyTo(prev, cur)
+  if not prev then return nil end
+  local ids = {}
+  for _, t in ipairs({ prev, cur }) do
+    for _, m in pairs(t) do for id in pairs(m) do ids[id] = true end end
+  end
+  local dest
+  for id in pairs(ids) do
+    local lost, gained = false, nil
+    for bag = 0, (NUM_BAG_SLOTS or 4) do
+      local a = prev[bag] and prev[bag][id] or 0
+      local b = cur[bag] and cur[bag][id] or 0
+      if b < a then lost = true end
+      if b > a then gained = bag end
+    end
+    if lost and gained ~= nil then dest = gained end
+  end
+  return dest
+end
+
+local function chooseKeyBag(t, state, pred)
+  local cur, has = keyBags(state, pred)
+  local db = VP.InitDB()
+  if not cursorBusy() then
+    local dest = movedKeyTo(t.prev, cur)
+    if dest ~= nil then t.chosen = dest end
+    t.prev = cur
+  end
+  if t.chosen ~= nil and not has[t.chosen] then t.chosen = nil end
+  if t.chosen == nil then
+    local saved = tonumber(db[t.dbKey])
+    if saved and has[saved] then t.chosen = saved end
+  end
+  if t.chosen == nil then
+    for _, bag in ipairs(state.order) do
+      if has[bag] then t.chosen = bag; break end
+    end
+  end
+  if t.chosen ~= nil and not has[t.chosen] then t.chosen = nil end
+  if db[t.dbKey] ~= t.chosen then db[t.dbKey] = t.chosen end
+  return t.chosen
+end
+
+-- Call on a real (not simulated) snapshot before planning.
+local function trackKeys(state)
+  local jc = VP.professions and VP.professions.jc
+  local jcTool = jc and jc.tool
+  chooseKeyBag(keyTrack.ench, state, isEnchRod)
+  chooseKeyBag(keyTrack.jc, state, function(id) return jcTool ~= nil and id == jcTool end)
+end
+B.TrackKeys = trackKeys
+
 local function nextMove(state, prof, items)
   local jc = VP.professions and VP.professions.jc or prof
   local ench = VP.professions and VP.professions.ench
   local jcTool = jc and jc.tool
-  local jcBag, enchBag
+  local jcBag, enchBag = keyTrack.jc.chosen, keyTrack.ench.chosen
+  -- Chosen bag must still hold the key item in this (possibly simulated) state.
+  local function holds(bag, pred)
+    if bag == nil or not state.bags[bag] then return false end
+    for _, s in ipairs(state.bags[bag]) do if s.id and pred(s.id) then return true end end
+    return false
+  end
+  if not holds(jcBag, function(id) return jcTool ~= nil and id == jcTool end) then jcBag = nil end
+  if not holds(enchBag, isEnchRod) then enchBag = nil end
   for _, bag in ipairs(state.order) do
     for _, s in ipairs(state.bags[bag]) do
       if not jcBag and jcTool and s.id == jcTool then jcBag = bag end
@@ -458,13 +542,17 @@ local function nextMove(state, prof, items)
 
   -- Both tools in the same bag: union of both item sets, zero ping-pong.
   if jcBag and enchBag and jcBag == enchBag then
-    local function both(s) return (jcSet[s.id] == true) or isSlotEnch(s, enchSet) end
+    local function both(s)
+      if isEnchRod(s.id) or (jcTool and s.id == jcTool) then return false end
+      return (jcSet[s.id] == true) or isSlotEnch(s, enchSet)
+    end
     return nextMoveFor(state, jc, jcBag, both, both, "jc", nil)
   end
 
   local bestInfo = {}
   if jcBag then
     local function jcBelongs(s)
+      if s.id == jcTool then return false end -- never move the key item
       if not jcSet[s.id] then return false end
       if enchSet and isSlotEnch(s, enchSet) then return false end -- shared item stays put
       return true
@@ -481,6 +569,7 @@ local function nextMove(state, prof, items)
 
   if enchBag then
     local function enchBelongs(s)
+      if isEnchRod(s.id) then return false end -- never move the key item
       if not isSlotEnch(s, enchSet) then return false end
       if jcSet and jcSet[s.id] then return false end -- shared item stays put
       return true
@@ -518,6 +607,7 @@ end
 function B.Plan()
   local prof = profession()
   local state = snapshot()
+  trackKeys(state)
   local items = B.Items(prof)
   local moves, info = {}, {}
   for _ = 1, 300 do
@@ -532,7 +622,9 @@ end
 
 function B.NextMove()
   local prof = profession()
-  return nextMove(snapshot(), prof, B.Items(prof))
+  local state = snapshot()
+  trackKeys(state)
+  return nextMove(state, prof, B.Items(prof))
 end
 
 local pauseUntil = 0

@@ -1287,10 +1287,11 @@ function EN.Perform(d)
     return "Распыление разрешено для ненужных вещей. Нажми ЛКМ ещё раз, чтобы распылить."
   elseif d.click == "enchcraft" then
     if not tradeOpen() then return "Открой окно наложения чар" end
-    local i, avail = VP.Trade.FindSpell(d.spell)
+    -- FindSpell returns index, colour, available: the 2nd value is the colour string.
+    local i, _, avail = VP.Trade.FindSpell(d.spell)
     if not i then i, avail = VP.Trade.FindName(prof.recipes[d.spell].name) end
     if not i then return "Сбрось фильтры в окне наложения чар: рецепт скрыт" end
-    local cnt = math.max(1, math.min(d.count or 1, avail or 1))
+    local cnt = math.max(1, math.min(tonumber(d.count) or 1, tonumber(avail) or 1))
     DoTradeSkill(i, cnt)
     return "Делаю " .. prof.recipes[d.spell].name .. " x" .. cnt
   elseif d.click == "enchgreenscan" then
