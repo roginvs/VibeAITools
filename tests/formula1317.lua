@@ -45,6 +45,9 @@ VP.InitDB().recipes.ench = VP.InitDB().recipes.ench or {}
 VP.InitDB().recipes.ench[32665] = true -- 25848 already known
 
 local d = EN.Decide(plan())
+check(not d.label:find("купи у Дальрии", 1, true), "missing formula falls back: " .. tostring(d.label))
+EN.Formulas.recordAH(11039, true)
+d = EN.Decide(plan())
 check(d.label:find("купи у Дальрии", 1, true) ~= nil, "vendor hint: " .. tostring(d.label))
 check(d.label:find("Ясеневый лес 35.1, 52.1", 1, true) ~= nil, "vendor hint coordinates: " .. tostring(d.label))
 

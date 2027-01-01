@@ -336,22 +336,153 @@ local function routeStepFor(prof, spell)
   return nil
 end
 
+-- 0.13.19: an unavailable formula does not block the leveling route.
+EN.Formulas = {}
+do
+  local F = EN.Formulas
+  F.genitive = {
+    ["Дальрия"] = "Дальрии",
+    ["Митрин'дир"] = "Митрин'дира",
+    ["Лорелея Песнь Зимы"] = "Лорелеи Песнь Зимы",
+    ["Кийя"] = "Кийи",
+    ["Мадам Рубина"] = "мадам Рубины",
+    ["Водесиин"] = "Водесиина",
+  }
+  function F.now() return time and time() or 0 end
+  function F.route(f)
+    local prof = EN.Prof()
+    for _, s in ipairs(prof and prof.steps or {}) do
+      if s.formula == f then return s end
+    end
+  end
+  function F.npc(f)
+    local name = VP.Safe(UnitName, "npc")
+    if type(name) == "string" and name ~= "" and name ~= "Unknown" then
+      return name
+    end
+    local s = F.route(f)
+    return s and s.where and (s.where:match("^(.-),") or s.where) or "торговец"
+  end
+  function F.saved(f)
+    local t = db().enchFormulaSoldOut
+    local x = type(t) == "table" and t[f] or nil
+    if type(x) == "table" and tonumber(x.at) then return x end
+  end
+  function F.sold(f)
+    local x = F.saved(f)
+    if x and F.now() - x.at < 3600 then return x end
+  end
+  function F.mark(f)
+    if not F.route(f) then return end
+    local d = db()
+    if type(d.enchFormulaSoldOut) ~= "table" then d.enchFormulaSoldOut = {} end
+    d.enchFormulaSoldOut[f] = { id = f, npc = F.npc(f), at = F.now() }
+  end
+  function F.clear(f)
+    if type(db().enchFormulaSoldOut) == "table" then db().enchFormulaSoldOut[f] = nil end
+  end
+  F.emptySeen, F.errors = {}, {}
+  function F.inspect()
+    local available = {}
+    if not (VP.Sell and VP.Sell.IsOpen and VP.Sell.IsOpen()) then return available end
+    for i = 1, tonumber((VP.Safe(GetMerchantNumItems))) or 0 do
+      local id = VP.Inventory.ItemID(VP.Safe(GetMerchantItemLink, i))
+      if id and F.route(id) then
+        local _, _, price, _, stock, purchasable, _, extended = VP.Safe(GetMerchantItemInfo, i)
+        if tonumber(stock) == 0 then
+          if not F.emptySeen[id] then
+            F.mark(id)
+            F.emptySeen[id] = true
+          end
+        elseif tonumber(price) and tonumber(price) >= 0 and purchasable ~= false and purchasable ~= 0
+          and (not extended or extended == 0) and not (F.errors[id] and F.sold(id)) then
+          available[id] = price
+          F.clear(id)
+          F.emptySeen[id] = nil
+        end
+      end
+    end
+    return available
+  end
+  function F.recordAH(id, available)
+    if not id or not F.route(id) then return end
+    local d = db()
+    if type(d.enchFormulaAH) ~= "table" then d.enchFormulaAH = {} end
+    d.enchFormulaAH[id] = { available = available and true or false, at = F.now() }
+  end
+  function F.needed(plan)
+    local f = plan.step and plan.step.formula
+    if not f or EN.Knows(plan.spell) or countOwned(plan, f) > 0 then return false end
+    if F.inspect()[f] then return false end
+    local A = VP.Auction
+    if A and A.IsUnavailable and A.IsUnavailable(f) then return true end
+    local t = db().enchFormulaAH
+    local x = type(t) == "table" and t[f] or nil
+    if type(x) == "table" and x.available == true then return false end
+    return true
+  end
+  function F.note(step)
+    local f = step.formula
+    local npc = step.where and (step.where:match("^(.-),") or step.where) or "торговец"
+    local who = F.genitive[npc] or npc
+    if F.sold(f) then
+      return "формула " .. f .. " распродана — докупи позже у " .. who .. ", если появится"
+    elseif F.saved(f) then
+      return "формула " .. f .. " — можно по желанию проверить у " .. who .. ", не появилась ли она"
+    end
+    return "формула " .. f .. " — докупи позже у " .. who .. ", если появится"
+  end
+end
+
 function preferOrange(plan)
   if plan.state ~= "level" or not plan.recipe or not plan.step then return end
   local prof, skill, step = plan.prof, plan.skill, plan.step
   recordColours(prof, skill)
-  if gain(plan.recipe, skill) >= 1 then return end
+  local fallback = EN.Formulas.needed(plan)
+  if not fallback and gain(plan.recipe, skill) >= 1 then return end
   local rodHave = rodTierOwned(plan)
   local best, bestScore
   local seen = {}
   local function consider(spell)
     if seen[spell] or spell == plan.spell then return end
     seen[spell] = true
-    if not knowsAny(prof, spell) then return end
-    if colourOf(prof, spell, skill) ~= "orange" then return end
+    local known = knowsAny(prof, spell)
+    local trainable = false
+    if fallback then
+      known = EN.Knows(spell)
+      local r = prof.recipes[spell]
+      if not known and r and r.source == "trainer" and r.colors and r.colors[1] <= skill then
+        trainable = true
+        if VP.Craft.TrainerOpen() then
+          for i = 1, tonumber((VP.Safe(GetNumTrainerServices))) or 0 do
+            local name, _, category = VP.Safe(GetTrainerServiceInfo, i)
+            if name == r.name then trainable = category == "available"; break end
+          end
+        end
+      end
+      -- Runed rods are tools; do not repeatedly consume them for leveling.
+      for _, rd in ipairs(prof.rods) do
+        if rd.spell == spell then return end
+      end
+    end
+    if not known and not trainable then return end
+    local colr = colourOf(prof, spell, skill)
+    if colr ~= "orange" and not (fallback and colr == "medium") then return end
     local recipe = altRecipe(prof, spell)
     if not recipe or not recipe.reagents then return end
     local rs = routeStepFor(prof, spell)
+    if fallback and rs and rs.spell ~= spell then
+      rs = nil
+      for _, s in ipairs(prof.steps) do
+        if s.spell == spell then rs = s; break end
+        if not rs and s.alt == spell then
+          local copy = {}
+          for k, v in pairs(s) do copy[k] = v end
+          copy.spell, copy.alt = spell, nil
+          rs = copy
+        end
+      end
+    end
     local isEnch = (prof.enchantSpells or {})[spell] ~= nil
     local kind = rs and rs.kind or (isEnch and "enchant" or nil)
     if not kind or kind == "shatter" then return end
@@ -360,6 +491,29 @@ function preferOrange(plan)
     if kind == "enchant" and not isEnch then return end
     if not matsObtainable(plan, recipe) then return end
     local score = (inBags(plan, recipe) and 2 or 0) + (rs and 1 or 0)
+    if fallback then
+      local reagents = {}
+      for _, rg in ipairs(recipe.reagents) do reagents[#reagents + 1] = rg end
+      local sc = (prof.scrolls or {})[spell]
+      local target = rs or { kind = kind, slot = (sc and sc.kind) or "armor", req = (sc and sc.req) or 0 }
+      if usesScrolls(target, spell) then
+        local v = vellumFor(target)
+        if v then reagents[#reagents + 1] = { v, 1 } end
+      end
+      if not matsObtainable(plan, { reagents = reagents }) then return end
+      local cost = 0
+      for _, rg in ipairs(reagents) do
+        local miss = rg[2] - countOwned(plan, rg[1])
+        if miss > 0 then
+          local unit = VP.Prices and VP.Prices.ByID and VP.Prices.ByID(prof, rg[1])
+          if (not unit or unit <= 0) and VP.Auction and VP.Auction.Reference then unit = VP.Auction.Reference(prof, rg[1]) end
+          cost = cost + (tonumber(unit) or 0) * miss
+        end
+      end
+      local money = GetMoney and tonumber((GetMoney())) or nil
+      if money and cost > money then return end
+      score = (colr == "orange" and 100 or 0) + (known and 10 or 0) + score
+    end
     if not best or score > bestScore or (score == bestScore and spell < best.spell) then
       best, bestScore = { spell = spell, recipe = recipe, rs = rs, kind = kind, rod = rod }, score
     end
@@ -369,7 +523,12 @@ function preferOrange(plan)
   if not best then return end
 
   local newStep
-  if best.rs then
+  if fallback and best.rs then
+    newStep = {}
+    for k, v in pairs(best.rs) do newStep[k] = v end
+    newStep.from, newStep.to = step.from, step.to
+    newStep.formula, newStep.where, newStep.alt = nil, nil, nil
+  elseif best.rs then
     newStep = best.rs
   else
     newStep = {}
@@ -392,7 +551,19 @@ function preferOrange(plan)
   -- Full batch for the orange recipe: crafts until it turns yellow (or the rank cap), minus owned.
   local altCrafts = 1
   local c = best.recipe.colors
-  if c and c[2] and c[2] > skill + 1 then
+  if fallback then
+    plan.formulaFallback = step
+    local yellow = colourOf(prof, best.spell, skill) == "medium"
+    plan.gain = yellow and 0.5 or 1
+    local limit = math.min(step.to, (plan.maxRank and plan.maxRank > skill) and plan.maxRank or step.to)
+    if best.recipe.altScroll then
+      altCrafts = yellow and 2 or 1
+    else
+      local threshold = c and (yellow and c[3] or c[2])
+      if threshold and threshold > skill then limit = math.min(limit, threshold) end
+      altCrafts = math.max(1, craftsToReach(best.recipe, skill, math.max(skill + 1, limit)))
+    end
+  elseif c and c[2] and c[2] > skill + 1 then
     local limit = math.min(c[2], (plan.maxRank and plan.maxRank > skill) and plan.maxRank or c[2], prof.target or c[2])
     altCrafts = math.max(1, math.floor(limit - skill))
   end
@@ -407,6 +578,19 @@ function preferOrange(plan)
     if v and countOwned(plan, v) < altCrafts then need[v] = altCrafts - countOwned(plan, v); order[#order + 1] = v end
   end
   plan.need, plan.needOrder = need, order
+  if fallback then
+    plan.gross, plan.vellumGross, plan.needFull = {}, {}, {}
+    for _, rg in ipairs(best.recipe.reagents) do
+      plan.gross[rg[1]] = (plan.gross[rg[1]] or 0) + rg[2] * altCrafts
+    end
+    if usesScrolls(newStep, best.spell) then
+      local v = vellumFor(newStep)
+      if v then plan.vellumGross[v] = altCrafts end
+    end
+    for id, miss in pairs(need) do plan.needFull[id] = miss end
+    plan.segment = { { step = newStep, spell = best.spell, recipe = best.recipe, crafts = altCrafts,
+      from = skill, to = step.to } }
+  end
 end
 EN.PreferOrange = preferOrange
 
@@ -1114,6 +1298,7 @@ local function formulaMerchantInfo(i)
 end
 
 local function formulaVendorDecision(plan)
+  EN.Formulas.inspect()
   local prof = plan.prof or EN.Prof()
   local d = db()
   local owned
@@ -1136,13 +1321,20 @@ local function formulaVendorDecision(plan)
         elseif formulaSoldOut[id] == "stock" then
           formulaSoldOut[id] = nil
         end
-        if formulaSoldOut[id] then price = nil end
+        if formulaSoldOut[id] == "error" and not EN.Formulas.sold(id) then formulaSoldOut[id] = nil end
+        if EN.Formulas.sold(id) then price = nil end
+        if formulaSoldOut[id] and not EN.Formulas.route(id) then price = nil end
         if price then
           sold[id] = { index = i, price = price }
           d.enchFormulaPrices = type(d.enchFormulaPrices) == "table" and d.enchFormulaPrices or {}
           d.enchFormulaPrices[id] = price
         end
       end
+    end
+    local persisted = EN.Formulas
+    for _, rs in ipairs(prof.steps or {}) do
+      local f = rs.formula
+      if f and persisted.sold(f) then sold[f] = nil end
     end
     local money = tonumber((VP.Safe(GetMoney))) or 0
     local steps = {}
@@ -1215,6 +1407,8 @@ VP.On("UI_ERROR_MESSAGE", function(_, a, b)
     or low:find("sold out", 1, true)
     or (_G.ERR_VENDOR_SOLD_OUT and msg == _G.ERR_VENDOR_SOLD_OUT) then
     formulaSoldOut[last.id] = "error"
+    EN.Formulas.mark(last.id)
+    EN.Formulas.errors[last.id] = true
     formulaPending[last.id] = nil
     formulaBought[last.id] = nil
     lastFormulaBuy = nil
@@ -1224,6 +1418,8 @@ VP.On("UI_ERROR_MESSAGE", function(_, a, b)
 end)
 VP.On("MERCHANT_SHOW", function()
   formulaSoldOut = {}
+  EN.Formulas.emptySeen = {}
+  EN.Formulas.errors = {}
   lastFormulaBuy = nil
 end)
 
@@ -1323,6 +1519,11 @@ function EN.Decide(plan)
     if VP.Craft.TrainerOpen() then
       local i = trainerService(prof, recipe.name)
       if i then return done({ click = "enchlearn", trainerIndex = i, label = main("выучи " .. recipe.name .. " (ЛКМ)") }) end
+    end
+    if plan.formulaFallback then
+      local loc = VP.NPCMap and VP.NPCMap.Find("Налтанис")
+      local coords = loc and (" (" .. VP.NPCMap.Format(loc) .. ")") or ""
+      return done({ click = "window", label = main("выучи у Налтаниса (Даларан): " .. recipe.name .. coords) })
     end
     return done({ click = "window", label = main("иди к тренеру наложения чар: выучи " .. recipe.name) })
   end
@@ -1857,6 +2058,9 @@ function EN.CacheTooltip(plan, decision)
       end
     end
   end
+  if plan.formulaFallback then
+    c.formulaNote = EN.Formulas.note(plan.formulaFallback)
+  end
 
   -- What comes after the purchased segment.
   if endSkill >= prof.target then
@@ -1895,6 +2099,7 @@ end
 function EN.TooltipLines(plan)
   local lines = {}
   if plan.step and plan.recipe then
+    if plan.formulaFallback then lines[#lines + 1] = EN.Formulas.note(plan.formulaFallback) end
     lines[#lines + 1] = "Навык " .. tostring(plan.skill) .. "/" .. tostring(plan.maxRank) .. ". Шаг " .. plan.step.from .. "-" .. plan.step.to
       .. ": " .. plan.recipe.name .. " x" .. tostring(plan.crafts)
     local mats = {}

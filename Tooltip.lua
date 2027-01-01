@@ -844,6 +844,7 @@ function T.BuildStable(d, plan, width, measure)
         text = text .. " (затем тренер)"
       end
       line(col(plan.skill >= (plan.maxRank or 0) and RED or YELLOW, text))
+      if c.formulaNote then line(col(GREY, c.formulaNote)) end
       if c.nextColorAt then
         local t = c.colorCode .. "С навыка " .. c.nextColorAt .. "|r" .. " станет " .. c.nextColorCode .. c.nextColor .. "|r"
         line(t .. " (~" .. c.nextColorCrafts .. " шт.)"

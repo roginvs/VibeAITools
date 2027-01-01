@@ -839,6 +839,9 @@ local function finishScan(prof, needed)
     A.status = nil
     if A.unavailable and A.itemID then A.unavailable[A.itemID] = nil end
   end
+  if VP.Enchant and VP.Enchant.Formulas and A.itemID then
+    VP.Enchant.Formulas.recordAH(A.itemID, #lots > 0)
+  end
   A.RememberScan()
   log("scan done pages=" .. tostring(info.pages) .. " lots=" .. tostring(#lots)
     .. " | визит: запросов " .. tostring(A.visitQueries or 0) .. ", повторов из кэша " .. tostring(A.visitReused or 0))
