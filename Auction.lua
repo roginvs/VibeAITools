@@ -1533,6 +1533,7 @@ end)
 -- equals 1.2x the vendor price. If that floor is above the market, the item goes to the vendor.
 A.SELL_FAR = 1.10        -- cheapest lot is "far above" the reference when above 110%
 A.SELL_UNDERCUT = 0.95   -- then post at 95% of the reference
+A.SELL_DUMP = 0.5        -- cheapest lot below 50% of the reference is a dump: ignore it
 
 function A.SellPriceMode()
   local db = VP.InitDB()
@@ -1592,7 +1593,10 @@ function A.ChooseSellUnit(prof, st)
       reason = "нет цены рынка"
     end
   elseif lowest and ref then
-    if lowest > ref * A.SELL_FAR then
+    if lowest < ref * A.SELL_DUMP then
+      unit, market = math.floor(ref * A.SELL_UNDERCUT), ref
+      reason = "самый дешёвый лот выставлен почти даром, не опускаюсь до него: ниже рынка Аукционатора"
+    elseif lowest > ref * A.SELL_FAR then
       unit, market = math.floor(ref * A.SELL_UNDERCUT), ref
       reason = "ниже рынка Аукционатора: дешёвые лоты сильно дороже рынка"
     else
