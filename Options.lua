@@ -809,6 +809,15 @@ function UI.CreateOptions(f)
 
   f.dailyChecks = {}
   f.dailyLabels = {}
+  -- 0.12.3: compact labels for the three-column grid; tooltip keeps the full name.
+  local dailyCompact = {
+    [12958] = "Амулет из нефрита",
+    [12959] = "Статуэтка из бивня",
+    [12960] = "Брошь Беспощадного солнца",
+    [12961] = "Костяная статуэтка",
+    [12962] = "Реликвия из брони",
+    [12963] = "Реликвия Восходящего Солнца",
+  }
   for _, qid in ipairs(VP.Daily and VP.Daily.QuestOrder or {}) do
     local q = VP.JCDaily and VP.JCDaily.quests and VP.JCDaily.quests[qid]
     local cb = CreateFrame("CheckButton", nil, box, "UICheckButtonTemplate")
@@ -819,9 +828,23 @@ function UI.CreateOptions(f)
       UI.RefreshOptions()
       VP.Refresh()
     end)
-    local short = VP.Daily.ShortName(qid)
+    local short = dailyCompact[qid] or VP.Daily.ShortName(qid)
     local lbl = label(box, short, 0, 0, (UI.CONTENT_W or UI.INNER) - 30)
-    if q then tip(cb, q.name, q.farm or "") end
+    if lbl.SetWordWrap then lbl:SetWordWrap(false) end
+    lbl.compact = short
+    if q then
+      cb:SetScript("OnEnter", function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine(q.name, 1, 0.82, 0)
+        if q.farm and q.farm ~= "" then GameTooltip:AddLine(q.farm, 1, 1, 1, true) end
+        if not VP.Daily.QuestEnabled(qid) then
+          GameTooltip:AddLine("Пропущено по настройке", 0.7, 0.7, 0.7, true)
+        end
+        GameTooltip:Show()
+      end)
+      cb:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    end
     cb:Hide()
     lbl:Hide()
     f.dailyChecks[qid] = cb
@@ -1095,9 +1118,6 @@ function UI.LayoutOptions(f)
     if bulk then
       stepper(f.bulkLabel, f.bulkMinus, f.bulkEdit, f.bulkPlus, f.bulkMode)
       if tostring(f.bulkInfo:GetText() or "") ~= "" then text(f.bulkInfo, f.bulkInfo:GetText()) end
-      buttons({ f.bulkReauth })
-    else
-      buttons({ f.bulkMode })
     end
     local target = VP.professions.jc.target or 450
     local expanded = false
@@ -1108,28 +1128,62 @@ function UI.LayoutOptions(f)
     end
     if f.open and f.open[key] ~= nil then expanded = f.open[key] end
     f.materialsToggle:SetText((expanded and "Скрыть" or "Показать") .. " материалы до " .. tostring(target))
-    buttons({ f.materialsToggle })
+    -- 0.12.3: purchase buttons side by side.
+    local first = bulk and f.bulkReauth or f.bulkMode
+    local rowButtons = {}
+    for _, b in ipairs({ first, f.materialsToggle }) do
+      setShown(b, true)
+      if b:IsShown() then rowButtons[#rowButtons + 1] = b end
+    end
+    if #rowButtons > 0 then
+      gap()
+      local spacing = 6
+      local available = W - spacing * (#rowButtons - 1)
+      local total = 0
+      for _, b in ipairs(rowButtons) do total = total + UI.ButtonWidth(b) end
+      local x = 0
+      for _, b in ipairs(rowButtons) do
+        local w = UI.ButtonWidth(b)
+        if total > available then w = math.floor(available / #rowButtons) end
+        UI.Place(b, box, x, y, w, 22)
+        x = x + w + spacing
+      end
+      y = y + 22
+    end
     local jcLearned, jcSkill = VP.Planner.GetSkill(VP.professions.jc)
     if jcLearned and (jcSkill or 0) >= (VP.JCDaily and VP.JCDaily.skill or 375) and VP.Daily then
       section("Ежедневки ювелира")
       f.dailyToggle:SetChecked(VP.Daily.Enabled())
       checks({ f.dailyToggle })
+      local list = {}
       for _, qid in ipairs(VP.Daily.QuestOrder or {}) do
-        local cb = f.dailyChecks and f.dailyChecks[qid]
-        local lbl = f.dailyLabels and f.dailyLabels[qid]
-        if cb and lbl then
+        if f.dailyChecks and f.dailyChecks[qid] and f.dailyLabels and f.dailyLabels[qid] then
+          list[#list + 1] = qid
+        end
+      end
+      if #list > 0 then
+        gap()
+        local cols, spacing = 3, 8
+        local colW = math.floor((W - spacing * (cols - 1)) / cols)
+        for i, qid in ipairs(list) do
+          local cb, lbl = f.dailyChecks[qid], f.dailyLabels[qid]
+          local col = (i - 1) % cols
+          local row = math.floor((i - 1) / cols)
+          local x = col * (colW + spacing)
+          local yy = y + row * 26
           local on = VP.Daily.QuestEnabled(qid)
           if cb.SetChecked then cb:SetChecked(on) end
-          gap()
-          UI.Place(cb, box, 0, y, 22, 22)
+          UI.Place(cb, box, x, yy, 22, 22)
           cb:Show()
-          local short = VP.Daily.ShortName(qid)
-          local txt = on and short or ("|cff888888" .. short .. " (пропущено по настройке)|r")
-          UI.Place(lbl, box, 28, y + 4, W - 28, 15)
+          local short = lbl.compact or VP.Daily.ShortName(qid)
+          local txt = on and short or ("|cff888888" .. short .. "|r")
+          UI.Place(lbl, box, x + 26, yy + 4, colW - 26, 15)
           lbl:SetText(VP.Clean(txt))
           lbl:Show()
-          y = y + 22
+          -- Hovering or clicking the label acts like the checkbox.
+          if cb.SetHitRectInsets then cb:SetHitRectInsets(0, -(colW - 22), 0, 0) end
         end
+        y = y + math.ceil(#list / cols) * 26 - 4
       end
     end
   elseif view == "earn" then
