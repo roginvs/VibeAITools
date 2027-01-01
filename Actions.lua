@@ -115,6 +115,16 @@ function UI.BusyStatus(d)
 end
 
 performAction = function(d)
+  -- A stale purchase button must not run ahead of a pending scanned sale.
+  if d and (d.click == "buy" or d.click == "search") and VP.Auction.pendingPost
+      and VP.Auction.IsOpen() and VP.IsActive() and UI.PendingScannedPost then
+    local p = UI.PendingScannedPost(d, VP.plan)
+    if p then
+      VP.Refresh()
+      UI.ShowHint(UI.Instruction(VP.decision, VP.plan))
+      return
+    end
+  end
   if d and (d.click == "buy" or d.click == "search") and VP.Earn and VP.Earn.On() and VP.plan and VP.Earn.Funds then
     local funds = VP.Earn.Funds(d, VP.plan)
     if funds then

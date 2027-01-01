@@ -666,6 +666,8 @@ function A.ClearSession()
   A.skippedNoBuyout = nil
   A.cheapestOver = nil
   A.sell = nil
+  A.pendingPost = nil
+  A.sellRequested = nil
   A.posting = nil
   A.singleOnly = nil
   A.unavailable = {}
@@ -1220,6 +1222,12 @@ local function buyOne(prof, needed)
           return false
         end
 
+        local finalDepositBlock = A.DailyDepositBlock(A.itemID, lot.buyout, VP.plan)
+        if finalDepositBlock then
+          A.status = finalDepositBlock
+          return false
+        end
+
         -- Price limit is only the cap percent. Lots above the cap were already skipped.
         if not nowRef and not approved then
           -- No Auctionator price and no scan reference: ask once in the popup.
@@ -1329,7 +1337,15 @@ function A.SellScanFresh(scan)
   return age >= 0 and age <= 60
 end
 
+function A.PostRequested(id)
+  if not id or not A.sellRequested or not A.sellRequested[id] or not A.IsOpen() then return false end
+  return (VP.Earn and VP.Earn.On()) or (VP.Sell and VP.Sell.SellFirst())
+end
+
 function A.SellScan(prof, id)
+  A.sellRequested = A.sellRequested or {}
+  A.sellRequested[id] = true
+  A.pendingPost = id
   local name = VP.Planner.ItemName(prof, id)
   local cached = A.CachedSellScan(id)
   if cached then
@@ -1510,6 +1526,83 @@ function A.SellFloorAboveMarket(prof, st)
 end
 
 -- Post one stack from bags. Call only from a click handler.
+-- Largest uniform lot arrangement that fits the available gold.
+function A.FitDeposit(total, stackSize, maxStack, have, depositFn, single)
+  local lo, hi = 0, math.max(0, total)
+  while lo < hi do
+    local mid = math.floor((lo + hi + 1) / 2)
+    if depositFn(mid) <= have then lo = mid else hi = mid - 1 end
+  end
+  if lo < 1 then return 0, 0, 0 end
+  if single then
+    local n = math.min(lo, math.max(1, stackSize))
+    return n, 1, n
+  end
+  maxStack = math.max(1, maxStack or stackSize or 1)
+  if stackSize > 0 and lo % stackSize == 0 then
+    return stackSize, lo / stackSize, lo
+  end
+  -- Keep posting full stacks while at least one fits; otherwise post one smaller stack.
+  if lo < math.max(1, stackSize) then
+    return lo, 1, lo
+  end
+  -- Find equally sized lots that use as many of the affordable units as possible.
+  local bestSize, bestNum = stackSize, math.floor(lo / stackSize)
+  for size = math.min(maxStack, lo), 2, -1 do
+    local num = math.floor(lo / size)
+    if size * num > bestSize * bestNum then
+      bestSize, bestNum = size, num
+      if bestSize * bestNum == lo then break end
+    end
+  end
+  return bestSize, bestNum, bestSize * bestNum
+end
+
+-- Deposits still needed for items whose sale price has already been checked.
+function A.PendingDeposit(plan)
+  local Sell = VP.Sell
+  plan = plan or VP.plan
+  if not plan or not A.IsOpen() or not Sell or not Sell.AHEnabled() then return 0 end
+  if not ((VP.Earn and VP.Earn.On()) or Sell.SellFirst()) then return 0 end
+  if not A.pendingPost and not A.sellRequested and not (A.sell and A.sell.scanned) then return 0 end
+  local ah = Sell.SellFirst() and Sell.AllAHStacks(plan) or Sell.Surplus(plan)
+  if not Sell.SellFirst() and VP.Earn and VP.Earn.On() and VP.Earn.SaleStacks then
+    ah = VP.Earn.SaleStacks(plan, ah)
+  end
+  local totals = {}
+  for _, o in ipairs(ah or {}) do
+    local active = A.sell and A.sell.id == o.id and A.sell.scanned
+    local scanned = A.pendingPost == o.id or (A.sellRequested and A.sellRequested[o.id]) or active
+    if scanned then
+      local e = totals[o.id] or { n = 0, vendor = o.vendor }
+      e.n = e.n + (o.sell or o.count or 0)
+      totals[o.id] = e
+    end
+  end
+  local deposit = 0
+  for id, e in pairs(totals) do
+    local c = A.CachedSellScan(id)
+    local market = c and c.lowestUnit
+    if not market and A.sell and A.sell.id == id then market = A.sell.lowestUnit end
+    if not market or market <= 0 or Sell.Where(plan.prof, id, e.n, e.vendor, market) == "ah" then
+      deposit = deposit + Sell.Deposit(id, e.n, e.vendor)
+    end
+  end
+  return deposit
+end
+
+function A.DailyDepositBlock(itemID, cost, plan, forceDaily)
+  if not itemID or not cost or not GetMoney then return nil end
+  local daily = forceDaily or (VP.Daily and VP.Daily.Need and VP.Daily.Need(itemID) > 0)
+    or (VP.CookDaily and VP.CookDaily.Need and VP.CookDaily.Need(itemID) > 0)
+  if not daily then return nil end
+  local deposit = A.PendingDeposit(plan)
+  if deposit > 0 and GetMoney() - cost < deposit then
+    return "Нужно оставить " .. VP.Money(deposit) .. " на залог. У аукционера сначала выставь предметы на продажу, затем купи реагенты для ежедневки"
+  end
+  return nil
+end
+
 function A.PostOne(prof, st)
   if not VP.IsActive() or not A.IsOpen() then return false, "Открой аукцион" end
   if A.CheckPosting() then
@@ -1678,10 +1771,26 @@ function A.PostOne(prof, st)
     -- WotLK 3.3.5a signature: CalculateAuctionDeposit(runTime, totalCount)
     deposit = tonumber((VP.Safe(CalculateAuctionDeposit, 2, stackSize * numStacks))) or 0
   end
+  local reducedDeposit = false
   if GetMoney and GetMoney() < deposit then
-    ClickAuctionSellItemButton()
-    if ClearCursor then ClearCursor() end
-    return false, "Не хватает денег на залог " .. VP.Money(deposit)
+    local have = GetMoney()
+    local function dep(n)
+      return tonumber((VP.Safe(CalculateAuctionDeposit, 2, n))) or 0
+    end
+    local single = A.singleOnly and A.singleOnly[st.id]
+    local size, num, fitted = A.FitDeposit(stackSize * numStacks, stackSize, maxStack, have, dep, single)
+    if fitted < 1 then
+      ClickAuctionSellItemButton()
+      if ClearCursor then ClearCursor() end
+      return false, "Не хватает золота на залог даже за " .. tostring(st.name) .. " x1: нужно " .. VP.Money(dep(1))
+        .. ". Получи золото у торговца или с почты, затем вернись к аукционеру"
+    end
+    stackSize, numStacks = size, num
+    deposit = dep(fitted)
+    buyout = unit * stackSize
+    bid = math.max(1, math.floor(buyout * 0.95))
+    if bid > buyout then bid = buyout end
+    reducedDeposit = true
   end
   -- 24 hours. WotLK 3.3.5 also accepts stack size and number of stacks.
   local postedCount = stackSize * numStacks
@@ -1705,6 +1814,13 @@ function A.PostOne(prof, st)
   db.ahPosted[#db.ahPosted + 1] = { id = st.id, count = postedCount, buyout = buyout, at = time and time() or 0 }
   while #db.ahPosted > 50 do table.remove(db.ahPosted, 1) end
   A.status = "Выставлено: " .. st.name .. " x" .. postedCount .. " за " .. VP.Money(buyout) .. " (" .. VP.Money(unit) .. "/шт), 24 ч"
+  if reducedDeposit then
+    A.status = A.status .. ". Меньше, потому что не хватает золота на залог за всё количество"
+  end
+  if postedCount >= maxAllowed then
+    if A.pendingPost == st.id then A.pendingPost = nil end
+    if A.sellRequested then A.sellRequested[st.id] = nil end
+  end
   log("posted " .. st.name .. " x" .. postedCount .. " stacks=" .. tostring(numStacks) .. " buyout=" .. tostring(buyout)
     .. " unit=" .. tostring(unit) .. " mode=" .. tostring(priceInfo.mode) .. " lowest=" .. tostring(priceInfo.lowest)
     .. " ref=" .. tostring(priceInfo.ref) .. " floor=" .. tostring(priceInfo.floor) .. ": " .. tostring(priceReason))

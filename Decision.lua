@@ -859,6 +859,15 @@ local function postDecision(d, plan)
     elseif VP.Sell.SplitDestination(plan.prof, o.id, o.bag) then splittable[#splittable + 1] = o end
   end
   for _, o in ipairs(splittable) do whole[#whole + 1] = o end
+  if A.pendingPost then
+    for i, o in ipairs(whole) do
+      if o.id == A.pendingPost then
+        local first = table.remove(whole, i)
+        table.insert(whole, 1, first)
+        break
+      end
+    end
+  end
   if #whole == 0 then
     local text = VP.Sell.NoSplitSpace(ah[1])
     return { click = "window", splitBlocked = true, label = text, instruction = text, todo = text }
@@ -930,14 +939,31 @@ local function postDecision(d, plan)
       end
       if n <= 0 then n = st.sell or st.count end
     end
+    local depositNote = ""
+    if GetMoney and A.FitDeposit then
+      local full = n
+      local have = GetMoney()
+      local function dep(k) return VP.Sell.Deposit(st.id, k, st.vendor) end
+      if have and dep(n) > have then
+        local maxStack = VP.Space and VP.Space.StackSize(st.id) or st.count or 1
+        local stackSize = math.min(maxStack, n)
+        local single = A.singleOnly and A.singleOnly[st.id]
+        if single then stackSize = math.min(st.count or 1, n) end
+        local _, _, fitted = A.FitDeposit(n, stackSize, maxStack, have, dep, single)
+        if fitted > 0 then
+          n = fitted
+          depositNote = ". На залог за все " .. full .. " шт. не хватает золота, выставляю " .. fitted
+        end
+      end
+    end
     local buyout = unit * n
     local lots = ""
-    if n > (st.sell or st.count) and (st.count or 1) == 1 then
+    if depositNote == "" and n > (st.sell or st.count) and (st.count or 1) == 1 then
       lots = ", " .. n .. " " .. VP.Plural(n, "лот", "лота", "лотов")
     end
     return { click = "post", sell = st,
-      label = "ЛКМ: выставить " .. st.name .. " x" .. n .. " за " .. VP.Money(buyout) .. " (" .. VP.Money(unit) .. "/шт" .. lots .. why .. ")" .. (st.sellWhy and ("; " .. st.sellWhy) or ""),
-      todo = "Выстави на аукцион " .. st.name .. " x" .. n .. " по " .. VP.Money(unit) .. "/шт" .. why .. "." }
+      label = "ЛКМ: выставить " .. st.name .. " x" .. n .. " за " .. VP.Money(buyout) .. " (" .. VP.Money(unit) .. "/шт" .. lots .. why .. ")" .. (st.sellWhy and ("; " .. st.sellWhy) or "") .. depositNote,
+      todo = "Выстави на аукцион " .. st.name .. " x" .. n .. " по " .. VP.Money(unit) .. "/шт" .. why .. depositNote .. "." }
   end
   if A.waiting then
     local text = "Жду ответа аукциона, затем выставлю " .. tostring(st.name)
@@ -960,8 +986,8 @@ end
 function E.DepositAffordable(o)
   local m = money()
   if not m or not o then return true end
-  local n = tonumber(o.sell or o.count) or 1
-  return m >= VP.Sell.Deposit(o.id, math.max(1, math.min(n, tonumber(o.count) or n)), o.vendor)
+  -- Post as many units as the gold allows; require a deposit for at least one.
+  return m >= VP.Sell.Deposit(o.id, 1, o.vendor)
 end
 
 local function unitPrice(prof, id)
@@ -1110,7 +1136,18 @@ local function findSale(plan, post)
   local v = vendorDecision(plan)
   if v then
     -- At the auction house, vendor-only items still give immediate money when needed.
-    if not ahOpen or VP.Sell.IsOpen() or UI.earnNeedsMoney then return v end
+    if not ahOpen or VP.Sell.IsOpen() or UI.earnNeedsMoney then
+      if depositBlocked then
+        local copy = {}
+        for k, val in pairs(v) do copy[k] = val end
+        local s = depositBlocked[1]
+        copy.label = "Не хватает золота на залог даже за " .. tostring(s.name or VP.Planner.ItemName(plan.prof, s.id))
+          .. " x1 (нужно " .. VP.Money(VP.Sell.Deposit(s.id, 1, s.vendor)) .. "). " .. tostring(v.label or "")
+        copy.todo = copy.label
+        return copy
+      end
+      return v
+    end
   end
 
   -- No gold even for an auction deposit: one surplus stack can be sold directly to a vendor.
@@ -1127,7 +1164,7 @@ local function findSale(plan, post)
       for k, val in pairs(best) do st[k] = val end
       st.earnFallback = true
       st.name = st.name or VP.Planner.ItemName(plan.prof, st.id)
-      local text = "Нет золота на залог аукциона. "
+      local text = "Не хватает золота на залог аукциона даже за " .. tostring(best.name or VP.Planner.ItemName(plan.prof, best.id)) .. " x1. "
         .. (VP.Sell.IsOpen() and "ЛКМ: продать торговцу " or "Иди к любому торговцу и продай ")
         .. saleName(st) .. ", чтобы получить золото"
       return { click = VP.Sell.IsOpen() and "earnvendor" or "window", earn = true, earnSell = true,
@@ -1280,6 +1317,52 @@ end
 end
 
 -- At the auction house: post all AH-destined surplus, then buy, then craft or do anything else.
+-- A sale-price scan is finished before any purchase, including daily reagents.
+function UI.PendingScannedPost(d, plan)
+  local A = VP.Auction
+  if not plan or not A.IsOpen() or not A.pendingPost or not VP.Sell.AHEnabled() then return nil end
+  if not ((VP.Earn and VP.Earn.On()) or VP.Sell.SellFirst()) then return nil end
+  if VP.Mail and VP.Mail.IsOpen and VP.Mail.IsOpen() then return nil end
+  if d and (d.click == "mail" or d.click == "sendowl") then return nil end
+  if VP.InCombat and VP.InCombat() then return nil end
+  local splitting = VP.Sell.SplitStatus and VP.Sell.SplitStatus()
+  if splitting then
+    return { click = "wait", waitSell = true, label = splitting, todo = splitting }
+  end
+  local p = postDecision(d, plan)
+  if p and (p.waitPost or (p.sell and p.sell.id == A.pendingPost)) then
+    if VP.Earn and VP.Earn.On() then p.earn = true end
+    return p
+  end
+  A.pendingPost = nil
+  return nil
+end
+
+function UI.ApplyPendingScannedPost(d, plan)
+  local p = UI.PendingScannedPost(d, plan)
+  if p then
+    if d and d.daily and not d.dailySkipped then
+      if d.cookDaily then p.optionalCookDaily = d else p.optionalDaily = d end
+    elseif d then
+      p.optionalDaily = p.optionalDaily or d.optionalDaily
+      p.optionalCookDaily = p.optionalCookDaily or d.optionalCookDaily
+    end
+    if d and d.optionalEmblem then p.optionalEmblem = d.optionalEmblem end
+    return p
+  end
+  if d and (d.daily or d.cookDaily) and (d.click == "buy" or d.click == "search" or d.plannedBuy) then
+    local b = d.buy or d.plannedBuy
+    if b and VP.Earn and VP.Earn.PurchaseCost then
+      local cost, _, known = VP.Earn.PurchaseCost(d, plan)
+      local msg = known and VP.Auction.DailyDepositBlock(b.id, cost, plan, true)
+      if msg then
+        return { click = "window", label = msg, todo = msg, instruction = msg, depositBlocked = true }
+      end
+    end
+  end
+  return d
+end
+
 function UI.SellDecision(d, plan)
   if not VP.Auction.IsOpen() or not plan then return d end
   if not VP.Sell.SellFirst() and d and d.click ~= "window" and d.click ~= "unavailable" and not d.done then
@@ -1780,6 +1863,8 @@ function VP.Refresh()
         ep.tasks.optional[1] = { kind = "extra", priority = "optional", action = text, text = text, label = text, available = true }
       end
     end
+    ed = UI.ApplyPendingScannedPost(ed, ep)
+    if VP.Auction.pendingPost and (ed.click == "post" or ed.click == "sellscan" or ed.click == "wait") then ed.ench = true end
     ed.nextActions = {}
     VP.decision = ed
     UI.UpdateLauncher(ed, ep)
@@ -1944,6 +2029,7 @@ function VP.Refresh()
     local preferred = UI.EarnPriority(d, plan, postDecision)
     if preferred then d = preferred end
   end
+  d = UI.ApplyPendingScannedPost(d, plan)
   plan.tasks = VP.Planner.Tasks(plan, d)
   if plan.tasks and plan.tasks.optional then
     if d.optionalDaily then

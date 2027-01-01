@@ -764,6 +764,12 @@ function S.Where(prof, id, count, vendor, market)
   if net >= vendorTotal * S.AH_MARGIN and net >= vendorTotal + S.AH_MARGIN_ADD * math.max(count or 1, 1) then
     return "ah", net, vendorTotal
   end
+  -- The user already checked the sale price: finish posting if the auction still beats the vendor.
+  local A = VP.Auction
+  if market and market > 0 and A and A.PostRequested and A.PostRequested(id)
+      and net > vendorTotal and market >= A.SellFloor(id, vendor, count) then
+    return "ah", net, vendorTotal
+  end
   return "vendor", net, vendorTotal
 end
 
