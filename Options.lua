@@ -1,4 +1,4 @@
--- VibeProf - options section inside the main window (right-click on the launcher)
+-- VibeAITools - options section inside the main window (right-click on the launcher)
 local VP = _G.VibeProf
 local UI = VP.UI
 
@@ -9,7 +9,7 @@ end
 
 -- Debug log and help are shown inside the main window.
 UI.HELP_TEXT = table.concat({
-  "Как пользоваться VibeProf",
+  "Как пользоваться VibeAITools",
   "",
   "ЛКМ по кнопке - выполнить текущее действие: найти или купить материалы на аукционе, изготовить предмет, выучиться у тренера, забрать почту или продать изделия.",
   "ПКМ по кнопке - открыть это окно. Вверху вкладки режимов и «Общие»; под ними состояние и настройки выбранной вкладки.",
@@ -59,7 +59,7 @@ function UI.ShowDetail(kind)
   f:Show()
   local p = f.detail
   if not p then
-    p = CreateFrame("Frame", "VibeProfDetailPanel", f)
+    p = CreateFrame("Frame", "VibeAIToolsDetailPanel", f)
     UI.Place(p, f, UI.PAD, f.detailTop or 70, UI.INNER, 200)
     local level = tonumber((f:GetFrameLevel())) or 1
     p:SetFrameLevel(level + 10)
@@ -87,7 +87,7 @@ function UI.ShowDetail(kind)
     p.scroll = scroll
     p.offset = 0
 
-    local edit = CreateFrame("EditBox", "VibeProfDetailEdit", scroll)
+    local edit = CreateFrame("EditBox", "VibeAIToolsDetailEdit", scroll)
     edit:SetMultiLine(true)
     edit:SetAutoFocus(false)
     edit:SetMaxLetters(0)
@@ -416,7 +416,7 @@ function UI.CreateOptions(f)
   f.bulkLabel = targetLabel
   local tminus = UI._makeButton(box, "-", 24, BH)
   tminus:SetPoint("TOPLEFT", box, "TOPLEFT", 158, -20)
-  local tedit = CreateFrame("EditBox", "VibeProfBulkEdit", box, "InputBoxTemplate")
+  local tedit = CreateFrame("EditBox", "VibeAIToolsBulkEdit", box, "InputBoxTemplate")
   tedit:SetSize(46, 20)
   tedit:SetPoint("LEFT", tminus, "RIGHT", 8, 0)
   tedit:SetAutoFocus(false)
@@ -479,7 +479,7 @@ function UI.CreateOptions(f)
     UI.CommitCapEdit()
     UI.ApplyCapFromOptions((VP.InitDB().capPercent or 200) - 50)
   end)
-  local edit = CreateFrame("EditBox", "VibeProfCapEdit", box, "InputBoxTemplate")
+  local edit = CreateFrame("EditBox", "VibeAIToolsCapEdit", box, "InputBoxTemplate")
   edit:SetSize(46, 20)
   edit:SetPoint("LEFT", minus, "RIGHT", 8, 0)
   edit:SetAutoFocus(false)
@@ -641,7 +641,7 @@ function UI.CreateOptions(f)
     if not optionsAllowed() then return end
     VP.ReturnButton()
   end)
-  tip(corner, "Кнопка", "Вернуть кнопку VibeProf в правый нижний угол.")
+  tip(corner, "Кнопка", "Вернуть кнопку VibeAITools в правый нижний угол.")
   local dbg = UI._makeButton(box, "Журнал отладки", 130, BH)
   dbg:SetPoint("LEFT", corner, "RIGHT", 6, 0)
   dbg:SetScript("OnClick", function()
@@ -730,7 +730,7 @@ function UI.CreateOptions(f)
 
   if StaticPopupDialogs and not StaticPopupDialogs["VIBEPROF_FULL_RESET"] then
     StaticPopupDialogs["VIBEPROF_FULL_RESET"] = {
-      text = "Полный сброс VibeProf: вернуть кнопку и окно на место и сбросить состояние аукциона и почты?",
+      text = "Полный сброс VibeAITools: вернуть кнопку и окно на место и сбросить состояние аукциона и почты?",
       button1 = "Да",
       button2 = "Нет",
       OnAccept = function()

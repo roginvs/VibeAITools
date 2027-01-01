@@ -159,8 +159,8 @@ check(M.OpenAllRunning(), "open all starts")
 local guard = 0
 while M.OpenAllRunning() and guard < 30 do
   guard = guard + 1
-  if VibeProfMailOpenAll and VibeProfMailOpenAll._scripts.OnUpdate then
-    VibeProfMailOpenAll._scripts.OnUpdate(VibeProfMailOpenAll, 0.5)
+  if VibeAIToolsMailOpenAll and VibeAIToolsMailOpenAll._scripts.OnUpdate then
+    VibeAIToolsMailOpenAll._scripts.OnUpdate(VibeAIToolsMailOpenAll, 0.5)
   end
 end
 check(not M.OpenAllRunning(), "open all finishes")

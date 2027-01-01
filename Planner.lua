@@ -73,7 +73,7 @@ end
 
 -- Read-only fallback: VibeExport remembers this character's bank too.
 function P.ImportBank()
-  local ext = _G.VibeExportDB
+  local ext = VibeAIToolsExportDB
   local b = type(ext) == "table" and ext.bank or nil
   if type(b) ~= "table" or type(b.main) ~= "table" then return false end
   local at = tonumber(b.updatedAt)

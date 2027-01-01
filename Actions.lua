@@ -1,4 +1,4 @@
--- VibeProf - actions: perform the decided action (hardware clicks only)
+-- VibeAITools - actions: perform the decided action (hardware clicks only)
 local VP = _G.VibeProf
 local UI = VP.UI
 
@@ -45,6 +45,10 @@ end
 local performAction
 function UI.Perform(...)
   local d = ...
+  if VP.Start and VP.Start.On() then
+    UI.ShowHint(VP.Start.TEXT)
+    return
+  end
   if VP.Bags and VP.IsActive and VP.IsActive() then
     if d and (d.click == "window") and VP.Bags.CanOrganizeOnClick(d) then
       local plan = VP.plan
@@ -92,7 +96,7 @@ function UI.BusyStatus(d)
   end
   if A and A.IsOpen() then
     if A.safetyRequest then
-      return "Подтверди покупку кнопкой в окне рядом с VibeProf"
+      return "Подтверди покупку кнопкой в окне рядом с VibeAITools"
     end
     local sell = A.sell
     if sell and (sell.waiting or sell.queued) then
@@ -205,7 +209,7 @@ performAction = function(d)
           UI.ShowHint("Проверь сумки, банк и почту: найди " .. name .. " x1, чтобы выучить рецепт")
         else
           UseContainerItem(bag, slot)
-          UI.ShowHint("Дождись сообщения об изучении: " .. name .. ", затем нажми ЛКМ по VibeProf")
+          UI.ShowHint("Дождись сообщения об изучении: " .. name .. ", затем нажми ЛКМ по VibeAITools")
         end
       end
     end

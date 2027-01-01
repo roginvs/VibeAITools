@@ -57,8 +57,8 @@ end
 local function advance(dt)
   clock = clock + (dt or 0.16)
   MOCK.tick(dt or 0.16)
-  if VibeProfAuctionPoll and VibeProfAuctionPoll._scripts.OnUpdate then
-    VibeProfAuctionPoll._scripts.OnUpdate(VibeProfAuctionPoll, dt or 0.16)
+  if VibeAIToolsAuctionPoll and VibeAIToolsAuctionPoll._scripts.OnUpdate then
+    VibeAIToolsAuctionPoll._scripts.OnUpdate(VibeAIToolsAuctionPoll, dt or 0.16)
   end
 end
 
@@ -74,8 +74,8 @@ end
 local function setup(o)
   o = o or {}
   popup, hookBid = nil, nil
-  VibeProfDB = nil
-  VibeExportDB = nil
+  VibeAIToolsDB = nil
+  VibeAIToolsExportDB = nil
   MOCK.skills = { { name = "Ювелирное дело", rank = 150, max = 225 } }
   MOCK.bags = { [0] = {} }
   MOCK.money = 100000 * G
@@ -107,7 +107,7 @@ local function setup(o)
     MOCK.mail = {}
   end
   if o.export then
-    VibeExportDB = { bank = { updatedAt = time(), main = { { itemID = BAR, count = 40 } },
+    VibeAIToolsExportDB = { bank = { updatedAt = time(), main = { { itemID = BAR, count = 40 } },
       bagItems = { { itemID = BAR, count = 40 } } } }
   end
   AuctionFrame:Show()

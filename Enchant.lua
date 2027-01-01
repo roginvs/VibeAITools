@@ -1,4 +1,4 @@
--- VibeProf - Enchanting leveling mode ("Наложение чар" tab)
+-- VibeAITools - Enchanting leveling mode ("Наложение чар" tab)
 -- Builds a plan, decides the next action and performs enchanting-specific clicks.
 
 local VP = _G.VibeProf
@@ -541,7 +541,7 @@ function EN.EnchantText(slot, ench)
   if CreateFrame and UIParent then
     local tip = EN.scanTip
     if not tip then
-      tip = CreateFrame("GameTooltip", "VibeProfEnchantScanTip", nil, "GameTooltipTemplate")
+      tip = CreateFrame("GameTooltip", "VibeAIToolsEnchantScanTip", nil, "GameTooltipTemplate")
       EN.scanTip = tip
     end
     tip:SetOwner(UIParent, "ANCHOR_NONE")
@@ -549,7 +549,7 @@ function EN.EnchantText(slot, ench)
     local ok = pcall(tip.SetInventoryItem, tip, "player", slot)
     if ok then
       for i = 2, (tip:NumLines() or 0) do
-        local fs = _G["VibeProfEnchantScanTipTextLeft" .. i]
+        local fs = _G["VibeAIToolsEnchantScanTipTextLeft" .. i]
         local text = fs and fs:GetText()
         local _, _, r, g, b = fs and fs.GetTextColor and fs:GetTextColor()
         if text and r and g and b and g > 0.9 and r < 0.2 and b < 0.2 then
@@ -600,7 +600,7 @@ function EN.AskReplace(t, spell)
         local d = db()
         d.enchOwnApproved = d.enchOwnApproved or {}
         d.enchOwnApproved[req.key] = true
-        if VP.UI and VP.UI.ShowHint then VP.UI.ShowHint("Замена разрешена: " .. req.slotName .. ". Нажми ЛКМ по VibeProf, чтобы зачарить.") end
+        if VP.UI and VP.UI.ShowHint then VP.UI.ShowHint("Замена разрешена: " .. req.slotName .. ". Нажми ЛКМ по VibeAITools, чтобы зачарить.") end
         VP.RequestUpdate()
       end,
       OnCancel = function(self, data, reason)
@@ -1194,7 +1194,7 @@ VP.On("UI_ERROR_MESSAGE", function(_, msg)
     VP.RequestUpdate()
   end
 end)
--- VibeProf 0.12.0: earning by enchanting scrolls on vellum (characters with enchanting).
+-- VibeAITools 0.12.0: earning by enchanting scrolls on vellum (characters with enchanting).
 -- Profit = scroll price on the AH (after the 5% cut and the 24h deposit)
 --          minus reagents and the vellum (vellum is AH-only in 3.3.5).
 -- Scroll list: Data_Enchant.lua E.scrolls (ru.wowhead wotlk).

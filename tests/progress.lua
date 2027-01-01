@@ -81,13 +81,13 @@ check(has(tipText(), "Камень теней: нужно 36 | есть (сум�
 check(has(tipText(), "Потрачено на аукционе за сессию: 40з"), "AH spent")
 
 -- Persistence across reload
-local saved = VibeProfDB
+local saved = VibeAIToolsDB
 MOCK.load()
 VP = VibeProf
 UI, P, M = VP.UI, VP.Planner, VP.Mail
 prof = VP.professions.jc
 btn = UI.button
-check(VibeProfDB == saved and VP.Mail.TransitPending()[1210] == 20, "mail persists after reload")
+check(VibeAIToolsDB == saved and VP.Mail.TransitPending()[1210] == 20, "mail persists after reload")
 
 AuctionFrame:Hide()
 VP.Refresh()
@@ -296,7 +296,7 @@ ClassTrainerFrame:Show()
 TradeSkillFrame:Show()
 VP.Refresh()
 check(UI.tsPanel == nil and UI.trPanel == nil and UI.ahPanel == nil and UI.mPanel == nil, "no side panels")
-check(VibeProfTSPanel == nil and VibeProfTrainerPanel == nil, "side panel frames never created")
+check(VibeAIToolsTSPanel == nil and VibeAIToolsTrainerPanel == nil, "side panel frames never created")
 ClassTrainerFrame:Hide()
 TradeSkillFrame:Hide()
 
@@ -314,10 +314,10 @@ MerchantFrame:Hide()
 VP.Refresh()
 btn.hovered = false
 btn._scripts.OnEnter(btn)
-check(VibeProfTooltipUpdater and VibeProfTooltipUpdater:IsShown(), "tooltip live updater runs while hovering")
+check(VibeAIToolsTooltipUpdater and VibeAIToolsTooltipUpdater:IsShown(), "tooltip live updater runs while hovering")
 MOCK.combat = true
 MOCK.fire("PLAYER_REGEN_DISABLED")
-check(not VibeProfTooltipUpdater:IsShown(), "tooltip updater stops in combat")
+check(not VibeAIToolsTooltipUpdater:IsShown(), "tooltip updater stops in combat")
 if UI.hint then check(not UI.hint:IsShown(), "hint hidden in combat") end
 MOCK.combat = false
 MOCK.fire("PLAYER_REGEN_ENABLED")

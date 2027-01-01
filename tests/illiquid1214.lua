@@ -232,7 +232,7 @@ for _, m in ipairs(modes) do
   check(UI.illiquid.other:GetText() == "Продать торговцу", m.mode .. ": vendor button")
   UI.illiquid.other:GetScript("OnClick")(UI.illiquid.other)
   check(SR.IlliquidBlock(item) == "vendor", m.mode .. ": vendor decision saved")
-  check(VibeProfAccountDB.liquidity["WoW Circle 3.3.5a x1"].illiquid[item].decision == "vendor", m.mode .. ": saved per realm in account DB")
+  check(VibeAIToolsAccountDB.liquidity["WoW Circle 3.3.5a x1"].illiquid[item].decision == "vendor", m.mode .. ": saved per realm in account DB")
 
   setAH(false)
   MerchantFrame:Show()

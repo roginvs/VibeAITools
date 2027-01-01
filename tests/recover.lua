@@ -135,7 +135,7 @@ MOCK.fire("AUCTION_HOUSE_CLOSED")
 check(A.itemID == nil and A.results == nil, "closing AH clears session lots")
 
 -- Corrupt DB resets only bad sections
-VibeProfDB = {
+VibeAIToolsDB = {
   capPercent = -5,
   prof = "nope",
   mail = { [1210] = -3, [999999] = 4, bad = "x", [2840] = 2 },

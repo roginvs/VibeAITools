@@ -1,11 +1,11 @@
 ## Interface: 30300
-## Title: |cffffb347VibeProf|r
+## Title: |cffffb347VibeAITools|r
 ## Notes: Profession leveling helper: tells what to do now, what to buy, helps buy at the auction house and craft.
 ## Notes-ruRU: Помощник прокачки профессий: пишет, что делать сейчас и что купить, помогает покупать на аукционе и крафтить.
 ## Author: roginvs
-## Version: 0.12.17
-## SavedVariables: VibeProfAccountDB
-## SavedVariablesPerCharacter: VibeProfDB
+## Version: 0.13.0
+## SavedVariables: VibeAIToolsAccountDB, VibeAIToolsExports
+## SavedVariablesPerCharacter: VibeAIToolsDB, VibeAIToolsExportDB
 
 Core.lua
 Store.lua
@@ -41,3 +41,12 @@ Daily.lua
 Emblem.lua
 Repost.lua
 Summary.lua
+Export_Core.lua
+Export_BankCache.lua
+Export_RecipeCache.lua
+Export_Collectors.lua
+Export_Formatter.lua
+Export_FileExport.lua
+Export_UI.lua
+Talents.lua
+Start.lua

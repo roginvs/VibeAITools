@@ -22,8 +22,8 @@ local function run()
   local guard = 0
   while M.OpenAllRunning() and guard < 40 do
     guard = guard + 1
-    if VibeProfMailOpenAll and VibeProfMailOpenAll._scripts.OnUpdate then
-      VibeProfMailOpenAll._scripts.OnUpdate(VibeProfMailOpenAll, 0.5)
+    if VibeAIToolsMailOpenAll and VibeAIToolsMailOpenAll._scripts.OnUpdate then
+      VibeAIToolsMailOpenAll._scripts.OnUpdate(VibeAIToolsMailOpenAll, 0.5)
     else
       M.OpenAllStep()
     end

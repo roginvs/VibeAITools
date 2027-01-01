@@ -1,6 +1,6 @@
 -- VibeProf - account-wide data: enchanting mats each character still needs.
--- VibeProfAccountDB.enchNeedsByChar = { ["Name-Realm"] = { char = name, needs = { [itemID] = count }, at = } }
--- Old 0.9.1 format VibeProfAccountDB.enchNeeds = { char = , needs = } is migrated on first use.
+-- VibeAIToolsAccountDB.enchNeedsByChar = { ["Name-Realm"] = { char = name, needs = { [itemID] = count }, at = } }
+-- Old 0.9.1 format VibeAIToolsAccountDB.enchNeeds = { char = , needs = } is migrated on first use.
 
 local VP = _G.VibeProf
 local AC = {}
@@ -9,8 +9,8 @@ VP.Account = AC
 AC.OWL = "Булкодевка"
 
 local function adb()
-  if type(VibeProfAccountDB) ~= "table" then VibeProfAccountDB = {} end
-  local a = VibeProfAccountDB
+  if type(VibeAIToolsAccountDB) ~= "table" then VibeAIToolsAccountDB = {} end
+  local a = VibeAIToolsAccountDB
   if type(a.enchNeedsByChar) ~= "table" then a.enchNeedsByChar = {} end
   local old = a.enchNeeds
   if type(old) == "table" and type(old.needs) == "table" then

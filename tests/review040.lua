@@ -64,10 +64,10 @@ clock = clock + 7
 check(M.HasPending() == false, "pending expires after 10s")
 check(#VP.InitDB().mailPending == 0, "timed out pending leaves the pending list")
 check((M.TransitPending()[1529] or 0) == 0, "timed out unconfirmed purchase is not recorded as in transit")
-if VibeProfMailTimer and VibeProfMailTimer._scripts.OnUpdate then
-  VibeProfMailTimer._scripts.OnUpdate(VibeProfMailTimer, 0.3)
+if VibeAIToolsMailTimer and VibeAIToolsMailTimer._scripts.OnUpdate then
+  VibeAIToolsMailTimer._scripts.OnUpdate(VibeAIToolsMailTimer, 0.3)
 end
-check(VibeProfMailTimer and not VibeProfMailTimer:IsShown(), "mail timer hides after timeout instead of spinning")
+check(VibeAIToolsMailTimer and not VibeAIToolsMailTimer:IsShown(), "mail timer hides after timeout instead of spinning")
 M.DiscardPending()
 AuctionFrame:Hide()
 

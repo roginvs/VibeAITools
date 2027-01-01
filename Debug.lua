@@ -1,4 +1,4 @@
--- VibeProf - Debug
+-- VibeAITools - Debug
 -- Persistent ring buffer of recent actions, for diagnosis after /reload.
 
 local VP = _G.VibeProf
@@ -35,7 +35,7 @@ end
 -- Full report for the read-only panel inside the main window.
 function D.Report()
   local db = VP.InitDB()
-  local out = { "VibeProf " .. tostring(VP.version or "") }
+  local out = { "VibeAITools " .. tostring(VP.version or "") }
   local err = db.lastError or VP.lastError
   if type(err) == "string" and err ~= "" then
     local at = tonumber(db.lastErrorAt or VP.lastErrorAt)

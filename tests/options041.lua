@@ -6,7 +6,7 @@ local function check(cond, msg)
 end
 local function has(s, sub) return type(s) == "string" and s:find(sub, 1, true) ~= nil end
 
-VibeProfDB = { hidden = true }
+VibeAIToolsDB = { hidden = true }
 MOCK.load()
 local VP = VibeProf
 local UI = VP.UI
@@ -102,7 +102,7 @@ SlashCmdList.VIBEPROF("cap nonsense")
 for _, m in ipairs(printed) do check(not has(m, "/vibeprof"), "no slash command in message: " .. tostring(m)) end
 
 -- No user-facing string in the addon refers to slash commands.
-local toc = io.open("VibeProf.toc")
+local toc = io.open("VibeAITools.toc")
 for line in toc:lines() do
   line = line:gsub("\r", "")
   if line ~= "" and not line:match("^#") then

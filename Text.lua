@@ -1,4 +1,4 @@
--- VibeProf - texts: one explicit instruction for the tooltip line and the hint
+-- VibeAITools - texts: one explicit instruction for the tooltip line and the hint
 local VP = _G.VibeProf
 local UI = VP.UI
 
@@ -10,11 +10,11 @@ function UI.PausedInstruction()
   if state == "instance" then
     if VP.IsActive() then return nil end
     if VP.InCombat() then
-      return "Выйди из подземелья или рейда, затем нажми ЛКМ по VibeProf, чтобы продолжить прокачку ювелирного дела"
+      return "Выйди из подземелья или рейда, затем нажми ЛКМ по VibeAITools, чтобы продолжить прокачку ювелирного дела"
     end
-    return "Нажми ЛКМ по VibeProf, чтобы обновить и выполнить действие; ПКМ — открыть окно"
+    return "Нажми ЛКМ по VibeAITools, чтобы обновить и выполнить действие; ПКМ — открыть окно"
   elseif state == "combat" then
-    return "Дождись окончания боя, затем нажми ЛКМ по VibeProf, чтобы продолжить прокачку ювелирного дела"
+    return "Дождись окончания боя, затем нажми ЛКМ по VibeAITools, чтобы продолжить прокачку ювелирного дела"
   end
 end
 
@@ -89,7 +89,7 @@ end
 function UI._baseInstruction(d, plan)
   local paused = UI.PausedInstruction()
   if paused then return paused end
-  if not plan then return "Введи /reload, чтобы перезагрузить VibeProf и построить план ювелирного дела" end
+  if not plan then return "Введи /reload, чтобы перезагрузить VibeAITools и построить план ювелирного дела" end
   local prof, P, C = plan.prof, VP.Planner, VP.Craft
   if not d then
     return "Открой окно ювелирного дела: проверь текущий навык и рецепты"
@@ -385,7 +385,7 @@ function UI.Instruction(d, plan)
   end
   if d and d.illiquidAsk and VP.SellRules and type(t) == "string" and not UI.PausedInstruction() then
     local q = VP.SellRules.IlliquidText(d.illiquidAsk)
-    if not t:find(q, 1, true) then t = q .. ". Выбери действие в окне рядом с VibeProf.\n" .. t end
+    if not t:find(q, 1, true) then t = q .. ". Выбери действие в окне рядом с VibeAITools.\n" .. t end
   end
   local hint = d and d.optionalEmblem and d.optionalEmblem.emblemHint and d.optionalEmblem.label
   if hint and type(t) == "string" and plan and not (UI.BusyStatus and UI.BusyStatus(d)) and not UI.PausedInstruction()
@@ -453,9 +453,9 @@ end
 
 function UI.ShowHint(text)
   if VP.InGroupInstance() and not VP.IsActive() and not VP.InCombat() then return end
-  text = VP.Clean(text or "VibeProf")
+  text = VP.Clean(text or "VibeAITools")
   if not UI.hint then
-    local f = CreateFrame("Frame", "VibeProfHint", UIParent)
+    local f = CreateFrame("Frame", "VibeAIToolsHint", UIParent)
     f:SetSize(600, 80)
     f:SetPoint("CENTER", UIParent, "CENTER", 0, 180)
     f:SetFrameStrata("HIGH")

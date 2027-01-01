@@ -1,4 +1,4 @@
--- VibeProf - decision: what the left click does now and what the label says
+-- VibeAITools - decision: what the left click does now and what the label says
 local VP = _G.VibeProf
 local UI = VP.UI
 
@@ -76,7 +76,7 @@ local function acquired(plan, id)
   if UI._count(plan.bags, id) > 0 then
     return "ЛКМ: выучи " .. name .. " x1 из сумок"
   elseif UI._count(plan.bank, id) > 0 then
-    return "Иди в банк: забери " .. name .. " x1, затем выучи его левым кликом по VibeProf"
+    return "Иди в банк: забери " .. name .. " x1, затем выучи его левым кликом по VibeAITools"
   elseif UI._count(plan.mail, id) > UI._count(plan.transit, id) then
     return "Иди на почту: забери " .. name .. " x1"
   elseif UI._count(plan.transit, id) > 0 then
@@ -985,7 +985,7 @@ local function postDecision(d, plan)
     todo = "Узнай цену на аукционе, затем выставь " .. st.name .. " x" .. n .. "." }
 end
 
--- VibeProf 0.12.4: earning mode sells first and never offers an unaffordable purchase.
+-- VibeAITools 0.12.4: earning mode sells first and never offers an unaffordable purchase.
 do
 local E = VP.Earn
 local function money()
@@ -1301,7 +1301,7 @@ function UI.EarnPriority(d, plan, post)
       end
       if waiting then
         result.label = prefix .. "жду твоего решения по неликвиду: " .. table.concat(names, ", ")
-          .. (A.IsOpen() and ". Выбери действие в окне рядом с VibeProf. " or ". Иди к аукционеру и выбери, что с ним делать. ")
+          .. (A.IsOpen() and ". Выбери действие в окне рядом с VibeAITools. " or ". Иди к аукционеру и выбери, что с ним делать. ")
           .. tostring(result.label or "")
       else
         result.label = prefix .. "сначала продаю: продавать нечего. " .. tostring(result.label or "")
@@ -1768,7 +1768,7 @@ function UI.WatchDesignLock(d)
   end
   if not CreateFrame then return end
   if not UI.designPoll then
-    local f = CreateFrame("Frame", "VibeProfDesignPoll")
+    local f = CreateFrame("Frame", "VibeAIToolsDesignPoll")
     f.elapsed = 0
     f:SetScript("OnUpdate", function(self, elapsed)
       self.elapsed = (self.elapsed or 0) + (elapsed or 0)
@@ -2144,6 +2144,11 @@ function VP.RefreshBody()
     end
     d.nextActions = out
   end
+  -- 0.13.0: mode "Начало" is passive.
+  if VP.Start and VP.Start.On() then
+    d = VP.Start.Decision()
+    if plan then plan.tasks = nil end
+  end
   VP.decision = d
   UI.WatchDesignLock(d)
   UI.UpdateLauncher(d, plan)
@@ -2152,7 +2157,7 @@ function VP.RefreshBody()
   if UI.RefreshLauncherTooltip then UI.RefreshLauncherTooltip() end
 end
 
--- VibeProf 0.12.14: final adjustments shared by all modes.
+-- VibeAITools 0.12.14: final adjustments shared by all modes.
 function UI.FinishSales(d, plan)
   if not d or not plan then return d end
   local SR, S, A = VP.SellRules, VP.Sell, VP.Auction

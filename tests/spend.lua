@@ -81,7 +81,7 @@ check(has(UI.window.fullText, "Итого на прокачку:"), "main window
 
 -- Persistence and validation
 check(VP.db.spent and VP.db.spent.purchases == totals().purchases, "spent stored in saved variables")
-VibeProfDB.spent = { purchases = -5, training = "x", sales = 10, steps = { gloom = { purchases = -1 }, bad = 3 } }
+VibeAIToolsDB.spent = { purchases = -5, training = "x", sales = 10, steps = { gloom = { purchases = -1 }, bad = 3 } }
 VP.db = nil
 VP.dbValidated = nil
 VP.InitDB()

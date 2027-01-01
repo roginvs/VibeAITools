@@ -1,10 +1,11 @@
--- VibeProf - Core
+-- VibeAITools - Core
 -- Namespace, saved variables, event dispatch with raid/party and combat dormancy, slash commands.
 -- Target: World of Warcraft 3.3.5a (Interface 30300), ruRU client.
 
-local ADDON_NAME = "VibeProf"
+local ADDON_NAME = "VibeAITools"
 local VP = {}
 _G.VibeProf = VP
+_G.VibeAITools = VP
 
 VP.name = ADDON_NAME
 VP.version = GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version") or "0.7.0"
@@ -12,7 +13,7 @@ VP.professions = {}   -- data modules register here (Data_JC.lua, later others)
 VP.profOrder = {}
 VP.UI = VP.UI or {}   -- filled by Decision/Text/Actions/UI/Options/Tooltip
 
-local PREFIX = "|cffffb347VibeProf|r: "
+local PREFIX = "|cffffb347VibeAITools|r: "
 
 -- The 3.3.5a font may render some punctuation incorrectly.
 local REPLACEMENTS = {
@@ -322,37 +323,37 @@ function VP.ValidateDB(d)
 end
 
 function VP.InitDB()
-  if type(VibeProfDB) ~= "table" then VibeProfDB = {} end
+  if type(VibeAIToolsDB) ~= "table" then VibeAIToolsDB = {} end
   for k, v in pairs(defaults) do
-    if VibeProfDB[k] == nil then VibeProfDB[k] = copyDefaults(v) end
+    if VibeAIToolsDB[k] == nil then VibeAIToolsDB[k] = copyDefaults(v) end
   end
   -- One-time migration of the old default cap (130%) to the new default (200%).
-  if not VibeProfDB.capMigrated200 then
-    if VibeProfDB.capPercent == 130 then VibeProfDB.capPercent = 200 end
-    VibeProfDB.capMigrated200 = true
+  if not VibeAIToolsDB.capMigrated200 then
+    if VibeAIToolsDB.capPercent == 130 then VibeAIToolsDB.capPercent = 200 end
+    VibeAIToolsDB.capMigrated200 = true
   end
   -- 0.10.7 changed the default to off; restore eviction from the jewelcrafting kit bag once.
-  if not VibeProfDB.evictDefault108 then
-    VibeProfDB.autoBagsEvict = true
-    VibeProfDB.evictDefault108 = true
+  if not VibeAIToolsDB.evictDefault108 then
+    VibeAIToolsDB.autoBagsEvict = true
+    VibeAIToolsDB.evictDefault108 = true
   end
-  if not VibeProfDB.sellFirstDefault109 then
-    VibeProfDB.sellFirst = true
-    VibeProfDB.sellFirstDefault109 = true
+  if not VibeAIToolsDB.sellFirstDefault109 then
+    VibeAIToolsDB.sellFirst = true
+    VibeAIToolsDB.sellFirstDefault109 = true
   end
   -- 0.11.0: enchant own equipped items by default (once).
-  if not VibeProfDB.enchOwnDefault110 then
-    VibeProfDB.enchOwnGear = true
-    VibeProfDB.enchOwnDefault110 = true
+  if not VibeAIToolsDB.enchOwnDefault110 then
+    VibeAIToolsDB.enchOwnGear = true
+    VibeAIToolsDB.enchOwnDefault110 = true
   end
   -- The launcher is the only way into the window, so restore it if an older version hid it.
-  if not VibeProfDB.launcherShown041 then
-    VibeProfDB.hidden = false
-    VibeProfDB.launcherShown041 = true
+  if not VibeAIToolsDB.launcherShown041 then
+    VibeAIToolsDB.hidden = false
+    VibeAIToolsDB.launcherShown041 = true
   end
-  if VibeProfDB.mailMeta == nil then VibeProfDB.mailMeta = {} end
-  if VP.db ~= VibeProfDB or VibeProfDB.schema ~= VP.SCHEMA or not VP.dbValidated then
-    local ok, fixed = pcall(VP.ValidateDB, VibeProfDB)
+  if VibeAIToolsDB.mailMeta == nil then VibeAIToolsDB.mailMeta = {} end
+  if VP.db ~= VibeAIToolsDB or VibeAIToolsDB.schema ~= VP.SCHEMA or not VP.dbValidated then
+    local ok, fixed = pcall(VP.ValidateDB, VibeAIToolsDB)
     if not ok then
       -- Validation itself failed: keep going with defaults for missing sections only.
       fixed = nil
@@ -362,11 +363,11 @@ function VP.InitDB()
       VP.lastError = "Исправлены сохранённые данные: " .. table.concat(fixed, ", ")
     end
   end
-  VP.db = VibeProfDB
+  VP.db = VibeAIToolsDB
   if VP.Store then VP.Store.Bind() end
-  if VP.lastError == nil and type(VibeProfDB.lastError) == "string" then
-    VP.lastError = VibeProfDB.lastError
-    VP.lastErrorAt = VibeProfDB.lastErrorAt
+  if VP.lastError == nil and type(VibeAIToolsDB.lastError) == "string" then
+    VP.lastError = VibeAIToolsDB.lastError
+    VP.lastErrorAt = VibeAIToolsDB.lastErrorAt
   end
   return VP.db
 end
@@ -471,7 +472,7 @@ function VP.On(event, fn)
   table.insert(handlers[event], fn)
 end
 
-local eventFrame = CreateFrame("Frame", "VibeProfEventFrame")
+local eventFrame = CreateFrame("Frame", "VibeAIToolsEventFrame")
 VP.eventFrame = eventFrame
 
 function VP.ApplyEventRegistration()
@@ -530,7 +531,7 @@ VP.On("PLAYER_REGEN_ENABLED", function() VP.ApplyState(); VP.RequestUpdate() end
 
 -- Throttled updates ---------------------------------------------------------
 
-local updateFrame = CreateFrame("Frame", "VibeProfUpdateFrame")
+local updateFrame = CreateFrame("Frame", "VibeAIToolsUpdateFrame")
 updateFrame:Hide()
 local pending, elapsedAcc = false, 0
 local THROTTLE = 0.4
@@ -606,7 +607,7 @@ function VP.ReturnButton()
   db.hidden = false
   if VP.UI and VP.UI.PlaceButtonDefault then VP.UI.PlaceButtonDefault() end
   VP.ApplyState()
-  VP.Print("Кнопка VibeProf возвращена в угол.")
+  VP.Print("Кнопка VibeAITools возвращена в угол.")
 end
 
 function VP.FullReset()
@@ -621,7 +622,7 @@ SlashCmdList["VIBEPROF"] = function(msg)
   cmd = string.lower(cmd or "")
   local db = VP.InitDB()
   if cmd ~= "help" and cmd ~= "" and not VP.IsActive() then
-    VP.Print(VP.State() == "instance" and "VibeProf выключен в подземелье и рейде." or "VibeProf: дождись окончания боя.")
+    VP.Print(VP.State() == "instance" and "VibeAITools выключен в подземелье и рейде." or "VibeAITools: дождись окончания боя.")
     return
   end
   if cmd == "reset" then
@@ -638,7 +639,7 @@ SlashCmdList["VIBEPROF"] = function(msg)
     if VP.IsActive() and VP.UI and VP.UI.ShowDetail then
       VP.UI.ShowDetail("help")
     else
-      VP.Print("Все настройки VibeProf: ПКМ по кнопке.")
+      VP.Print("Все настройки VibeAITools: ПКМ по кнопке.")
     end
   elseif cmd == "button" then
     db.hidden = not db.hidden

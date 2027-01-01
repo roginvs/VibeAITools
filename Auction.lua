@@ -1,4 +1,4 @@
--- VibeProf - Auction
+-- VibeAITools - Auction
 -- Auction house helper. Every query and every purchase happens only inside a hardware click.
 -- Lots are sorted by buyout per unit; lots without buyout or above the price cap are skipped.
 
@@ -240,7 +240,7 @@ local function ensurePoll()
   end
   if A.poll then A.poll.elapsed = 0; A.poll:Show(); return end
   if not CreateFrame then return end
-  local f = CreateFrame("Frame", "VibeProfAuctionPoll")
+  local f = CreateFrame("Frame", "VibeAIToolsAuctionPoll")
   f.elapsed = 0
   f:SetScript("OnUpdate", function(self, elapsed)
     if VP.InGroupInstance() then self:Hide(); return end
@@ -1076,7 +1076,7 @@ end
 
 local function requestSafety(prof, lot, reasons)
   if A.safetyRequest and A.safetyRequest.itemID == A.itemID and A.safetyRequest.visit == A.visit then
-    A.status = "Подтверди покупку кнопкой в окне рядом с VibeProf"
+    A.status = "Подтверди покупку кнопкой в окне рядом с VibeAITools"
     return
   end
   if not StaticPopupDialogs or not StaticPopup_Show then

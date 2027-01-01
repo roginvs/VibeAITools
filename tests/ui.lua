@@ -5,7 +5,7 @@ local function check(cond, msg) count = count + 1; if not cond then fails = fail
 MOCK.skills = { { name = "Ювелирное дело", rank = 82, max = 150 } }
 MOCK.bags = { [0] = { { id = 20817, count = 50 }, { id = 20816, count = 40 }, { id = 25439, count = 4 } } }
 MOCK.prices = { [25439] = 50 }
-VibeProfDB = { capPercent = 130 }
+VibeAIToolsDB = { capPercent = 130 }
 MOCK.load()
 local VP = VibeProf
 local UI = VP.UI
@@ -13,14 +13,14 @@ check(VP.db.capPercent == 200, "saved 130 migrated to 200")
 VP.db.capPercent = 130
 check(VP.InitDB().capPercent == 130, "migration only once")
 VP.db.capPercent = 200
-local saved = VibeProfDB
-VibeProfDB = { capPercent = 160 }
+local saved = VibeAIToolsDB
+VibeAIToolsDB = { capPercent = 160 }
 check(VP.InitDB().capPercent == 160, "custom cap preserved")
-VibeProfDB = saved
+VibeAIToolsDB = saved
 VP.InitDB()
 
 local btn = UI.button
-check(btn.label == nil and VibeProfLabel == nil, "no label above launcher")
+check(btn.label == nil and VibeAIToolsLabel == nil, "no label above launcher")
 
 local bx, by = 1800, 60
 btn.GetCenter = function() return bx, by end
@@ -71,7 +71,7 @@ VP.Refresh()
 UI.Perform(VP.decision)
 MOCK.fire("AUCTION_ITEM_LIST_UPDATE")
 VP.Refresh()
-check(UI.ahPanel == nil and VibeProfAHPanel == nil, "no AH side panel")
+check(UI.ahPanel == nil and VibeAIToolsAHPanel == nil, "no AH side panel")
 local above = tipText()
 check(above:find("2з/шт", 1, true) ~= nil, "cheapest unit price shown")
 check(VP.decision.click == "buy", "market-priced lot is offered: " .. tostring(VP.decision.click))
@@ -93,7 +93,7 @@ AuctionFrame:Hide()
 MerchantFrame = MOCK.newRegion("frame", "MerchantFrame")
 VP.Refresh()
 check(VP.decision.click == "sell", "vendor sell decision")
-check(UI.mPanel == nil and VibeProfMerchantPanel == nil, "no vendor side panel")
+check(UI.mPanel == nil and VibeAIToolsMerchantPanel == nil, "no vendor side panel")
 check(tipText():find("Кольцо с тигровым глазом x4", 1, true) ~= nil, "tooltip sell list")
 check(firstLine() == "Главное: купи Камень теней x36 (аукцион)" and plain(VP.Tooltip.Build(VP.decision, VP.plan)[2]):find("Можно заодно: продай торговцу", 1, true) == 1, "first tooltip line shows sell action")
 check(btn.actionAvailable == true, "button highlighted at vendor")

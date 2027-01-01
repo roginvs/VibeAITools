@@ -1,6 +1,6 @@
-# AGENTS.md — VibeProf
+# AGENTS.md — VibeAITools
 
-Аддон WoW 3.3.5a (Interface 30300, ruRU), Lua 5.1. Ветка `vibeprof`; `main` — другой аддон VibeExport. Файлы в корне. Карта: [ARCHITECTURE.md](ARCHITECTURE.md). Отвечай пользователю по-русски.
+Аддон WoW 3.3.5a (Interface 30300, ruRU), Lua 5.1. Один аддон: VibeProf и VibeExport объединены. Экспорт для ИИ — файлы `Export_*.lua`, режим «Начало» — `Start.lua`, таланты — `Talents.lua`. Файлы в корне. Карта: [ARCHITECTURE.md](ARCHITECTURE.md). Отвечай пользователю по-русски.
 
 Не читай большие файлы целиком: ищи `grep -n 'function UI.Decide'` и читай только нужную функцию.
 
@@ -31,7 +31,7 @@
 - ЛКМ — лучшее действие в текущем месте; ПКМ — окно. Повторные клики не дублируют действие. Когда всё сделано — «Хватит».
 - Ничего в бою и в подземельях/рейдах (`VP.IsActive()`).
 - Покупки только по клику, потолок цены — единственный лимит, одно подтверждение на предмет. Покупки в пути только после «Вы выиграли торги».
-- Новый файл — в `VibeProf.toc` после зависимостей и в `MOCK.load` в `tests/mock.lua`. После нового файла нужен полный перезапуск игры.
+- Новый файл — в `VibeAITools.toc` после зависимостей и в `MOCK.load` в `tests/mock.lua`. После нового файла нужен полный перезапуск игры.
 - Данные игры (ID, названия) сверяй с ru.wowhead.com/wotlk.
 
 ## Баги в игре: сначала лог
@@ -43,7 +43,7 @@ python3 tools/vplog.py --chars              # персонажи по време
 python3 tools/vplog.py Булкодевка           # сводка последней сессии персонажа
 python3 tools/vplog.py Булкодевка --since 22:00
 python3 tools/vplog.py Булкодевка --last 10  # последние 10 минут до последней записи
-python3 tools/vplog.py /path/VibeProf.lua   # копия SV
+python3 tools/vplog.py /path/VibeAITools.lua   # копия SV
 ```
 
 Сводка: ошибки Lua (первое появление и число), клики и ответ аддона, запросы аукциона, перемещения сумок; подряд идущие повторы свёрнуты в «xN», не больше ~60 строк. SV пишется при выходе из игры или /reload.
@@ -56,7 +56,7 @@ bash tests/all.sh   # luac всех файлов, сверка MOCK.load с .toc
 
 ## Установка
 
-Скопировать в `/media/vasilii/externalssd/WorldOfWarcraft/Interface/AddOns/VibeProf/` только файлы из `.toc` и сам `.toc`, удалить устаревшие, сверить md5. Git: `git pull --rebase origin vibeprof`, `git push origin vibeprof`, без force.
+Скопировать в `/media/vasilii/externalssd/WorldOfWarcraft/Interface/AddOns/VibeAITools/` только файлы из `.toc` и сам `.toc`, удалить устаревшие, сверить md5. Git: `git pull --rebase origin vibeprof`, `git push origin vibeprof`, без force.
 
 ## 0.10.0
 

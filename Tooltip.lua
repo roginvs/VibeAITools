@@ -1,4 +1,4 @@
--- VibeProf - Tooltip
+-- VibeAITools - Tooltip
 -- Live progress details for the launcher tooltip and shared material rows.
 
 local VP = _G.VibeProf
@@ -228,7 +228,7 @@ function T.Build(d, plan)
     design = plan.part.recipe
   end
   if design and design.designVendor then add(col(YELLOW, design.designVendor)) end
-  add(col(HEAD, "VibeProf"))
+  add(col(HEAD, "VibeAITools"))
   local prof, P, A, C = plan.prof, VP.Planner, VP.Auction, VP.Craft
   local ctx = T.Context(d, plan)
 
@@ -1184,7 +1184,7 @@ end
 local function createTooltip()
   if UI.launcherTooltip then return UI.launcherTooltip end
   -- A dedicated frame keeps a fixed width; GameTooltip sizes itself to its content.
-  local f = CreateFrame("Frame", "VibeProfLauncherTooltip", UIParent)
+  local f = CreateFrame("Frame", "VibeAIToolsLauncherTooltip", UIParent)
   f:SetFrameStrata("TOOLTIP")
   f:EnableMouse(false)
   f:SetClampedToScreen(true)
@@ -1382,7 +1382,7 @@ function UI.ShowLauncherTooltip()
     return
   end
   if not updater then
-    updater = CreateFrame("Frame", "VibeProfTooltipUpdater")
+    updater = CreateFrame("Frame", "VibeAIToolsTooltipUpdater")
     updater.elapsed = 0
     updater:SetScript("OnUpdate", function(self, elapsed)
       if not VP.IsActive() or not visible(UI.button) then

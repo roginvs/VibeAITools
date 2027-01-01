@@ -59,7 +59,7 @@ local function reset(skill, opts)
   ClassTrainerFrame = frame("ClassTrainerFrame")
   MerchantFrame = frame("MerchantFrame")
   AUCTIONATOR_PRICE_DATABASE = nil
-VibeProfDB = nil
+VibeAIToolsDB = nil
   MOCK.load()
   VP = VibeProf
   UI = VP.UI
@@ -265,7 +265,7 @@ local states = {
   { "450 design owned", function() reset(450,{max=450,bags={[42306]=1}}) end, "ЛКМ: выучи Эскиз:" },
   { "450 dragon eye", function() reset(450,{max=450,known={56081},bags={[42225]=1}}) end, "Ясное око дракона" },
   { "combat", function() reset(120,{known=jade}); MOCK.combat=true end, "окончания боя" },
-  { "instance", function() reset(120,{known=jade}); MOCK.instance="party" end, "Нажми ЛКМ по VibeProf, чтобы обновить" },
+  { "instance", function() reset(120,{known=jade}); MOCK.instance="party" end, "Нажми ЛКМ по VibeAITools, чтобы обновить" },
 }
 
 for _, st in ipairs(states) do

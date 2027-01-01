@@ -80,14 +80,14 @@ VP.Refresh()
 check(#f.lines == 1 and not f.fontStrings[2]:IsShown(), "unused lines hidden")
 VP.Tooltip.BuildStable = original
 btn._scripts.OnLeave(btn)
-check(not f:IsShown() and not VibeProfTooltipUpdater:IsShown(), "leaving hides tooltip and stops updates")
+check(not f:IsShown() and not VibeAIToolsTooltipUpdater:IsShown(), "leaving hides tooltip and stops updates")
 
 btn._scripts.OnEnter(btn)
 check(f:IsShown() and f.position.scale == 1, "showing again restores normal scale")
 MOCK.combat = true
 MOCK.fire("PLAYER_REGEN_ENABLED")
 MOCK.fire("PLAYER_REGEN_DISABLED")
-VibeProfTooltipUpdater._scripts.OnUpdate(VibeProfTooltipUpdater, 1)
+VibeAIToolsTooltipUpdater._scripts.OnUpdate(VibeAIToolsTooltipUpdater, 1)
 check(not f:IsShown(), "combat hides tooltip")
 
 print(string.format("%d checks, %d failures", count, fails))

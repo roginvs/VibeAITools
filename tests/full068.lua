@@ -123,8 +123,8 @@ for _, c in ipairs(cases) do
   VP.Mail.ToggleOpenAll()
   for _ = 1, 10 do
     if not VP.Mail.OpenAllRunning() then break end
-    if VibeProfMailOpenAll and VibeProfMailOpenAll._scripts.OnUpdate then
-      VibeProfMailOpenAll._scripts.OnUpdate(VibeProfMailOpenAll, 0.5)
+    if VibeAIToolsMailOpenAll and VibeAIToolsMailOpenAll._scripts.OnUpdate then
+      VibeAIToolsMailOpenAll._scripts.OnUpdate(VibeAIToolsMailOpenAll, 0.5)
     else
       VP.Mail.OpenAllStep()
     end

@@ -1,4 +1,4 @@
--- VibeProf - Sell rules by mode (0.11.2)
+-- VibeAITools - Sell rules by mode (0.11.2)
 -- Leveling (JC and enchanting tabs): sell only products this character can craft
 -- with jewelcrafting or enchanting. Surplus route materials keep the old rules.
 -- Earning: also sell gems and consumables that are not useful for either talent spec.
@@ -176,7 +176,7 @@ local tip
 function SR.TooltipLines(bag, slot)
   if not CreateFrame or not UIParent then return nil end
   if not tip then
-    tip = CreateFrame("GameTooltip", "VibeProfSellScanTip", nil, "GameTooltipTemplate")
+    tip = CreateFrame("GameTooltip", "VibeAIToolsSellScanTip", nil, "GameTooltipTemplate")
   end
   local ok = pcall(function()
     tip:SetOwner(UIParent, "ANCHOR_NONE")
@@ -187,7 +187,7 @@ function SR.TooltipLines(bag, slot)
   local lines = {}
   local n = tip.NumLines and tip:NumLines() or 0
   for i = 1, n do
-    local fs = _G["VibeProfSellScanTipTextLeft" .. i]
+    local fs = _G["VibeAIToolsSellScanTipTextLeft" .. i]
     local t = fs and fs.GetText and fs:GetText()
     if type(t) == "string" then lines[#lines + 1] = t end
   end
@@ -434,12 +434,12 @@ function SR.Filter(list, noExtra)
   return final
 end
 
--- VibeProf 0.12.14: illiquid items. Shared across the account per realm,
+-- VibeAITools 0.12.14: illiquid items. Shared across the account per realm,
 -- stored beside the liquidity statistics.
 function SR.IlliquidBlock(id)
   local E = VP.Earn
   if not id or not E or not E.IlliquidStates then return nil end
-  local a = VibeProfAccountDB
+  local a = VibeAIToolsAccountDB
   if type(a) ~= "table" or type(a.liquidity) ~= "table" then return nil end
   local st = E.IlliquidStates()[id]
   if type(st) ~= "table" then return nil end
@@ -462,7 +462,7 @@ function SR.IlliquidText(id)
   local name = tostring(SR.ItemLabel(id))
   local st = VP.Earn.IlliquidStates()[id] or {}
   if block == "vendor" then return name .. ": неликвид, продай любому торговцу." end
-  if block == "hold" then return name .. ": не выставляю на аукцион. Вернуть можно в окне VibeProf (ПКМ) -> Общие -> Продажа и сумки." end
+  if block == "hold" then return name .. ": не выставляю на аукцион. Вернуть можно в окне VibeAITools (ПКМ) -> Общие -> Продажа и сумки." end
   local n = tonumber(st.failed) or 3
   local times = (n % 10 >= 2 and n % 10 <= 4 and (n % 100 < 12 or n % 100 > 14)) and "раза" or "раз"
   return name .. " неликвиден: " .. n .. " " .. times .. " вернулся с аукциона, не продался"

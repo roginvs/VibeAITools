@@ -167,13 +167,13 @@ VP.db.mail = {}
 MOCK.instance = "raid"
 MOCK.fire("ZONE_CHANGED_NEW_AREA")
 check(VP.dormant, "dormant in raid")
-check(not VibeProfEventFrame:IsEventRegistered("BAG_UPDATE"), "BAG_UPDATE unregistered in raid")
-check(VibeProfEventFrame:IsEventRegistered("ZONE_CHANGED_NEW_AREA"), "zone event kept")
+check(not VibeAIToolsEventFrame:IsEventRegistered("BAG_UPDATE"), "BAG_UPDATE unregistered in raid")
+check(VibeAIToolsEventFrame:IsEventRegistered("ZONE_CHANGED_NEW_AREA"), "zone event kept")
 check(VP.UI.button:IsShown(), "button shown passively in raid")
 MOCK.instance = nil
 MOCK.fire("ZONE_CHANGED_NEW_AREA")
 check(not VP.dormant, "active outside instance")
-check(VibeProfEventFrame:IsEventRegistered("BAG_UPDATE"), "BAG_UPDATE registered again")
+check(VibeAIToolsEventFrame:IsEventRegistered("BAG_UPDATE"), "BAG_UPDATE registered again")
 check(VP.UI.button:IsShown(), "button shown again")
 
 -- Combat hides

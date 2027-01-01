@@ -7,10 +7,10 @@ for f in *.lua tests/*.lua; do
   luac5.1 -p "$f" || { echo "SYNTAX $f"; fail=1; }
 done
 # Every addon file from the .toc must be loaded by the mock, in the same order.
-toc=$(grep -E '\.lua[[:space:]]*$' VibeProf.toc | tr -d '\r' | sed 's/[[:space:]]*$//' | tr '\n' ' ')
+toc=$(grep -E '\.lua[[:space:]]*$' VibeAITools.toc | tr -d '\r' | sed 's/[[:space:]]*$//' | tr '\n' ' ')
 mock=$(sed -n '/function MOCK.load()/,/^end/p' tests/mock.lua | grep -o '"[^"]*\.lua"' | tr -d '"' | tr '\n' ' ')
 if [ "$toc" != "$mock" ]; then
-  echo "MOCK.load file list differs from VibeProf.toc"
+  echo "MOCK.load file list differs from VibeAITools.toc"
   echo "  toc:  $toc"
   echo "  mock: $mock"
   fail=1

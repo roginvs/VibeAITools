@@ -44,7 +44,7 @@ local function changed(what, ...)
   changes[#changes + 1] = what .. "(" .. table.concat(parts, ",") .. ")"
   rebuild()
   assert(#changes < 100, "trade skill event loop")
-  if VibeProfEventFrame then MOCK.fire("TRADE_SKILL_UPDATE") end
+  if VibeAIToolsEventFrame then MOCK.fire("TRADE_SKILL_UPDATE") end
 end
 
 function GetNumTradeSkills() return #entries end
@@ -92,7 +92,7 @@ TradeSkillFrameEditBox = MOCK.newRegion("edit", "TradeSkillFrameEditBox")
 TradeSkillFrameEditBox:SetText(SEARCH)
 
 rebuild()
-VibeProfDB = { schema = 2 }
+VibeAIToolsDB = { schema = 2 }
 MOCK.load()
 local VP = VibeProf
 local prof = VP.professions.jc
@@ -194,7 +194,7 @@ check(#changes == 0, "complete scan does not change UI")
 check(VP.lastError == nil, "no errors: " .. tostring(VP.lastError))
 
 -- A second fresh repair expands a single collapsed header once.
-VibeProfDB.tradeFilterRepair025 = nil
+VibeAIToolsDB.tradeFilterRepair025 = nil
 local oldInfo, oldNum = GetTradeSkillInfo, GetNumTradeSkills
 local onlyCollapsed = true
 function GetNumTradeSkills() if onlyCollapsed then return 1 end return oldNum() end

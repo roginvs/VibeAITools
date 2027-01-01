@@ -1,4 +1,4 @@
--- VibeProf - Sell
+-- VibeAITools - Sell
 -- Vendor helper: sells finished leveling products of the plan, never intermediates,
 -- reagents, reserved gems, designs or anything outside the plan.
 -- Selling happens only from a hardware click, and only while the merchant window is open.
@@ -239,7 +239,7 @@ function S.HoldSorting()
   return false
 end
 
-local splitFrame = CreateFrame and CreateFrame("Frame", "VibeProfSplitFrame", UIParent)
+local splitFrame = CreateFrame and CreateFrame("Frame", "VibeAIToolsSplitFrame", UIParent)
 S.splitFrame = splitFrame
 if splitFrame then
   splitFrame:Hide()
@@ -676,7 +676,7 @@ function S.Sell(plan)
     return S.FullBagsText(fresh)
   end
   local prefix = "Продано: "
-  return prefix .. sold .. " шт. примерно за " .. VP.Money(value) .. ". Нажми ЛКМ по VibeProf, чтобы продолжить прокачку."
+  return prefix .. sold .. " шт. примерно за " .. VP.Money(value) .. ". Нажми ЛКМ по VibeAITools, чтобы продолжить прокачку."
 end
 
 VP.On("MERCHANT_SHOW", function() S.open = true; VP.RequestUpdate() end)

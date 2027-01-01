@@ -1,4 +1,4 @@
--- VibeProf - daily summary per character: spent, earned, net, skill gained per profession.
+-- VibeAITools - daily summary per character: spent, earned, net, skill gained per profession.
 -- db.daily = { day = "YYYY-MM-DD", base = snapshot at day start, prev = finished previous day, shown = day }
 
 local VP = _G.VibeProf
@@ -82,8 +82,8 @@ function SU.OnLogin()
   if D.shown == day then return end
   D.shown = day
   local text
-  if D.prev then text = SU.Line(D.prev, "VibeProf, итоги за " .. tostring(D.prevDay or "прошлый день"))
-  else text = "VibeProf: сводка дня начнёт считаться с сегодняшнего дня." end
+  if D.prev then text = SU.Line(D.prev, "VibeAITools, итоги за " .. tostring(D.prevDay or "прошлый день"))
+  else text = "VibeAITools: сводка дня начнёт считаться с сегодняшнего дня." end
   if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cffffb347" .. text .. "|r") end
 end
 

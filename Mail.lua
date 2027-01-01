@@ -1,4 +1,4 @@
--- VibeProf - Mail
+-- VibeAITools - Mail
 -- Auction purchases arrive by mail. Confirmed purchases are remembered as estimates
 -- until the mailbox is opened. The inbox itself is the source of truth and replaces
 -- estimates completely. Taking attachments happens only from a hardware click.
@@ -442,7 +442,7 @@ local timer
 function M.StartTimer()
   if not CreateFrame then return end
   if not timer then
-    timer = CreateFrame("Frame", "VibeProfMailTimer")
+    timer = CreateFrame("Frame", "VibeAIToolsMailTimer")
     timer.elapsed = 0
     timer:SetScript("OnUpdate", function(self, elapsed)
       if VP.InGroupInstance() then self:Hide(); return end
@@ -882,7 +882,7 @@ end
 
 local function schedule(delay)
   if not openFrame then
-    openFrame = CreateFrame("Frame", "VibeProfMailOpenAll")
+    openFrame = CreateFrame("Frame", "VibeAIToolsMailOpenAll")
     openFrame:SetScript("OnUpdate", function(self, elapsed)
       if VP.InGroupInstance() then
         if M.openAll and M.openAll.running then stopOpenAll("inactive") end
@@ -1021,7 +1021,7 @@ function M.OpenAllStep()
     stopOpenAll("full", VP.Sell.FullBagsText(VP.plan, true) .. ". Затем вернись к почтовому ящику и забери остальное.")
     return
   end
-  stopOpenAll("done", "Почта забрана: " .. tostring(st.done) .. " из " .. tostring(st.total) .. ". Закрой почтовый ящик и нажми ЛКМ по VibeProf для следующего шага.")
+  stopOpenAll("done", "Почта забрана: " .. tostring(st.done) .. " из " .. tostring(st.total) .. ". Закрой почтовый ящик и нажми ЛКМ по VibeAITools для следующего шага.")
 end
 
 -- Hardware click at the mailbox. Repeated clicks only show progress.

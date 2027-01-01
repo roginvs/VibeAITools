@@ -1,7 +1,7 @@
 dofile("tests/mock.lua")
 local fails, checks = 0, 0
 local function check(c, m) checks = checks + 1; if not c then fails = fails + 1; print("FAIL " .. m) end end
-VibeProfDB = { spent = { purchases = 500, training = 0, sales = 0, steps = {} }, bulk = { on = true, target = 300 } }
+VibeAIToolsDB = { spent = { purchases = 500, training = 0, sales = 0, steps = {} }, bulk = { on = true, target = 300 } }
 MOCK.skills = { { name = "Ювелирное дело", rank = 100, max = 150 } }
 MOCK.bags = { [0] = {} }
 MOCK.load()
@@ -21,7 +21,7 @@ check(VP.InitDB().spent.purchases == 77, "ench spent kept")
 check(#VP.Earn.AllCuts() > 0, "cuts strategy")
 -- account reserve
 UnitName = function() return "Булкобаба" end
-VibeProfAccountDB = { enchNeeds = { needs = { [34054] = 10 } } }
+VibeAIToolsAccountDB = { enchNeeds = { needs = { [34054] = 10 } } }
 check(VP.Account.ReservedForOwl(34054), "reserved for owl")
 UnitName = function() return "Булкодевка" end
 check(not VP.Account.ReservedForOwl(34054), "owl itself not reserved")

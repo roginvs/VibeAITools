@@ -27,8 +27,8 @@ CreateFrame = function(kind, name, parent, template)
 end
 
 MOCK.skills = { { name = "Ювелирное дело", rank = 1, max = 75 } }
-VibeProfDB = {}
-VibeProfAccountDB = {}
+VibeAIToolsDB = {}
+VibeAIToolsAccountDB = {}
 MOCK.load()
 local VP = VibeProf
 local UI = VP.UI

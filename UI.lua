@@ -1,4 +1,4 @@
--- VibeProf - UI
+-- VibeAITools - UI
 -- Draggable launcher button, compact main window.
 -- Purchases, crafts and learning only happen from hardware clicks.
 
@@ -43,7 +43,7 @@ end
 function UI.CreateButton()
   if UI.button then return UI.button end
   local db = VP.InitDB()
-  local btn = CreateFrame("Button", "VibeProfButton", UIParent, "SecureActionButtonTemplate")
+  local btn = CreateFrame("Button", "VibeAIToolsButton", UIParent, "SecureActionButtonTemplate")
   btn:SetSize(BUTTON_SIZE, BUTTON_SIZE)
   btn:SetFrameStrata("MEDIUM")
   btn:SetMovable(true)
@@ -121,7 +121,7 @@ function UI.CreateButton()
         local plan = VP.plan
         UI.DesignPending = { id = use.id, spell = use.spell }
         local name = plan and VP.Planner.ItemName(plan.prof, use.id) or "эскиз"
-        UI.ShowHint("Дождись сообщения об изучении: " .. name .. ", затем нажми ЛКМ по VibeProf")
+        UI.ShowHint("Дождись сообщения об изучении: " .. name .. ", затем нажми ЛКМ по VibeAITools")
         VP.RequestUpdate()
         return
       elseif self.secureOpen and VP.decision and VP.decision.openJC
@@ -133,7 +133,7 @@ function UI.CreateButton()
         if plan and plan.part then
           local part = plan.part
           if VP.Planner.KnowsRecipe(plan.prof, part.spell) then
-            UI.ShowHint("В окне ювелирного дела: нажми ЛКМ по VibeProf, чтобы сделать " .. part.recipe.name .. " x" .. part.crafts)
+            UI.ShowHint("В окне ювелирного дела: нажми ЛКМ по VibeAITools, чтобы сделать " .. part.recipe.name .. " x" .. part.crafts)
           else
             UI.ShowHint("В окне ювелирного дела: проверь, изучен ли рецепт " .. part.recipe.name)
           end
@@ -194,7 +194,7 @@ function UI.CreateButton()
 end
 
 function UI.LauncherText(d, plan)
-  local text = d and d.label or "VibeProf"
+  local text = d and d.label or "VibeAITools"
   local trainer, rest = text:match("^(Иди к тренеру ювелиров) %(Даларан, Тимоти Джонс%): (.+)$")
   if trainer then return trainer .. " (Даларан)\n" .. rest end
   local A = VP.Auction
@@ -251,6 +251,17 @@ function UI.UpdateSecure(d, plan)
   if not btn or not btn.SetAttribute then return end
   if InCombatLockdown and InCombatLockdown() then return end
   if VP.InCombat() then return end
+  if VP.Start and VP.Start.On() then
+    -- 0.13.0: passive mode, no secure action on LMB.
+    btn:SetAttribute("type1", nil)
+    btn:SetAttribute("macrotext1", nil)
+    btn:SetAttribute("spell1", nil)
+    btn:SetAttribute("item1", nil)
+    btn:SetAttribute("target-bag1", nil)
+    btn:SetAttribute("target-slot1", nil)
+    btn.secureMacro, btn.secureOpen, btn.secureDesign = false, false, nil
+    return
+  end
 
   -- 0.10.0: prospecting and combining daily quest items via a secure macro.
   if d and (d.click == "prospect" or d.click == "dailycombine" or (d.click == "cookdaily" and d.cookOpen)) and VP.IsActive() then
@@ -534,7 +545,7 @@ UI.WheelContent = wheelContent
 function UI.CreateWindow()
   if UI.window then return UI.window end
   local db = VP.InitDB()
-  local f = CreateFrame("Frame", "VibeProfFrame", UIParent)
+  local f = CreateFrame("Frame", "VibeAIToolsFrame", UIParent)
   f:SetSize(UI.WIN_W, 640)
   f:SetFrameStrata("HIGH")
   f:SetToplevel(true)
@@ -551,7 +562,7 @@ function UI.CreateWindow()
   UI.Place(close, f, UI.WIN_W - 34, 6, 28, 28)
   f.close = close
 
-  local scroll = CreateFrame("ScrollFrame", "VibeProfScrollFrame", f, "UIPanelScrollFrameTemplate")
+  local scroll = CreateFrame("ScrollFrame", "VibeAIToolsScrollFrame", f, "UIPanelScrollFrameTemplate")
   scroll:SetSize(668, 160)
   scroll:SetPoint("TOPLEFT", f, "TOPLEFT", UI.PAD, -120)
   local child = CreateFrame("Frame", nil, scroll)
@@ -561,7 +572,7 @@ function UI.CreateWindow()
   f.scroll = scroll
   f.child = child
   f.offset = 0
-  f.scrollBar = _G["VibeProfScrollFrameScrollBar"]
+  f.scrollBar = _G["VibeAIToolsScrollFrameScrollBar"]
   scroll:SetScript("OnMouseWheel", wheelContent)
   if scroll.HookScript then
     scroll:HookScript("OnVerticalScroll", function(_, offset)
@@ -571,7 +582,7 @@ function UI.CreateWindow()
 
   f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
   f.title:SetJustifyH("LEFT")
-  f.title:SetText("|cffffb347VibeProf|r" .. (VP.version and (" |cffaaaaaa" .. tostring(VP.version) .. "|r") or ""))
+  f.title:SetText("|cffffb347VibeAITools|r" .. (VP.version and (" |cffaaaaaa" .. tostring(VP.version) .. "|r") or ""))
   UI.Place(f.title, f, UI.PAD, 12, UI.INNER - 36, 22)
 
   local function headerLine(font)
@@ -618,7 +629,7 @@ function UI.CreateWindow()
     if f.detail then UI.CloseDetail() end
   end)
   f:Hide()
-  if UISpecialFrames then table.insert(UISpecialFrames, "VibeProfFrame") end
+  if UISpecialFrames then table.insert(UISpecialFrames, "VibeAIToolsFrame") end
   return f
 end
 
@@ -918,7 +929,7 @@ function UI.UpdateWindow(d, plan)
   else
     skill = prof.name .. ": |cffffffffне изучено|r"
   end
-  f.headSkillTop = "|cffffb347VibeProf|r"
+  f.headSkillTop = "|cffffb347VibeAITools|r"
   local first = skill
   if plan.current then
     local st = plan.current
@@ -1247,7 +1258,7 @@ function UI.ApplyState()
   VP.RequestUpdate()
 end
 
--- VibeProf 0.12.14: non-modal question next to the launcher.
+-- VibeAITools 0.12.14: non-modal question next to the launcher.
 -- Other items continue to be posted while this question is open.
 function UI.UpdateIlliquid(id, more)
   local f = UI.illiquid
@@ -1256,7 +1267,7 @@ function UI.UpdateIlliquid(id, more)
     return
   end
   if not f then
-    f = CreateFrame("Frame", "VibeProfIlliquid", UIParent)
+    f = CreateFrame("Frame", "VibeAIToolsIlliquid", UIParent)
     f:SetSize(420, 132)
     f:SetFrameStrata("HIGH")
     f:SetClampedToScreen(true)
@@ -1285,9 +1296,9 @@ function UI.UpdateIlliquid(id, more)
       f.lastAnswer = now
       local name = VP.SellRules.ItemLabel(current)
       if VP.SellRules.DecideIlliquid(current, choice) then
-        if choice == "vendor" then UI.ShowHint(tostring(name) .. ": добавлено в продажу торговцу. Иди к любому торговцу и нажми ЛКМ по VibeProf.")
-        elseif choice == "hold" then UI.ShowHint(tostring(name) .. ": больше не выставляю. Вернуть можно: ПКМ по VibeProf -> Общие -> Продажа и сумки.")
-        else UI.ShowHint(tostring(name) .. ": выставляю ещё раз. Нажми ЛКМ по VibeProf у аукциониста.") end
+        if choice == "vendor" then UI.ShowHint(tostring(name) .. ": добавлено в продажу торговцу. Иди к любому торговцу и нажми ЛКМ по VibeAITools.")
+        elseif choice == "hold" then UI.ShowHint(tostring(name) .. ": больше не выставляю. Вернуть можно: ПКМ по VibeAITools -> Общие -> Продажа и сумки.")
+        else UI.ShowHint(tostring(name) .. ": выставляю ещё раз. Нажми ЛКМ по VibeAITools у аукциониста.") end
       end
     end
     f.retry:SetScript("OnClick", function(self) choose(self, "retry") end)

@@ -167,7 +167,7 @@ end
 -- Fallback before the profession window was opened: VibeExport snapshots learned recipes
 -- into VibeExportDB.recipes[professionName]. Only positive knowledge is used.
 function E.VibeExportKnows(prof, spell)
-  local ext = _G.VibeExportDB
+  local ext = VibeAIToolsExportDB
   if type(ext) ~= "table" or type(ext.recipes) ~= "table" then return false end
   for name in pairs(prof.skillNames or {}) do
     local entry = ext.recipes[name]
@@ -910,8 +910,8 @@ end
 function E.SetLiquidity(v) db().earnLiquidity = v and true or false end
 
 local function liq()
-  if type(VibeProfAccountDB) ~= "table" then VibeProfAccountDB = {} end
-  local a = VibeProfAccountDB
+  if type(VibeAIToolsAccountDB) ~= "table" then VibeAIToolsAccountDB = {} end
+  local a = VibeAIToolsAccountDB
   if type(a.liquidity) ~= "table" then a.liquidity = {} end
   local realm = VP.Safe(GetRealmName)
   if type(realm) ~= "string" or realm == "" then realm = "?" end
@@ -995,7 +995,7 @@ end
 
 -- Whether there is any recorded illiquid state; avoids work in the common case.
 function E.HasIlliquid()
-  local a = VibeProfAccountDB
+  local a = VibeAIToolsAccountDB
   if type(a) ~= "table" or type(a.liquidity) ~= "table" then return false end
   local realm = VP.Safe(GetRealmName)
   if type(realm) ~= "string" or realm == "" then realm = "?" end

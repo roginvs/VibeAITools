@@ -10,17 +10,17 @@ local JC = { { name = "Ювелирное дело", rank = 300, max = 375 } }
 local ENCH = { { name = "Наложение чар", rank = 200, max = 375 } }
 local NONE = { { name = "Кулинария", rank = 100, max = 150 } }
 
--- Saved data of each character (VibeProfDB is SavedVariablesPerCharacter).
+-- Saved data of each character (VibeAIToolsDB is SavedVariablesPerCharacter).
 local chars = {
   warrior = { db = { tab = "ench", workMode = "level", choices = { jc = { a = "w" } }, bank = { items = { [1] = 1 } } }, skills = JC },
   druid = { db = { tab = "ench", workMode = "level", choices = { ench = { b = "d" } } }, skills = ENCH },
   paladin = { db = { tab = "jc", workMode = "level" }, skills = NONE },
 }
-VibeProfAccountDB = { enchNeedsByChar = {} }
+VibeAIToolsAccountDB = { enchNeedsByChar = {} }
 
 local function login(name)
   local c = chars[name]
-  VibeProfDB = c.db
+  VibeAIToolsDB = c.db
   MOCK.skills = c.skills
   MOCK.load()
   MOCK.fire("PLAYER_ENTERING_WORLD")
@@ -52,13 +52,13 @@ check(VP.Modes.Current() == "ench", "druid still ench after warrior earn, got " 
 
 -- Skills not loaded yet: do not change the saved tab.
 chars.paladin.db.tab = "jc"
-VibeProfDB = chars.paladin.db
+VibeAIToolsDB = chars.paladin.db
 MOCK.skills = {}
 MOCK.load()
 VibeProf.Modes.Current()
 check(chars.paladin.db.tab == "jc", "empty skill list leaves tab untouched")
 
 -- Account table holds no tab/mode.
-check(VibeProfAccountDB.tab == nil and VibeProfAccountDB.workMode == nil, "account db has no tab")
+check(VibeAIToolsAccountDB.tab == nil and VibeAIToolsAccountDB.workMode == nil, "account db has no tab")
 
 if fails == 0 then print("OK perchar122: " .. checks) end
