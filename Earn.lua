@@ -537,6 +537,92 @@ function E.AffordableCount(prof, row, need)
   return can
 end
 
+-- 0.13.23: AH purchase candidate, independent of crafting or travel hints.
+function E.AHBuy(plan)
+  local prof, A = plan.prof, VP.Auction
+  local ep = plan.earn or E.Plan(plan)
+  local unfunded
+  for _, row in ipairs(ep.planned or {}) do
+    local need = row.buyQty or math.max(0, row.qty - count(plan.bags, row.cut.gem) - count(plan.mail, row.cut.gem) - count(plan.transit, row.cut.gem))
+    if need > 0 and not unpostedCutOf(plan, row) and not (A.IsUnavailable and A.IsUnavailable(row.cut.gem)) then
+      need = E.AffordableCount(prof, row, need)
+      if need > 0 then
+        if VP.Mail and VP.Mail.HasPending and VP.Mail.HasPending() then
+          return { click = "wait", earn = true, label = "Покупка подтверждается", todo = "Покупка подтверждается." }
+        end
+        local name = E.ItemName(prof, row.cut.gem)
+        local kind = A.NextClickKind(row.cut.gem)
+        local text
+        if kind == "buy" and A.results and A.results[1] then
+          local lot = A.results[1]
+          text = "ЛКМ: купить " .. name .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
+        else
+          text = "ЛКМ: найти на аукционе " .. name .. " x" .. need .. " для " .. row.cut.name
+        end
+        local d = { click = kind == "buy" and "buy" or "search", buy = { id = row.cut.gem, count = need },
+          earn = true, label = text, todo = text }
+        local funds = VP.CheckFunds and VP.CheckFunds(d, plan)
+        if not funds then return d end
+        unfunded = unfunded or funds
+      end
+    end
+  end
+  return nil, unfunded
+end
+
+function E.NoBuyReason(plan, d)
+  local prof, A = plan.prof, VP.Auction
+  if d and (d.noGold or d.depositBlocked) then return "не хватает золота" end
+  if VP.Mail and VP.Mail.HasPending and VP.Mail.HasPending() then return "подтверждается предыдущая покупка" end
+  local ep = plan.earn
+  if not ep or (plan.earnUnderlying == nil and not ep.known) then ep = E.Plan(plan) end
+  local reasons, seen = {}, {}
+  local function add(s) if not seen[s] then seen[s] = true; reasons[#reasons + 1] = s end end
+  local known = ep.known or {}
+  if #known == 0 then return "нет прибыльных огранок" end
+  local rows = (#(ep.planned or {}) > 0) and ep.planned or known
+  for _, row in ipairs(rows) do
+    local need = row.buyQty or 0
+    if need <= 0 then
+      add("достигнут лимит запаса")
+    elseif unpostedCutOf(plan, row) then
+      add("сначала нужно выставить готовую огранку " .. tostring(row.cut.name))
+    elseif A.IsUnavailable and A.IsUnavailable(row.cut.gem) then
+      add("на аукционе нет подходящих лотов: " .. tostring(E.ItemName(prof, row.cut.gem)))
+    else
+      local m = tonumber((VP.Safe(GetMoney)))
+      local price = tonumber(E.BuyPrice(prof, row.cut.gem)) or 0
+      local dep = VP.Sell and VP.Sell.Deposit and tonumber(VP.Sell.Deposit(row.cut.item, 1)) or 0
+      if m and (m <= 0 or (price > 0 and m < price + dep)) then
+        add("не хватает золота")
+      else
+        add("сейчас выбран другой шаг")
+      end
+    end
+  end
+  local waiting = false
+  for _, t in ipairs({ plan.mail or {}, plan.transit or {} }) do
+    for _, n in pairs(t) do if (tonumber(n) or 0) > 0 then waiting = true end end
+  end
+  if waiting then
+    if #reasons == 0 or (#reasons == 1 and reasons[1] == "сейчас выбран другой шаг") then
+      return "ожидание или получение покупок с почты"
+    end
+    add("часть покупок на почте или в пути")
+  end
+  if d and (d.click == "post" or d.click == "sellscan" or d.waitPost) and #reasons > 0 then
+    local clean = {}
+    for _, s in ipairs(reasons) do
+      if s == "сейчас выбран другой шаг" then s = "сначала выставляю товары на продажу" end
+      clean[#clean + 1] = s
+    end
+    reasons = clean
+  end
+  local out = {}
+  for i = 1, math.min(3, #reasons) do out[#out + 1] = reasons[i] end
+  return #out > 0 and table.concat(out, "; ") or "нет прибыльных огранок"
+end
+
 -- Decision for the earning mode.
 function E.Decide(plan)
   local prof = plan.prof

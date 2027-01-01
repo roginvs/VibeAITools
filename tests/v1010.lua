@@ -89,6 +89,7 @@ end
 
 -- 4. Dream shards that the route does not need are still posted.
 A.posting = nil
+A.postBatch = nil
 slot = nil
 started = 0
 MOCK.bags = { [0] = { slots = 40, { id = 34052, count = 15 } } }

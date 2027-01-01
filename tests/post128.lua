@@ -190,7 +190,12 @@ VP.Mail.HasPending = function() return false end
 
 d = now()
 UI.Perform(d)
-check(#posts == 1 and posts[1].total == 80, "next click posts all: " .. desc(d))
+local function postedTotal()
+  local n = 0
+  for _, p in ipairs(posts) do n = n + p.total end
+  return n
+end
+check(#posts == 4 and postedTotal() == 80, "next click posts all: " .. desc(d))
 
 -- Not enough for the whole deposit: post as many as possible.
 reset(1500000)
@@ -199,7 +204,7 @@ MOCK.money = 45 * 250
 d = now()
 check(d.click == "post" and contains(d.label, "x45"), "offers affordable quantity: " .. desc(d))
 UI.Perform(d)
-check(#posts == 1 and posts[1].total == 45, "posts 45 units: " .. tostring(posts[1] and posts[1].total))
+check(postedTotal() == 45, "posts 45 units: " .. tostring(postedTotal()))
 check(MOCK.money >= 0, "deposit does not exceed gold")
 
 -- Only enough for one unit.

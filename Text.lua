@@ -378,7 +378,7 @@ local function instruction(d, plan)
   return table.concat(lines, "\n")
 end
 
-function UI.Instruction(d, plan)
+function UI.InstructionBase1323(d, plan)
   if d and d.necklaceShop and not UI.PausedInstruction() and not (UI.BusyStatus and UI.BusyStatus(d)) then
     return d.label
   end
@@ -402,6 +402,16 @@ function UI.Instruction(d, plan)
   return t
 end
 
+
+function UI.Instruction(d, plan)
+  local t = UI.InstructionBase1323(d, plan)
+  if d and type(t) == "string" and (d.ahNoBuy or d.ahLater) and not UI.PausedInstruction()
+      and not (UI.BusyStatus and UI.BusyStatus(d)) then
+    if d.ahLater and not t:find(d.ahLater, 1, true) then t = t .. string.char(10) .. "Затем: " .. d.ahLater end
+    if d.ahNoBuy and not t:find(d.ahNoBuy, 1, true) then t = t .. string.char(10) .. d.ahNoBuy end
+  end
+  return t
+end
 -- Confirmation popups sit next to the launcher, never under it, so spam clicks
 -- on the launcher cannot press the confirm button. The original position is restored on hide.
 function UI.AnchorPopup(dialog)

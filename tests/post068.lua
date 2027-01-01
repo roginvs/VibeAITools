@@ -175,12 +175,12 @@ check(VP.decision.click == "craft", "fixture offers crafting away from AH: " .. 
 
 reset(true, false, "multi")
 run("multi", true, false)
-check(#calls == 1 and calls[1].size == 1 and calls[1].n == 7,
-  "seven pendants are sent as seven stacks in one request: " .. tostring(calls[1] and calls[1].n))
+check(#calls == 7 and calls[1].size == 1 and calls[1].n == 1,
+  "seven pendants are sent as seven sequential auctions: " .. tostring(#calls))
 
 reset(false, true, "multi")
 run("multi with buying", false, true)
-check(#calls == 2, "two item types need two requests, got " .. #calls)
+check(#calls == 9, "two item types posted individually, got " .. #calls)
 
 reset(true, true, "unreliable")
 run("unreliable multi", true, true)

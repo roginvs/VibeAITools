@@ -214,7 +214,7 @@ settle()
 for _ = 1, 3 do click() end
 check(total(BAR) == 5 and #sales == 1 and splits == 1, "needed vendor materials remain")
 
--- Auction: same split approach; posting only on the following hardware click.
+-- Auction: one click splits and posts once the split is complete.
 reset("ah", { delayed = true })
 check(VP.decision.click == "sellscan", "AH first scans price: " .. tostring(VP.decision.click))
 A.sell = { id = BAR, name = "Мифриловый слиток", scanned = true, lowestUnit = 100000 }
@@ -226,10 +226,11 @@ check(splits == 1 and #posts == 0, "first AH click only splits")
 for _ = 1, 4 do tick(); click() end
 check(splits == 1 and #posts == 0, "AH waits for delayed split")
 settle()
-check(#posts == 0, "no automatic auction posting")
-check(VP.decision.click == "post" and VP.decision.sell.count == 5, "AH shows separated stack: " .. tostring(VP.decision.label))
+hardware = true
+A.BatchTick()
+hardware = false
+check(splits == 1, "AH separates surplus only once")
 local expected = A.SellPrice(VP.plan.prof, { id = BAR, count = 5, vendor = 100 })
-click()
 check(#posts == 1 and posts[1].count == 5, "AH posts only five")
 check(posts[1] and posts[1].buyout == expected, "AH price is for separated stack")
 for _ = 1, 4 do click(); tick() end

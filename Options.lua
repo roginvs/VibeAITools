@@ -409,6 +409,39 @@ function UI.CreateOptions(f)
   end)
   tip(earnPlus, "Покупать и гранить за раз", "Сколько сырых камней одной огранки покупать и гранить за один заход. По умолчанию " .. tostring(VP.Earn.DEFAULT_LIMIT) .. ", максимум " .. tostring(VP.Earn.MAX_LIMIT) .. ".")
   tip(earnMinus, "Покупать и гранить за раз", "Сколько сырых камней одной огранки покупать и гранить за один заход. По умолчанию " .. tostring(VP.Earn.DEFAULT_LIMIT) .. ", максимум " .. tostring(VP.Earn.MAX_LIMIT) .. ".")
+  f.postOptions = {}
+  for _, spec in ipairs({
+    { key = "ahPostPerClick", title = "Лотов за клик", tip = "Сколько лотов выставлять на аукцион одним нажатием. По умолчанию 10." },
+    { key = "ahMaxLot", title = "Максимум в лоте", tip = "До какого размера увеличивать лот, если покупатели берут предмет пачками. По умолчанию 10." },
+  }) do
+    local o = { spec = spec }
+    o.minus = UI._makeButton(box, "-", 24, BH)
+    o.plus = UI._makeButton(box, "+", 24, BH)
+    o.label = label(box, "", 0, 0, 230)
+    local function update()
+      o.label:SetText(spec.title .. ": " .. tostring(VP.Auction.Option(spec.key)))
+    end
+    o.update = update
+    o.minus:SetScript("OnClick", function()
+      if not optionsAllowed() then return end
+      VP.InitDB()[spec.key] = math.max(1, VP.Auction.Option(spec.key) - 1)
+      if spec.key == "ahPostPerClick" then VP.Auction.batchFallback = nil end
+      update()
+      VP.Refresh()
+    end)
+    o.plus:SetScript("OnClick", function()
+      if not optionsAllowed() then return end
+      VP.InitDB()[spec.key] = math.min(50, VP.Auction.Option(spec.key) + 1)
+      if spec.key == "ahPostPerClick" then VP.Auction.batchFallback = nil end
+      update()
+      VP.Refresh()
+    end)
+    tip(o.minus, spec.title, spec.tip)
+    tip(o.plus, spec.title, spec.tip)
+    update()
+    f.postOptions[#f.postOptions + 1] = o
+  end
+
   local earnMaxMinus = UI._makeButton(box, "-", 24, BH)
   local earnMaxPlus = UI._makeButton(box, "+", 24, BH)
   local earnMaxLabel = label(box, "", 0, 0, 230)
@@ -1053,6 +1086,7 @@ function UI.LayoutOptions(f)
     end
   end
   for _, w in ipairs(f.serviceButtons) do w:Hide() end
+  for _, o in ipairs(f.postOptions or {}) do o.minus:Hide(); o.plus:Hide(); o.label:Hide() end
   for _, w in ipairs(f.sellCells or {}) do w:Hide() end
   for _, w in ipairs(f.summaryLines or {}) do w:Hide() end
   for _, w in ipairs(f.extraTexts or {}) do w:Hide() end
@@ -1348,6 +1382,10 @@ function UI.LayoutOptions(f)
     text(f.capInfo, "Потолок цены - единственный предел: лоты дороже потолка не покупаются.")
 
     section("Продажа и сумки")
+    for _, o in ipairs(f.postOptions or {}) do
+      o.update()
+      stepper(o.label, o.minus, nil, o.plus)
+    end
     checks({ f.sellFirstToggle })
     checks({ f.auction48hToggle })
     checks({ f.npcMapToggle })

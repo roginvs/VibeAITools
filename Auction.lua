@@ -1756,7 +1756,16 @@ function A.PreferredLotSize(id, maxStack)
       size = tonumber(size)
       if size and size >= 1 and (n > bestN or (n == bestN and best and size < best)) then best, bestN = size, n end
     end
-    if best then return math.min(best, maxStack), "как чаще всего выставлено на аукционе (" .. bestN .. ")" end
+    if best then
+      -- If observed buyers/listings use stacks, increase the lot to the configured maximum.
+      if best > 1 and A.Option then
+        local cap = A.Option("ahMaxLot")
+        if cap > best then
+          return math.min(cap, maxStack), "покупают пачками; максимум в лоте " .. cap
+        end
+      end
+      return math.min(best, maxStack), "как чаще всего выставлено на аукционе (" .. bestN .. ")"
+    end
   end
   local q, class, sub = itemQualityClass(id)
   local gem = class == "Самоцветы" or class == "Gem"
@@ -1882,7 +1891,17 @@ function A.PostOne(prof, st)
       return false, "skip"
     end
     if current.partial then
-      return Sell.SplitSurplus(fresh, current, "ah")
+      local ready, why
+      if A.postBatch then
+        st.bag, st.slot, st.count = current.bag, current.slot, current.count
+        A.postBatch.partial = true
+        ready, why = A.BatchPrepare(prof, st, current.sell)
+        A.postBatch.partial = nil
+        if not ready then return false, why end
+        if why == "split" then return true, "Отделяю часть стопки" end
+      else
+        return Sell.SplitSurplus(fresh, current, "ah")
+      end
     end
     isMaterial = not Sell.Products(fresh.prof)[st.id]
     if VP.Earn and VP.Earn.On() and VP.Earn.IsEarnSale(st.id) then isMaterial = false end
@@ -1917,6 +1936,11 @@ function A.PostOne(prof, st)
   elseif st.partial then
     if VP.Debug then VP.Debug.Add("post: частичный стак изменился, пропускаю") end
     return false, "skip"
+  end
+  if A.postBatch then
+    local ready, why = A.BatchPrepare(prof, st, preAllowed or st.sell or st.count)
+    if not ready then return false, why end
+    if why == "split" then return true, "Отделяю часть стопки" end
   end
   local inventoryBefore = Sell and Sell.TotalInBags and Sell.TotalInBags(st.id) or nil
   PickupContainerItem(st.bag, st.slot)
@@ -2007,12 +2031,20 @@ function A.PostOne(prof, st)
     if bid > buyout then bid = buyout end
     reducedDeposit = true
   end
+  if A.postBatch then
+    numStacks = 1
+    if A.postBatch.direct then stackSize = math.min(stackSize, A.postBatch.direct) end
+    stackSize = math.min(stackSize, st.count)
+    buyout = unit * stackSize
+    bid = math.max(1, math.floor(buyout * 0.95))
+  end
   -- Duration follows the option. WotLK 3.3.5 also accepts stack size and number of stacks.
   local postedCount = stackSize * numStacks
   local now = GetTime and GetTime() or 0
   A.posting = { duration = duration, id = st.id, name = st.name, stackSize = stackSize, stacks = numStacks, at = now, before = inventoryBefore,
     expected = postedCount, removed = 0, progressAt = now }
   if VP.Earn and VP.Earn.TrackPosted then VP.Earn.TrackPosted(st.id) end
+  if A.postBatch then A.BatchSent(A.posting) end
   StartAuction(bid, buyout, duration, stackSize, numStacks)
   if inventoryBefore == nil and numStacks == 1 then A.posting = nil end
   if isMaterial and beforeTotal then
@@ -2150,3 +2182,281 @@ VP.On("AUCTION_MULTISELL_FAILURE", function()
   A.status = "Не получилось выставить лоты"
   VP.RequestUpdate()
 end)
+
+-- 0.13.23: sequential auctions from one launcher click.
+do
+  local function now() return GetTime and GetTime() or 0 end
+  local function blog(s) if VP.Debug and VP.Debug.Add then VP.Debug.Add(s) end end
+  local function copy(t)
+    local c = {}
+    for k, v in pairs(t or {}) do c[k] = v end
+    return c
+  end
+  local function slot(b, s)
+    local link = VP.Safe(GetContainerItemLink, b, s)
+    local _, c = VP.Safe(GetContainerItemInfo, b, s)
+    return type(link) == "string" and tonumber((link:match("item:(%d+)"))) or nil, tonumber(c) or 0
+  end
+
+  function A.Option(key)
+    local v = tonumber(VP.InitDB()[key]) or 10
+    return math.max(1, math.min(50, math.floor(v)))
+  end
+
+  function A.PostLimit()
+    if A.batchFallback then return 1 end
+    return A.Option("ahPostPerClick")
+  end
+
+  local timer
+  local function finish(reason)
+    local q = A.postBatch
+    if not q then return end
+    A.postBatch = nil
+    if timer then timer:Hide() end
+    blog("post batch finished: " .. tostring(q.sent) .. "/" .. tostring(q.max) .. (reason and (" (" .. reason .. ")") or ""))
+    A.status = "Выставлено лотов: " .. tostring(q.done) .. (reason and (". " .. reason) or "")
+    if VP.RequestUpdate then VP.RequestUpdate() end
+  end
+
+  local function fallback(reason)
+    A.batchFallback = true
+    blog("post batch fallback: " .. reason .. "; next clicks post one auction")
+    finish("по одному лоту за клик: " .. reason)
+  end
+
+  function A.BatchRoom(id)
+    local q, E = A.postBatch, VP.Earn
+    if not q or not E or not E.On or not E.On() then return nil end
+    local isCut = false
+    for _, c in ipairs(VP.EarnCuts or {}) do if c.item == id then isCut = true; break end end
+    if not isCut then return nil end
+    if q.base[id] == nil then
+      q.base[id] = math.max((E.posted and tonumber(E.posted[id])) or 0,
+        (E.LiquidityActive and tonumber(E.LiquidityActive(id))) or 0)
+      q.used[id] = 0
+    end
+    local active = math.max(q.base[id] + q.used[id], (E.posted and tonumber(E.posted[id])) or 0,
+      (E.LiquidityActive and tonumber(E.LiquidityActive(id))) or 0)
+    return math.max(0, E.EffectiveMax(id) - active)
+  end
+
+  local function splitReady(sp)
+    local id, c = slot(sp.st.bag, sp.st.slot)
+    local sid, sc = slot(sp.bag, sp.slot)
+    local _, _, dl = VP.Safe(GetContainerItemInfo, sp.st.bag, sp.st.slot)
+    local _, _, sl = VP.Safe(GetContainerItemInfo, sp.bag, sp.slot)
+    local function locked(v) return v and v ~= 0 end
+    return id == sp.st.id and c == sp.st.count and sid == sp.st.id and sc == sp.remaining
+      and not locked(dl) and not locked(sl)
+      and not (VP.Sell.CursorBusy and VP.Sell.CursorBusy())
+  end
+
+  -- Prepare exactly one lot, splitting into an empty bag slot when necessary.
+  function A.BatchPrepare(prof, st, allowed)
+    local q = A.postBatch
+    local t = { VP.Safe(GetItemInfo, st.id) }
+    local maxStack = tonumber(t[8]) or 1
+    if maxStack <= 1 and st.count > 1 then maxStack = st.count end
+    local want = A.PreferredLotSize(st.id, math.max(1, maxStack))
+    local fails = A.postFails[st.id]
+    if fails and (fails.n or 0) > 0 then want = 1 end
+    want = math.max(1, math.min(want, allowed or st.count))
+    local room = A.BatchRoom(st.id)
+    if room then
+      if room <= 0 then return false, "Достигнут максимум на аукционе: " .. tostring(st.name or st.id) end
+      want = math.min(want, room)
+    end
+    q.want = want
+    q.direct = nil
+    if st.count <= want then return true end
+    local S = VP.Sell
+    if S.CursorBusy and S.CursorBusy() then return false, "Сначала положи предмет из курсора в сумку" end
+    local b, s
+    if SplitContainerItem then b, s = S.SplitDestination(prof, st.id, st.bag) end
+    if not b then
+      -- No free bag slot: WotLK can still post one smaller lot from a fully sellable stack.
+      if not q.partial and (allowed or st.count) >= st.count then
+        q.direct = want
+        return true
+      end
+      return false, S.NoSplitSpace(st)
+    end
+    local srcBag, srcSlot, srcCount = st.bag, st.slot, st.count
+    local dest = copy(st)
+    dest.bag, dest.slot, dest.count, dest.sell, dest.partial = b, s, want, want, nil
+    local sp = { st = dest, at = now(), bag = srcBag, slot = srcSlot, remaining = srcCount - want }
+    q.split = sp
+    if VP.Bags and VP.Bags.Pause then VP.Bags.Pause(1) end
+    SplitContainerItem(srcBag, srcSlot, want)
+    local destId = slot(b, s)
+    if not destId then PickupContainerItem(b, s) end
+    if S.CursorBusy and S.CursorBusy() then
+      local kind, cid = VP.Safe(GetCursorInfo)
+      if not GetCursorInfo or (kind == "item" and tonumber(cid) == st.id) then
+        PickupContainerItem(srcBag, srcSlot)
+      end
+      q.split = nil
+      return false, "Не получилось отделить часть стопки. Проверь сумки"
+    end
+    if splitReady(sp) then
+      q.split = nil
+      st.bag, st.slot, st.count, st.sell, st.partial = b, s, want, want, nil
+      return true
+    end
+    return true, "split"
+  end
+
+  function A.BatchSent(p)
+    local q = A.postBatch
+    if not q then return end
+    q.sent = q.sent + 1
+    q.current = p
+    q.at = now()
+    q.event = nil
+    q.used[p.id] = (q.used[p.id] or 0) + p.expected
+  end
+
+  local function nextStack(q)
+    local S = VP.Sell
+    local plan = VP.plan and (S.FreshPlan and S.FreshPlan(VP.plan) or VP.plan)
+    if not plan then return nil end
+    local list = S.Surplus(plan)
+    if S.SellFirst and S.SellFirst() and S.AllAHStacks then
+      list = S.AllAHStacks(plan)
+    elseif VP.Earn and VP.Earn.On() then
+      list = VP.Earn.SaleStacks(plan, list)
+    end
+    if VP.SellRules and VP.SellRules.Postable then list = VP.SellRules.Postable(list) end
+    local same, other
+    for _, o in ipairs(list) do
+      local room = A.BatchRoom(o.id)
+      if not o.locked and not A.PostBlocked(o.id) and (room == nil or room > 0) then
+        if o.id == q.lastId then
+          same = same or o
+        elseif not other then
+          local c = A.CachedSellScan and A.CachedSellScan(o.id)
+          if c or (A.sell and A.sell.id == o.id and A.sell.scanned) then other = o end
+        end
+      end
+    end
+    local o = same or other
+    return o and copy(o) or nil
+  end
+
+  local function submit(q, st)
+    q.busy = true
+    local before = q.sent
+    q.st = st
+    local okCall, ok, msg = pcall(A.PostOne, q.prof, st)
+    q.busy = false
+    if not okCall then
+      fallback("ошибка выставления: " .. tostring(ok))
+      return false, tostring(ok)
+    end
+    if q.sent > before then
+      q.lastId = st.id
+    elseif not (ok and q.split) then
+      if A.postBatch == q then finish(type(msg) == "string" and msg or "больше нечего выставлять") end
+    end
+    return ok, msg
+  end
+
+  function A.BatchTick()
+    local q = A.postBatch
+    if not q or q.busy then return end
+    if not A.IsOpen() or not VP.IsActive() or (VP.InCombat and VP.InCombat()) then
+      finish("выставление остановлено")
+      return
+    end
+    if q.split then
+      local sp = q.split
+      if splitReady(sp) then
+        q.split = nil
+        submit(q, sp.st)
+      elseif now() - sp.at >= 3 then
+        finish("не удалось отделить часть стопки")
+      end
+      return
+    end
+    local p = q.current
+    if not p then return end
+    local removed = p.before and VP.Sell.TotalInBags and (p.before - VP.Sell.TotalInBags(p.id)) or 0
+    local confirmed = removed >= p.expected or (p.before == nil and q.event)
+    if not confirmed then
+      if now() - q.at >= 3 then
+        if A.posting == p then A.CheckPosting() end
+        fallback("нет подтверждения за 3 с")
+      elseif not A.posting and q.failed then
+        fallback("аукцион не создан")
+      end
+      return
+    end
+    q.done = q.done + 1
+    q.current = nil
+    A.CheckPosting()
+    if q.sent >= q.max then finish(); return end
+    if VP.Sell.SplitStatus and VP.Sell.SplitStatus() then
+      -- The confirmed lot has left the bags; stop rather than risk a duplicate.
+      finish("ждём обновления сумок")
+      return
+    end
+    local st = nextStack(q)
+    if not st then finish(); return end
+    submit(q, st)
+    if A.postBatch == q and q.current then
+      local p2 = q.current
+      if p2.before and VP.Sell.TotalInBags(p2.id) <= p2.before - p2.expected then A.BatchTick() end
+    end
+  end
+
+  function A.PostBatch(prof, st)
+    if A.postBatch then return false, "Выставляю лоты, подожди" end
+    local max = A.PostLimit()
+    local q = { prof = prof, max = max, sent = 0, done = 0, base = {}, used = {}, lastId = st.id, at = now() }
+    A.postBatch = q
+    if CreateFrame then
+      if not timer then
+        timer = CreateFrame("Frame", "VibeAIToolsPostBatch")
+        timer:SetScript("OnUpdate", function() A.BatchTick() end)
+      end
+      timer:Show()
+    end
+    local ok, msg = submit(q, copy(st))
+    if A.postBatch == q then A.BatchTick() end
+    if ok and q.sent > 0 then
+      return true, "Выставление: до " .. tostring(max) .. " лот(ов) за клик"
+    end
+    return ok, msg
+  end
+
+  local function confirmEvent()
+    local q = A.postBatch
+    if q then
+      q.event = true
+      A.BatchTick()
+    end
+  end
+  VP.On("NEW_AUCTION_UPDATE", confirmEvent)
+  VP.On("AUCTION_OWNED_LIST_UPDATE", confirmEvent)
+  VP.On("BAG_UPDATE", function() if A.postBatch then A.BatchTick() end end)
+  VP.On("CHAT_MSG_SYSTEM", function(_, msg)
+    if type(msg) ~= "string" then return end
+    local low = msg:lower()
+    if msg:find("Аукцион создан", 1, true) or msg:find("аукцион создан", 1, true) or low:find("auction created", 1, true)
+        or (_G.ERR_AUCTION_STARTED and msg == _G.ERR_AUCTION_STARTED) then
+      confirmEvent()
+    end
+  end)
+  for _, ev in ipairs({ "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do
+    VP.On(ev, function(_, addon, action)
+      if A.postBatch then fallback(ev .. " " .. tostring(action or "")) end
+    end)
+  end
+  VP.On("AUCTION_MULTISELL_FAILURE", function()
+    if A.postBatch and A.postBatch.current then fallback("аукцион не создан") end
+  end)
+  VP.On("AUCTION_HOUSE_CLOSED", function()
+    if A.postBatch then finish("аукцион закрыт") end
+  end)
+end

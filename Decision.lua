@@ -1072,6 +1072,8 @@ function E.Funds(d, plan)
   return nil
 end
 
+VP.CheckFunds = E.Funds
+
 local function saleName(st)
   return tostring(st.name or VP.Planner.ItemName(VP.professions.jc, st.id)) .. " x" .. tostring(st.sell or st.count or 1)
 end
@@ -1227,6 +1229,93 @@ UI.EarnRules = {
     return ctx.d
   end },
 }
+
+-- 0.13.23: at the open auction house, posting and buying precede trips to NPCs.
+function UI.AHPriority(d, plan, underlying)
+  local A = VP.Auction
+  if not d or not plan or not A.IsOpen() then return d end
+  if VP.Mail and VP.Mail.IsOpen and VP.Mail.IsOpen() then return d end
+  if VP.InCombat and VP.InCombat() then return d end
+  if VP.Start and VP.Start.On() then return d end
+  local earn = VP.Earn and VP.Earn.On()
+  local c = d.click
+  local protected = d.space or d.mailFull or d.splitBlocked or d.dialog
+    or (c == "wait" and (d.waitPost or d.waitSell or VP.Sell.SplitStatus()))
+  local posting = c == "post" or c == "sellscan" or c == "repostpost" or (c == "wait" and (d.waitPost or d.waitSell))
+  local buying = c == "buy" or c == "search"
+  local away = c == "window" or c == "dailyaccept" or c == "dailyturnin" or d.daily or d.cookDaily or d.mailFirst
+  if away and (posting or buying) and not (d.daily or d.cookDaily) then away = false end
+
+  local chosen
+  if not protected then
+    if earn then
+      if not posting and VP.Sell.SellFirst() and VP.Sell.AHEnabled() and (away or buying or c == "craft") then
+        local p = findSale(plan, postDecision)
+        if p and (p.click == "post" or p.click == "sellscan" or p.waitPost or p.waitSell) then chosen = p end
+      end
+      if not chosen and not posting then
+        local base = away or c == "craft" or (buying and (d.daily or d.cookDaily))
+        if base then
+          local buy, funds = VP.Earn.AHBuy(plan)
+          if buy then
+            chosen = buy
+            if buying and (d.daily or d.cookDaily) and (d.buy and buy.buy and d.buy.id == buy.buy.id) then chosen = nil end
+          elseif funds and not d.noGold then
+            plan.ahNoGold = funds
+          end
+        end
+      end
+    elseif away then
+      local u = underlying
+      if u and not u.daily and (u.click == "post" or u.click == "sellscan" or u.click == "buy" or u.click == "search") then
+        chosen = u
+      end
+    end
+  end
+
+  if chosen and chosen ~= d then
+    local copy = {}
+    for k, v in pairs(chosen) do copy[k] = v end
+    local later = d.label or d.todo
+    if d.dailyAction then later = d.dailyAction end
+    if later and later ~= "" and not (buying and (d.daily or d.cookDaily)) then
+      copy.ahLater = tostring(later)
+    end
+    if d.daily or d.cookDaily then
+      if d.cookDaily then copy.optionalCookDaily = d else copy.optionalDaily = d end
+    else
+      copy.optionalDaily = copy.optionalDaily or d.optionalDaily
+      copy.optionalCookDaily = copy.optionalCookDaily or d.optionalCookDaily
+    end
+    d = copy
+  end
+
+  if d.click ~= "buy" and d.click ~= "search" then
+    local reason
+    if earn then
+      if plan.ahNoGold then
+        reason = "не хватает золота"
+      else
+        reason = VP.Earn.NoBuyReason(plan, d)
+      end
+    else
+      if d.space or d.mailFull or d.splitBlocked then reason = "текущее действие заблокировано: " .. tostring(d.label or d.todo or "")
+      elseif VP.Mail and VP.Mail.HasPending and VP.Mail.HasPending() then reason = "подтверждается предыдущая покупка"
+      elseif d.click == "unavailable" then reason = tostring(d.label or "на аукционе нет подходящих лотов")
+      elseif d.noGold or d.depositBlocked then reason = "не хватает золота"
+      elseif next(plan.mail or {}) or next(plan.transit or {}) then reason = "ожидание или получение покупок с почты"
+      elseif d.click == "post" or d.click == "sellscan" or d.waitPost then reason = "сначала выставляю товары на продажу"
+      else reason = "для текущего шага сейчас нечего покупать на аукционе" end
+    end
+    if reason then
+      local copy = {}
+      for k, v in pairs(d) do copy[k] = v end
+      d = copy
+      d.ahNoBuy = "Не покупаю: " .. reason
+    end
+  end
+  return d
+end
 
 function UI.EarnPriority(d, plan, post)
   if not d then return d end
@@ -2136,6 +2225,7 @@ function VP.RefreshBody()
   if VP.Earn and VP.Earn.On() and d and plan and VP.Earn.MailFirst then
     d = VP.Earn.MailFirst(d, plan) or d
   end
+  d = UI.AHPriority(d, plan, beforeDaily)
   plan.tasks = VP.Planner.Tasks(plan, d)
   if plan.tasks and plan.tasks.optional then
     if d.optionalDaily then

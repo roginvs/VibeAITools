@@ -191,7 +191,7 @@ performAction = function(d)
   if d.click == "post" then
     local st = d.sell
     if st then
-      local ok, msg = VP.Auction.PostOne(prof, st)
+      local ok, msg = VP.Auction.PostBatch(prof, st)
       if msg == "skip" then
         VP.Refresh()
         local nd = VP.decision

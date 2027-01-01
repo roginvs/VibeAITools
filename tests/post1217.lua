@@ -72,7 +72,10 @@ check(#posts == before + 1 and p.num * p.size * depositPer <= 12000, "lots limit
 -- Observed lot sizes: most common wins.
 A.lotSizes = { [36928] = { [2] = 5, [1] = 2 } }
 local size = A.PreferredLotSize(36928, 20)
-check(size == 2, "observed most common lot size: " .. tostring(size))
+check(size == 10, "observed stacks allow larger lot: " .. tostring(size))
+A.lotSizes = { [36928] = { [2] = 2, [1] = 5 } }
+size = A.PreferredLotSize(36928, 20)
+check(size == 1, "mostly single buyers keep singles: " .. tostring(size))
 
 -- Refresh re-entry guard.
 local depth, maxDepth = 0, 0
