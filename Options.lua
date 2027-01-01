@@ -775,7 +775,13 @@ function UI.CreateOptions(f)
   end, "При прокачке накладывать чары на свои надетые вещи вместо свитков. Чужие чары, которые ты сам сделать не можешь, без вопроса не заменяются.")
   check("deToggle", "Распыление", function(d)
     d.enchDEOff = not d.enchDEOff
-  end, "Распылять купленные и помеченные зелёные и синие вещи, если не хватает материалов.")
+  end, "Предлагать распылить ненужные вещи из сумок.")
+  check("deBlueToggle", "Распылять синие", function(d)
+    d.enchDEBlueOff = not d.enchDEBlueOff or nil
+  end, "Распылять синие вещи, которые ниже твоего уровня или не лучше надетых.")
+  check("deEpicToggle", "Распылять эпики", function(d)
+    d.enchDEEpicOff = not d.enchDEEpicOff or nil
+  end, "Распылять ненужные эпические вещи, требующие уровень ниже 80.")
   check("deBuyToggle", "Покупка зелёнок для распыления", function(d)
     d.enchBuyGreensOff = not d.enchBuyGreensOff
   end, "Предлагать купить на аукционе зелёные и синие вещи, если распылить их дешевле, чем купить материал.")
@@ -1004,7 +1010,7 @@ function UI.LayoutOptions(f)
     "rebuy", "clearTransit", "bulkReauth", "sellToggle", "sellPriceMode", "sellPreview",
     "bagToggle", "bagNow", "bagEvictToggle", "emblemToggle", "emblemMinus", "emblemPlus", "emblemReserveLabel",
     "mailStop", "cutToggle", "prospectToggle", "enchMatsToggle",
-    "ownGearToggle", "deToggle", "deBuyToggle", "deClear", "deConfirm", "materialsToggle",
+    "ownGearToggle", "deToggle", "deBlueToggle", "deEpicToggle", "deBuyToggle", "deClear", "deConfirm", "materialsToggle",
     "sellFirstToggle", "sellKeepToggle", "dailyToggle", "cookDailyToggle", "scrollToggle", "cookToggle",
   }
   for _, key in ipairs(controls) do
@@ -1285,9 +1291,12 @@ function UI.LayoutOptions(f)
     section("Распыление")
     f.deToggle:SetChecked(not db.enchDEOff)
     f.deBuyToggle:SetChecked(not db.enchBuyGreensOff)
+    f.deBlueToggle:SetChecked(not db.enchDEBlueOff)
+    f.deEpicToggle:SetChecked(not db.enchDEEpicOff)
     f.deConfirm:SetChecked(not db.enchDEConfirmed)
     buttons({ f.junkBtn, f.deClear })
     checks({ f.deToggle, f.deBuyToggle })
+    checks({ f.deBlueToggle, f.deEpicToggle })
     checks({ f.deConfirm })
     local marked = 0
     for _ in pairs(db.enchJunk or {}) do marked = marked + 1 end

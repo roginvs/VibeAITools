@@ -148,8 +148,8 @@ function EN.ScrollStacks()
   return out
 end
 
--- Items safe to disenchant: green/blue weapon or armor, not equipped, no enchant or gems,
--- bought by the addon for this mode or marked as junk, not in an Outfitter set.
+-- Items safe to disenchant: unnecessary green/blue/epic weapons and armor in bags.
+-- Equipped items, Outfitter sets, marked items, quest items and items with enchants or gems stay.
 local function equippedIDs()
   local set = {}
   for slot = 1, 19 do
@@ -177,29 +177,145 @@ function EN.YieldFor(ilvl)
   return nil
 end
 
+local DE_SLOTS = {
+  INVTYPE_HEAD = { 1 }, INVTYPE_NECK = { 2 }, INVTYPE_SHOULDER = { 3 },
+  INVTYPE_CHEST = { 5 }, INVTYPE_ROBE = { 5 }, INVTYPE_WAIST = { 6 },
+  INVTYPE_LEGS = { 7 }, INVTYPE_FEET = { 8 }, INVTYPE_WRIST = { 9 }, INVTYPE_HAND = { 10 },
+  INVTYPE_FINGER = { 11, 12 }, INVTYPE_TRINKET = { 13, 14 }, INVTYPE_CLOAK = { 15 },
+  INVTYPE_WEAPON = { 16 }, INVTYPE_2HWEAPON = { 16 }, INVTYPE_WEAPONMAINHAND = { 16 },
+  INVTYPE_WEAPONOFFHAND = { 17 }, INVTYPE_SHIELD = { 17 }, INVTYPE_HOLDABLE = { 17 },
+  INVTYPE_RANGED = { 18 }, INVTYPE_RANGEDRIGHT = { 18 }, INVTYPE_THROWN = { 18 }, INVTYPE_RELIC = { 18 },
+}
+
+local function deSkill(ilvl, quality)
+  if ilvl < 5 then return nil end
+  if ilvl <= 20 then return 1 end
+  if ilvl <= 60 then return 1 + 25 * math.floor((ilvl - 16) / 5) end
+  if quality == 4 then
+    if ilvl < 95 then return 225 end
+    if ilvl < 200 then return 300 end
+    return 375
+  end
+  if ilvl <= 99 then return 225 end
+  if ilvl <= 120 then return 275 end
+  if ilvl <= 129 then return 300 end
+  if quality == 3 then return 325 end
+  if ilvl <= 151 then return 325 end
+  return 350
+end
+
+local RARE_DE = {
+  { 25, 10978 }, { 30, 11084 }, { 35, 11138 }, { 40, 11139 }, { 45, 11177 },
+  { 50, 11178 }, { 55, 14343 }, { 65, 14344 }, { 70, 22448 }, { 99, 22448 },
+  { 129, 22449 }, { 165, 34053 }, { math.huge, 34052 },
+}
+
+local function deYield(ilvl, quality)
+  if ilvl < 5 then return nil end
+  if quality == 4 then
+    if ilvl >= 200 then return { dust = 34057 } end
+    if ilvl >= 105 then return { dust = 22450 } end
+    if ilvl >= 95 and ilvl <= 104 then return { dust = 22449 } end
+    if ilvl >= 56 then return { dust = 20725 } end
+  end
+  if quality == 3 or quality == 4 then
+    for _, y in ipairs(RARE_DE) do if ilvl <= y[1] then return { dust = y[2] } end end
+  end
+  return EN.YieldFor(ilvl)
+end
+
+local function deQuestObjectives()
+  local out = {}
+  if not GetNumQuestLogEntries or not GetQuestLogLeaderBoard then return out end
+  for i = 1, tonumber((VP.Safe(GetNumQuestLogEntries))) or 0 do
+    local _, _, _, _, isHeader = VP.Safe(GetQuestLogTitle, i)
+    if not isHeader then
+      for j = 1, tonumber((VP.Safe(GetNumQuestLeaderBoards, i))) or 0 do
+        local text, kind = VP.Safe(GetQuestLogLeaderBoard, j, i)
+        if type(text) == "string" and kind == "item" then out[#out + 1] = text end
+      end
+    end
+  end
+  return out
+end
+
+local function deQuestItem(bag, slot, name, objectives)
+  local lines = VP.SellRules and VP.SellRules.TooltipLines and VP.SellRules.TooltipLines(bag, slot) or {}
+  for i, l in ipairs(lines) do
+    if i > 1 then
+      if (ITEM_BIND_QUEST and l == ITEM_BIND_QUEST) or (ITEM_STARTS_QUEST and l == ITEM_STARTS_QUEST)
+        or l == "Предмет для задания" or l == "Quest Item" or l == "Quest"
+        or l == "Задание" or l == "Задания" or l == "Квестовый предмет"
+        or l:find("начинает выполнение задания", 1, true) or l:find("Начинает выполнение задания", 1, true)
+        or l:find("начинает задание", 1, true) or l:find("This Item Begins a Quest", 1, true) then
+        return true
+      end
+    end
+  end
+  if type(name) == "string" then
+    for _, o in ipairs(objectives) do
+      if o == name or o:sub(1, #name + 1) == name .. ":" then return true end
+    end
+  end
+  return false
+end
+
 function EN.DisenchantCandidates(plan, wantID)
   if db().enchDEOff then return {} end
   local d = db()
   local bought = d.enchBought or {}
-  local junk = d.enchJunk or {}
   local equipped = equippedIDs()
-  local out = {}
+  local learned, skill = VP.Planner.GetSkill(EN.Prof())
+  if not learned then return {} end
+  local level = tonumber((VP.Safe(UnitLevel, "player"))) or (plan and tonumber(plan.level)) or 80
+  local out, keepCache = {}, {}
+  local objectives
   VP.Inventory.EachSlot(function(bag, slot, id, count, locked, link)
     if locked and locked ~= 0 then return end
-    local _, _, quality, ilvl, _, itype = VP.Safe(GetItemInfo, link or id)
+    local name, _, quality, ilvl, reqLevel, itype, _, _, equipLoc = VP.Safe(GetItemInfo, link or id)
     quality = tonumber(quality) or 0
-    if quality ~= 2 and quality ~= 3 then return end
+    ilvl, reqLevel = tonumber(ilvl), tonumber(reqLevel)
+    if quality < 2 or quality > 4 then return end
+    if quality == 3 and d.enchDEBlueOff then return end
+    if quality == 4 and (d.enchDEEpicOff or not reqLevel or reqLevel >= 80) then return end
     if itype ~= "Доспехи" and itype ~= "Оружие" and itype ~= "Armor" and itype ~= "Weapon" then return end
-    if equipped[id] then return end
+    if equipLoc == "INVTYPE_TABARD" or equipLoc == "INVTYPE_BAG" then return end
+    if equipped[id] or not ilvl then return end
     local _, ench, g1, g2, g3, g4 = VP.Inventory.LinkParts(link)
     if (ench or 0) ~= 0 or (g1 or 0) ~= 0 or (g2 or 0) ~= 0 or (g3 or 0) ~= 0 or (g4 or 0) ~= 0 then return end
-    if not (bought[id] or junk[id]) then return end
-    if EN.KeepFromDisenchant(id) then return end
+    if d.sellKeep and d.sellKeep[id] then return end
     if inOutfitter(link) then return end
-    local y = EN.YieldFor(tonumber(ilvl) or 0)
+
+    local reason
+    if reqLevel and reqLevel < level then
+      reason = reqLevel > 0 and ("уровень " .. reqLevel .. ", тебе не нужна") or ("уровень предмета " .. ilvl .. ", тебе не нужна")
+    else
+      local slots = DE_SLOTS[equipLoc] or {}
+      local lowest
+      for _, invSlot in ipairs(slots) do
+        local eq = VP.Safe(GetInventoryItemLink, "player", invSlot)
+        local eqLevel = eq and select(4, VP.Safe(GetItemInfo, eq))
+        eqLevel = tonumber(eqLevel)
+        if not eqLevel then lowest = nil; break end
+        if not lowest or eqLevel < lowest then lowest = eqLevel end
+      end
+      if lowest and ilvl <= lowest then
+        reason = "уровень предмета " .. ilvl .. ", надето " .. lowest .. ", тебе не нужна"
+      elseif bought[id] and quality < 4 then
+        reason = "куплено для распыления"
+      end
+    end
+    if not reason then return end
+    local requiredSkill = deSkill(ilvl, quality)
+    if not requiredSkill or skill < requiredSkill then return end
+    local y = deYield(ilvl, quality)
     if not y then return end
     if wantID and y.dust ~= wantID and y.extra ~= wantID then return end
-    for _ = 1, count do out[#out + 1] = { id = id, bag = bag, slot = slot, link = link, yield = y } end
+    objectives = objectives or deQuestObjectives()
+    if deQuestItem(bag, slot, name, objectives) then return end
+    if keepCache[id] == nil then keepCache[id] = EN.KeepFromDisenchant(id) and true or false end
+    if keepCache[id] then return end
+    for _ = 1, count do out[#out + 1] = { id = id, bag = bag, slot = slot, link = link, yield = y, reason = reason, name = name } end
   end)
   return out
 end
@@ -270,6 +386,15 @@ local function ahBuy(plan, id, count, why)
   return { click = "window", ench = true, label = text, todo = text }
 end
 EN.AhBuy = ahBuy
+
+local function deDecision(c)
+  local what = tostring(c.name or VP.Safe(GetItemInfo, c.link) or EN.Name(c.id))
+  local text = "Главное: распыляю " .. what .. " x1: " .. (c.reason or "тебе не нужна")
+  if not db().enchDEConfirmed then
+    return { click = "enchdeconfirm", cand = c, label = text .. " (ЛКМ: подтвердить распыление)" }
+  end
+  return { click = "enchde", cand = c, secureTarget = c, label = text .. " (ЛКМ)" }
+end
 
 local function tradeOpen()
   return VP.Craft.TradeSkillOpen(EN.Prof())
@@ -564,15 +689,7 @@ local function shortageDecision(plan, id, miss, main)
     return b
   end
   local cands = EN.DisenchantCandidates and EN.DisenchantCandidates(plan, id) or {}
-  if #cands > 0 then
-    local c = cands[1]
-    local d0 = db()
-    local what = tostring(VP.Safe(GetItemInfo, c.link) or EN.Name(c.id))
-    if not d0.enchDEConfirmed then
-      return { click = "enchdeconfirm", cand = c, label = main("распыли " .. what .. " x1 (ЛКМ: подтвердить распыление)") }
-    end
-    return { click = "enchde", cand = c, secureTarget = c, label = main("распыли " .. what .. " x1 (ЛКМ)") }
-  end
+  if #cands > 0 then return deDecision(cands[1]) end
   return b
 end
 
@@ -599,6 +716,19 @@ function EN.Decide(plan)
   end
 
   local sd = EN.ScrollDecision()
+  -- Clear unnecessary gear into enchanting materials, even if the current recipe
+  -- needs a different material. At the auction house keep selling scrolls first.
+  if not VP.InCombat() and not (VP.Auction.IsOpen() and sd) then
+    local cands = EN.DisenchantCandidates(plan)
+    if #cands > 0 then
+      local chosen = cands[1]
+      local missing = plan.need or {}
+      for _, c in ipairs(cands) do
+        if missing[c.yield.dust] or (c.yield.extra and missing[c.yield.extra]) then chosen = c; break end
+      end
+      return done(deDecision(chosen))
+    end
+  end
   if sd then return done(sd) end
 
   -- Rank cap.
@@ -700,14 +830,7 @@ function EN.Decide(plan)
   if missID then
     -- Prefer disenchanting safe greens already in bags if the missing material is a dust.
     local cands = EN.DisenchantCandidates(plan, missID)
-    if #cands > 0 then
-      local c = cands[1]
-      local d0 = db()
-      if not d0.enchDEConfirmed then
-        return done({ click = "enchdeconfirm", cand = c, label = main("распыли " .. tostring(VP.Safe(GetItemInfo, c.link) or EN.Name(c.id)) .. " x1 (ЛКМ: подтвердить распыление)") })
-      end
-      return done({ click = "enchde", cand = c, secureTarget = c, label = main("распыли " .. tostring(VP.Safe(GetItemInfo, c.link) or EN.Name(c.id)) .. " x1 (ЛКМ)") })
-    end
+    if #cands > 0 then return done(deDecision(cands[1])) end
     if VP.Auction.IsOpen() and not db().enchDEOff and not db().enchBuyGreensOff then
       local lot = EN.CheaperGreen(prof, missID)
       if lot then
@@ -796,7 +919,7 @@ function EN.Perform(d)
     return "У этого торговца нет " .. EN.Name(d.vellum) .. ": иди к торговцу реагентами"
   elseif d.click == "enchdeconfirm" then
     db().enchDEConfirmed = true
-    return "Распыление разрешено для купленных и помеченных зелёных и синих вещей. Нажми ЛКМ ещё раз, чтобы распылить."
+    return "Распыление разрешено для ненужных вещей. Нажми ЛКМ ещё раз, чтобы распылить."
   elseif d.click == "enchcraft" then
     if not tradeOpen() then return "Открой окно наложения чар" end
     local i, avail = VP.Trade.FindSpell(d.spell)
@@ -858,7 +981,7 @@ function EN.TooltipLines(plan)
     end
     lines[#lines + 1] = "Материалы (есть/нужно): " .. table.concat(mats, ", ")
   end
-  lines[#lines + 1] = "Распыление: только зелёные и синие вещи, купленные аддоном или помеченные кнопкой в окне ПКМ."
+  lines[#lines + 1] = "Распыление: ненужные зелёные, синие и эпические вещи. Надетые вещи, комплекты Outfitter и отмеченные «не продавать» остаются."
   return lines
 end
 
