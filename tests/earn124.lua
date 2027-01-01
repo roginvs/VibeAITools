@@ -208,6 +208,9 @@ MOCK.fire("MERCHANT_SHOW")
 VP.Sell.IsOpen = function() return true end
 GetMerchantNumItems = function() return 1 end
 GetMerchantItemLink = function() return "|Hitem:45624|h[Эмблема завоевания]|h" end
+GetMerchantItemInfo = function() return "Эмблема завоевания", "tex", 0, 1, -1, true, true, true end
+GetMerchantItemCostInfo = function() return 1 end
+GetMerchantItemCostItem = function() return "tex", 1, "|Hitem:47241|h[Эмблема триумфа]|h", nil end
 d = refresh()
 check(d.click == "emblemexchange" and not d.optionalEmblem, "at emblem vendor exchange is main action: " .. desc(d))
 VP.Sell.IsOpen = function() return false end

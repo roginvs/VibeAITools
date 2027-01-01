@@ -49,6 +49,23 @@ local function merchantItems()
   return out
 end
 
+-- Only a single emblem item is an acceptable cost. Honor, arena points, gold,
+-- mixed costs and unknown costs are never used for an emblem purchase.
+local function emblemCost(index)
+  if type(GetMerchantItemCostInfo) ~= "function" or type(GetMerchantItemCostItem) ~= "function"
+      or type(GetMerchantItemInfo) ~= "function" then return nil end
+  local costs = tonumber((VP.Safe(GetMerchantItemCostInfo, index)))
+  if costs ~= 1 then return nil end
+  local _, _, price, _, _, _, _, extended = VP.Safe(GetMerchantItemInfo, index)
+  if tonumber(price) == nil or tonumber(price) ~= 0 then return nil end
+  if not extended or extended == 0 then return nil end
+  local _, amount, link = VP.Safe(GetMerchantItemCostItem, index, 1)
+  local id = VP.Inventory.ItemID(link)
+  amount = tonumber(amount)
+  if not id or not amount or amount <= 0 then return nil end
+  return id, amount
+end
+
 local function emblemIndex(id)
   for i, e in ipairs(VP.Emblems) do if e.id == id then return i end end
   return nil
@@ -61,14 +78,18 @@ function EM.ExchangeHere()
   for _, it in ipairs(items) do
     local li = emblemIndex(it.id)
     if li then
-      -- find a higher emblem we own
-      for hi = 1, li - 1 do
+      -- Only the higher emblem that this vendor actually charges.
+      local costId, cost = emblemCost(it.index)
+      local hi = costId and emblemIndex(costId)
+      if hi and hi < li then
         local h = VP.Emblems[hi]
         local have = itemCount(h.id)
         if h.id == 47241 then have = math.max(0, have - EM.Reserve()) end
-        if have > 0 then
-          if not best or hi > best.hi then best = { index = it.index, to = it.id, toName = VP.Emblems[li].name, from = h.id, fromName = h.name, count = have, hi = hi } end
-          break
+        if have >= cost then
+          if not best or hi > best.hi then
+            best = { index = it.index, to = it.id, toName = VP.Emblems[li].name, from = h.id, fromName = h.name,
+              count = math.floor(have / cost), cost = cost, hi = hi }
+          end
         end
       end
     end
@@ -104,16 +125,21 @@ end
 
 function EM.GemHere(prof)
   local items = merchantItems()
-  local offered = {}
-  for _, it in ipairs(items) do offered[it.id] = it.index end
   local heroism = itemCount(40752)
   local best
   for _, g in ipairs(VP.EmblemGems) do
-    if offered[g.id] and heroism >= g.cost then
-      local v = gemValue(prof, g)
-      if v and v > 0 then
-        local per = v / g.cost
-        if not best or per > best.per then best = { index = offered[g.id], gem = g, value = v, per = per, heroism = heroism } end
+    for _, it in ipairs(items) do
+      if it.id == g.id then
+        local costId, cost = emblemCost(it.index)
+        if costId == 40752 and cost and heroism >= cost then
+          local v = gemValue(prof, g)
+          if v and v > 0 then
+            local per = v / cost
+            if not best or per > best.per then
+              best = { index = it.index, gem = g, cost = cost, value = v, per = per, heroism = heroism }
+            end
+          end
+        end
       end
     end
   end
@@ -126,6 +152,59 @@ local function gemsVendorText()
   return VP.EmblemVendors.gemsAlliance
 end
 
+-- Explain why the open vendor cannot be used for an intended emblem purchase.
+function EM.VendorWarning()
+  if not merchantOpen() then return nil end
+  local wrongGem, shortGem, wrongExchange, shortExchange
+  local gemById = {}
+  for _, g in ipairs(VP.EmblemGems) do gemById[g.id] = g end
+  for _, it in ipairs(merchantItems()) do
+    local g = gemById[it.id]
+    if g then
+      local costId, cost = emblemCost(it.index)
+      if costId ~= 40752 or not cost then
+        wrongGem = wrongGem or g
+      elseif itemCount(40752) < cost then
+        shortGem = shortGem or ("Не хватает Эмблема героизма для " .. g.name .. ": нужно " .. cost .. ", есть " .. itemCount(40752) .. ".")
+      else
+        return nil
+      end
+    else
+      local li = emblemIndex(it.id)
+      if li and li > 1 then
+        local costId, cost = emblemCost(it.index)
+        local hi = costId and emblemIndex(costId)
+        if not hi or hi >= li or not cost then
+          wrongExchange = wrongExchange or VP.Emblems[li]
+        else
+          local have = itemCount(costId)
+          if costId == 47241 then have = math.max(0, have - EM.Reserve()) end
+          if have >= cost then return nil end
+          shortExchange = shortExchange or ("Не хватает доступных эмблем: " .. VP.Emblems[hi].name .. " x" .. cost
+            .. " для обмена на " .. VP.Emblems[li].name .. ".")
+        end
+      end
+    end
+  end
+  if wrongGem and itemCount(40752) >= wrongGem.cost then
+    return "Этот торговец не продаёт " .. wrongGem.name .. " за Эмблема героизма. Иди к торговцу эмблемами героизма: " .. gemsVendorText()
+  end
+  if shortGem then return shortGem .. " Купить за эмблемы можно здесь: " .. gemsVendorText() end
+  if wrongGem then
+    return "Этот торговец не продаёт " .. wrongGem.name .. " за Эмблема героизма. Иди к торговцу эмблемами героизма: " .. gemsVendorText()
+  end
+  if wrongExchange then
+    return "Этот торговец не обменивает " .. wrongExchange.name .. " на другие эмблемы. Иди к " .. VP.EmblemVendors.exchange
+  end
+  if shortExchange then return shortExchange .. " Обмен эмблем: " .. VP.EmblemVendors.exchange end
+  return nil
+end
+
+local function purchaseText(gem)
+  local cost = gem.cost or gem.gem.cost
+  return cost
+end
+
 -- Main decision when nothing else remains in earn mode.
 function EM.Decide(plan)
   if not EM.Enabled() or not VP.Earn.On() then return nil end
@@ -135,15 +214,17 @@ function EM.Decide(plan)
   if merchantOpen() then
     local gem = EM.GemHere(prof)
     if gem then
-      local text = "ЛКМ: купить " .. gem.gem.name .. " x1 за " .. gem.gem.cost .. " Эмблема героизма (есть " .. heroism
+      local text = "ЛКМ: купить " .. gem.gem.name .. " x1 за " .. purchaseText(gem) .. " Эмблема героизма (есть " .. heroism
         .. ", продажа ~" .. VP.Money(gem.value) .. ")"
       return { click = "emblemgem", emblem = gem, earn = true, label = text, todo = text }
     end
     local ex = EM.ExchangeHere()
     if ex and spare > 0 then
-      local text = "ЛКМ: обменять " .. ex.fromName .. " x1 на " .. ex.toName .. " x1 (можно обменять " .. ex.count .. ")"
+      local text = "ЛКМ: обменять " .. ex.fromName .. " x" .. (ex.cost or 1) .. " на " .. ex.toName .. " x1 (можно обменять " .. ex.count .. ")"
       return { click = "emblemexchange", emblem = ex, earn = true, label = text, todo = text }
     end
+    local warning = EM.VendorWarning()
+    if warning then return { click = "window", earn = true, emblemHint = true, label = warning, todo = warning } end
   end
   if heroism >= 10 then
     local best = EM.BestGem(prof)
@@ -177,6 +258,12 @@ end
 -- Secondary hint away from the emblem vendors.
 function EM.Hint(plan)
   if not EM.Enabled() or not VP.Earn.On() then return nil end
+  if merchantOpen() and plan then
+    if not EM.GemHere(plan.prof) and not (EM.Spendable() > 0 and EM.ExchangeHere()) then
+      local warning = EM.VendorWarning()
+      if warning then return { click = "window", earn = true, emblemHint = true, label = warning, todo = warning } end
+    end
+  end
   local triumph = itemCount(47241)
   local text
   if triumph > EM.Reserve() then
@@ -205,16 +292,28 @@ function EM.Perform(d)
   if not merchantOpen() then return "Открой окно торговца." end
   local e = d.emblem
   if not e then return nil end
+  if d.click ~= "emblemexchange" and d.click ~= "emblemgem" then return nil end
+  local current = VP.Inventory.ItemID(VP.Safe(GetMerchantItemLink, e.index))
+  local costId, cost = emblemCost(e.index)
   if d.click == "emblemexchange" then
-    local have = itemCount(e.from)
-    if e.from == 47241 then have = math.max(0, have - EM.Reserve()) end
-    if have <= 0 then return "Нечего обменивать: запас Эмблема триумфа " .. EM.Reserve() .. " не трогаем." end
+    local to, from = emblemIndex(e.to), costId and emblemIndex(costId)
+    if not current or current ~= e.to or not to or not from or from >= to or costId ~= e.from
+        or not cost or (e.cost and e.cost ~= cost) then
+      return "Не покупаю: стоимость или предмет у торговца изменились. Иди к " .. VP.EmblemVendors.exchange
+    end
+    local have = itemCount(costId)
+    if costId == 47241 then have = math.max(0, have - EM.Reserve()) end
+    if have < cost then return "Нечего обменивать: не хватает " .. e.fromName .. " x" .. cost .. ". Запас Эмблема триумфа " .. EM.Reserve() .. " не трогаем." end
     BuyMerchantItem(e.index, 1)
     return "Обмениваю " .. e.fromName .. " на " .. e.toName .. ". Если появится подтверждение, нажми «Да»."
   elseif d.click == "emblemgem" then
-    if itemCount(40752) < e.gem.cost then return "Не хватает Эмблема героизма." end
+    if not e.gem or not current or current ~= e.gem.id or costId ~= 40752 or not cost
+        or (e.cost and e.cost ~= cost) then
+      return EM.VendorWarning() or ("Не покупаю: этот товар не продаётся за Эмблема героизма или ассортимент изменился. Иди к торговцу эмблемами героизма: " .. gemsVendorText())
+    end
+    if itemCount(40752) < cost then return "Не хватает Эмблема героизма: нужно " .. cost .. "." end
     BuyMerchantItem(e.index, 1)
-    return "Покупаю " .. e.gem.name .. " за " .. e.gem.cost .. " Эмблема героизма."
+    return "Покупаю " .. e.gem.name .. " за " .. cost .. " Эмблема героизма."
   end
   return nil
 end

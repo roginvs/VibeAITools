@@ -857,6 +857,10 @@ function UI.CreateOptions(f)
     f.dailyLabels[qid] = lbl
   end
 
+  check("necklaceToggle", "Починка ожерелья", function()
+    if VP.Necklace then VP.Necklace.SetEnabled(not VP.Necklace.Enabled()) end
+  end, "Покупать недостающие камни (Кальцедоний) для задания «Починка ожерелья» и подсказывать, как починить ожерелье и сдать его Тимоти Джонсу (от 375).")
+
   check("cookDailyToggle", "Ежедневки кулинарии", function()
     if VP.CookDaily then VP.CookDaily.SetEnabled(not VP.CookDaily.Enabled()) end
   end, "Включить или выключить ежедневные задания кулинарии Даларана в режиме зарабатывания (Альянс, кулинария от 350). Награда: Даларанская кулинарная награда.")
@@ -1011,7 +1015,7 @@ function UI.LayoutOptions(f)
     "bagToggle", "bagNow", "bagEvictToggle", "emblemToggle", "emblemMinus", "emblemPlus", "emblemReserveLabel",
     "mailStop", "cutToggle", "prospectToggle", "enchMatsToggle",
     "ownGearToggle", "deToggle", "deBlueToggle", "deEpicToggle", "deBuyToggle", "deClear", "deConfirm", "materialsToggle",
-    "sellFirstToggle", "sellKeepToggle", "dailyToggle", "cookDailyToggle", "scrollToggle", "cookToggle",
+    "sellFirstToggle", "sellKeepToggle", "dailyToggle", "necklaceToggle", "cookDailyToggle", "scrollToggle", "cookToggle",
   }
   for _, key in ipairs(controls) do
     local w = f[key]
@@ -1202,7 +1206,8 @@ function UI.LayoutOptions(f)
     if jcLearned and (jcSkill or 0) >= (VP.JCDaily and VP.JCDaily.skill or 375) and VP.Daily then
       section("Ежедневки ювелира")
       f.dailyToggle:SetChecked(VP.Daily.Enabled())
-      checks({ f.dailyToggle })
+      if f.necklaceToggle and VP.Necklace then f.necklaceToggle:SetChecked(VP.Necklace.Enabled()) end
+      checks({ f.dailyToggle, f.necklaceToggle })
       local list = {}
       for _, qid in ipairs(VP.Daily.QuestOrder or {}) do
         if f.dailyChecks and f.dailyChecks[qid] and f.dailyLabels and f.dailyLabels[qid] then

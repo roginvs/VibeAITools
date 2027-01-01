@@ -408,9 +408,24 @@ function SR.Filter(list, noExtra)
   -- Kept marks apply in every mode.
   local final = {}
   local cookReserved = VP.CookDaily and VP.CookDaily.Reserved() or {}
+  local necklace = VP.Necklace and VP.plan and VP.Necklace.Status(VP.plan) or nil
+  local gemBudget
   for _, st in ipairs(out) do
     if SR.Kept(st.id) then logKeep(st, "отмечен «не продавать»")
     elseif cookReserved[st.id] then logKeep(st, "нужно для ежедневки кулинарии")
+    elseif necklace and (st.id == VP.Necklace.damaged or st.id == VP.Necklace.product) then
+      logKeep(st, "нужно для задания «Починка ожерелья»")
+    elseif necklace and necklace.repairs > 0 and st.id == VP.Necklace.gem then
+      if gemBudget == nil then
+        gemBudget = math.max(0, necklace.bags - necklace.repairs - necklace.other)
+      end
+      local amount = tonumber(st.sell or st.count) or 0
+      if st.slots or amount > gemBudget then
+        logKeep(st, "нужно для задания «Починка ожерелья»")
+      else
+        gemBudget = gemBudget - amount
+        final[#final + 1] = st
+      end
     else final[#final + 1] = st end
   end
   return final

@@ -1608,8 +1608,22 @@ function A.DailyDepositBlock(itemID, cost, plan, forceDaily)
   return nil
 end
 
+function A.NecklaceSaleBlock(id, amount)
+  local N = VP.Necklace
+  if not N or not VP.plan then return nil end
+  if id ~= N.gem and id ~= N.damaged and id ~= N.product then return nil end
+  local s = N.Status(VP.plan)
+  if not s then return nil end
+  if id ~= N.gem or (s.repairs > 0 and (tonumber(amount) or 0) > math.max(0, s.bags - s.repairs - s.other)) then
+    return "Не выставляю: предмет нужен для задания Починка ожерелья."
+  end
+  return nil
+end
+
 function A.PostOne(prof, st)
   if not VP.IsActive() or not A.IsOpen() then return false, "Открой аукцион" end
+  local necklaceBlock = st and A.NecklaceSaleBlock(st.id, st.sell or st.count)
+  if necklaceBlock then return false, necklaceBlock end
   if A.CheckPosting() then
     return false, "Выставляю " .. tostring(A.posting.stacks or 1) .. " лот(ов)"
   end

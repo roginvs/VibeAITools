@@ -399,6 +399,277 @@ VP.On("QUEST_TURNED_IN", function(_, questID)
   if questID and VP.JCDaily.quests[questID] then db().jcDailyDone = today() end
 end)
 
+-- VibeProf 0.12.12: repeatable "Починка ожерелья" (wowhead WotLK 13148).
+-- Using Поврежденное ожерелье starts the quest; using it again consumes Кальцедоний x1.
+do
+local N = { quest = 13148, damaged = 43299, gem = 36923, product = 43298,
+  name = "Починка ожерелья", damagedName = "Поврежденное ожерелье",
+  gemName = "Кальцедоний", productName = "Прелестное ожерелье из кальцедония" }
+VP.Necklace = N
+
+function N.Enabled() return db().jcNecklaceOn ~= false end
+function N.SetEnabled(v) db().jcNecklaceOn = v and true or false end
+function N.Visible()
+  local learned, skill = VP.Planner.GetSkill(VP.professions.jc)
+  return learned and (skill or 0) >= VP.JCDaily.skill or false
+end
+
+local function isTitle(t)
+  t = normTitle(t)
+  return t == N.name or t == "Necklace Repair"
+end
+
+local function scan()
+  if not GetNumQuestLogEntries or not GetQuestLogTitle then return nil end
+  for i = 1, (tonumber((GetNumQuestLogEntries())) or 0) do
+    local title, _, _, _, isHeader, _, isComplete = GetQuestLogTitle(i)
+    if not isHeader then
+      local id = tonumber((select(9, GetQuestLogTitle(i))))
+      local link = idFromLink(i)
+      if id == N.quest or link == N.quest
+          or ((not id or id == 0) and not link and isTitle(title)) then
+        return true, isComplete == 1 or isComplete == true
+      end
+    end
+  end
+  return nil
+end
+
+function N.ActiveQuest()
+  local active, complete = scan()
+  if active then return active, complete end
+  if type(ExpandQuestHeader) ~= "function" or type(CollapseQuestHeader) ~= "function" then return nil end
+  local collapsed, any = {}, false
+  for i = 1, (tonumber((GetNumQuestLogEntries())) or 0) do
+    local title, _, _, _, isHeader, isCollapsed = GetQuestLogTitle(i)
+    if isHeader and isCollapsed then collapsed[title or ""] = true; any = true end
+  end
+  if not any then return nil end
+  ExpandQuestHeader(0)
+  active, complete = scan()
+  for i = (tonumber((GetNumQuestLogEntries())) or 0), 1, -1 do
+    local title, _, _, _, isHeader = GetQuestLogTitle(i)
+    if isHeader and collapsed[title or ""] then CollapseQuestHeader(i) end
+  end
+  return active, complete
+end
+
+local function n(t, id) return tonumber(t and t[id]) or 0 end
+
+local function otherGems(plan)
+  if not DL.Enabled() then return 0 end
+  local qid, complete = DL.ActiveQuest()
+  if qid then
+    local q = VP.JCDaily.quests[qid]
+    if q and DL.QuestEnabled(qid) and not complete and n(plan.bags, q.product) == 0 then
+      for _, g in ipairs(q.gems) do if g == N.gem then return 1 end end
+    end
+    return 0
+  end
+  local ok, why = DL.Eligible(plan)
+  if not ok and why == "prereq" then return 1 end
+  return 0
+end
+
+function N.Status(plan)
+  plan = plan or VP.plan
+  if not plan or not N.Enabled() or not N.Visible() then return nil end
+  local bags = n(plan.bags, N.damaged)
+  local products = n(plan.bags, N.product)
+  local active, complete = N.ActiveQuest()
+  local repairs = bags
+  if active and not complete and products == 0 and bags == 0 then repairs = 1 end
+  if repairs == 0 and not (products > 0 and active) and not (active and complete) then return nil end
+  local M = VP.Mail
+  local inbox = M and M.InboxCounts and M.InboxCounts() or plan.mail
+  local transit = M and M.TransitPending and M.TransitPending() or plan.transit
+  local pending = 0
+  for _, p in ipairs(db().mailPending or {}) do
+    if p.id == N.gem then pending = pending + (tonumber(p.count) or 0) end
+  end
+  local s = { active = active, complete = complete, damaged = bags, products = products, repairs = repairs,
+    bags = n(plan.bags, N.gem), bank = n(plan.bank, N.gem), mail = n(inbox, N.gem),
+    transit = n(transit, N.gem), pending = pending, other = 0 }
+  if repairs > 0 then s.other = otherGems(plan) end
+  s.owned = s.bags + s.bank + s.mail + s.transit + s.pending
+  s.missing = repairs > 0 and math.max(0, repairs + s.other - s.owned) or 0
+  return s
+end
+
+local baseNeed = DL.Need
+function DL.Need(itemID)
+  if itemID == N.gem and VP.plan then
+    local s = N.Status(VP.plan)
+    if s and s.repairs > 0 then return s.missing end
+  end
+  return baseNeed(itemID)
+end
+
+local function shown(f) return f and f.IsShown and f:IsShown() and true or false end
+
+function N.Decide(plan)
+  local s = N.Status(plan)
+  if not s then return nil end
+  local reagents = "Реагенты: " .. N.gemName .. " x" .. s.repairs .. " (в сумках " .. s.bags .. "), "
+    .. N.damagedName .. " x" .. s.damaged
+  local function finish(dec)
+    dec.daily = true
+    dec.necklace = true
+    dec.activeDaily = true
+    dec.dailyAction = dec.label
+    dec.dailyReagents = reagents
+    dec.todo = dec.label
+    return dec
+  end
+  local prefix = "«" .. N.name .. "»: "
+  if questOpen() and not s.active and shown(QuestFrameDetailPanel) and isTitle(VP.Safe(GetTitleText)) then
+    return finish({ click = "dailyaccept", dialog = true, label = "ЛКМ: взять задание «" .. N.name .. "»" })
+  end
+
+  if s.active and (s.complete or s.products > 0) then
+    local npc = VP.Safe(UnitName, "npc")
+    local timothy = npc == "Тимоти Джонс" or npc == "Timothy Jones"
+    if questOpen() and timothy then
+      if shown(QuestFrameGreetingPanel) and GetNumActiveQuests and GetActiveTitle and SelectActiveQuest then
+        for i = 1, (tonumber((GetNumActiveQuests())) or 0) do
+          if isTitle(GetActiveTitle(i)) then
+            return finish({ click = "dailyturnin", dailyTurnIn = true, selectQuest = i, dialog = true,
+              label = "ЛКМ: выбрать «" .. N.name .. "» у Тимоти Джонса" })
+          end
+        end
+      elseif (shown(QuestFrameRewardPanel) or shown(QuestFrameProgressPanel)) and isTitle(VP.Safe(GetTitleText)) then
+        return finish({ click = "dailyturnin", dailyTurnIn = true, dialog = true,
+          label = "ЛКМ: сдать «" .. N.name .. "» у Тимоти Джонса (" .. VP.JCDaily.tokenName .. " x1)" })
+      elseif not QuestFrameRewardPanel and not QuestFrameProgressPanel and not QuestFrameGreetingPanel then
+        local title = VP.Safe(GetTitleText)
+        if not title or isTitle(title) then
+          return finish({ click = "dailyturnin", dailyTurnIn = true, dialog = true,
+            label = "ЛКМ: сдать «" .. N.name .. "» у Тимоти Джонса (" .. VP.JCDaily.tokenName .. " x1)" })
+        end
+      end
+    end
+    return finish({ click = "window", dailyTurnIn = true,
+      label = "Иди к " .. DL.PREREQ_WHERE .. ": сдай «" .. N.name .. "», предмет " .. N.productName .. " x1" })
+  end
+
+  -- Keep one bag gem for an active daily only if that daily has no other source.
+  local dailyFromBags = 0
+  if s.other > 0 and s.owned - s.bags <= 0 then dailyFromBags = s.other end
+  local usable = math.max(0, s.bags - dailyFromBags)
+
+  if s.missing > 0 and VP.Auction.IsOpen() then
+    local g = N.gem
+    local kind = VP.Auction.NextClickKind(g)
+    if kind ~= "unavailable" or usable == 0 or s.damaged == 0 then
+      if kind == "unavailable" then
+        local u = VP.Auction.UnavailableInfo(g)
+        local text = (u and u.status) or ("На аукционе нет предмета: " .. N.gemName)
+        return finish({ click = "unavailable", buy = { id = g, count = s.missing }, unavailable = u, label = text })
+      end
+      local text = "ЛКМ: найти на аукционе " .. N.gemName .. " x" .. s.missing .. " для задания «" .. N.name .. "»"
+      if kind == "buy" and VP.Auction.results and VP.Auction.results[1] then
+        text = "ЛКМ: купить " .. N.gemName .. " x" .. VP.Auction.results[1].count .. " за "
+          .. VP.Money(VP.Auction.results[1].buyout) .. " (нужно ещё " .. s.missing .. ") для задания «" .. N.name .. "»"
+      end
+      return finish({ click = kind == "buy" and "buy" or "search", buy = { id = g, count = s.missing }, label = text })
+    end
+  end
+
+  if s.damaged > 0 and (not s.active or usable > 0) then
+    local st = findSlot(N.damaged)
+    if not st then
+      return finish({ click = "window", label = prefix .. "«" .. N.damagedName .. "» в сумках занято. Подожди и нажми ЛКМ ещё раз." })
+    end
+    if not s.active then
+      return finish({ click = "dailycombine", combine = { bag = st.bag, slot = st.slot, id = N.damaged },
+        label = "ЛКМ: используй «" .. N.damagedName .. "» из сумок и возьми задание «" .. N.name .. "»" })
+    end
+    return finish({ click = "dailycombine", combine = { bag = st.bag, slot = st.slot, id = N.damaged },
+      label = "ЛКМ: используй «" .. N.damagedName .. "» из сумок (" .. N.gemName .. " x1) и сделай «" .. N.productName
+        .. "», затем сдай у " .. DL.PREREQ_WHERE })
+  end
+
+  if s.damaged == 0 then
+    if s.missing > 0 then
+      return finish({ click = "window", plannedBuy = { id = N.gem, count = s.missing },
+        label = prefix .. "иди к аукционеру: купи " .. N.gemName .. " x" .. s.missing })
+    end
+    return finish({ click = "window", label = prefix .. "возьми «" .. N.damagedName .. "» из банка или с почты в сумки" })
+  end
+
+  if s.missing > 0 then
+    return finish({ click = "window", plannedBuy = { id = N.gem, count = s.missing },
+      label = prefix .. "иди к аукционеру: купи " .. N.gemName .. " x" .. s.missing })
+  end
+  if s.mail > 0 then
+    return finish({ click = "window", dailyPlace = "mail", label = prefix .. "забери с почты " .. N.gemName .. " x" .. s.mail })
+  end
+  if s.bank > 0 then
+    return finish({ click = "window", dailyPlace = "bank", label = prefix .. "забери из банка " .. N.gemName .. " x" .. s.bank })
+  end
+  return finish({ click = "window", dailyPlace = "mail",
+    label = prefix .. "дождись письма и забери с почты " .. N.gemName .. " x" .. math.max(1, s.transit + s.pending) })
+end
+
+local baseDecide = DL.Decide
+function DL.Decide(plan)
+  local base = baseDecide(plan)
+  if not plan then return base end
+  local nd = N.Decide(plan)
+  if not nd then return base end
+  if base and base.activeDaily and not base.dailySkipped then
+    if nd.dialog then
+      nd.optionalDaily = base
+      return nd
+    end
+    -- Prefer the necklace when it can be done now and the daily only gives directions.
+    if base.click == "window" and not base.dailyTurnIn and nd.click ~= "window" then
+      nd.optionalDaily = base
+      return nd
+    end
+    base.optionalDaily = nd
+    return base
+  end
+  return nd
+end
+
+local last = {}
+local basePerform = DL.Perform
+function DL.Perform(d)
+  if d.cookDaily or not d.necklace then return basePerform(d) end
+  if VP.IsActive and not VP.IsActive() then return nil end
+  local fresh = N.Decide(VP.plan)
+  if not fresh or fresh.click ~= d.click then
+    return "Задание изменилось. Посмотри новую подсказку и нажми ЛКМ ещё раз."
+  end
+  local now = GetTime and GetTime() or 0
+  if d.click == "dailyaccept" then
+    if last.accept and now - last.accept < 1 then return "Жду принятия задания." end
+    last.accept = now
+    if AcceptQuest then AcceptQuest() end
+    return "Беру задание «" .. N.name .. "»."
+  elseif d.click == "dailyturnin" then
+    if last.turnin and now - last.turnin < 1 then return "Жду окна задания." end
+    last.turnin = now
+    if fresh.selectQuest then
+      SelectActiveQuest(fresh.selectQuest)
+      return "Открываю задание «" .. N.name .. "»."
+    end
+    if shown(QuestFrameProgressPanel) and not shown(QuestFrameRewardPanel) then
+      if CompleteQuest then CompleteQuest() end
+      return "Продолжаю сдачу «" .. N.name .. "»."
+    end
+    if GetNumQuestChoices and (GetNumQuestChoices() or 0) > 0 then return "Выбери награду в окне задания." end
+    if GetQuestReward then GetQuestReward(1)
+    elseif CompleteQuest then CompleteQuest() end
+    return "Сдаю «" .. N.name .. "»."
+  elseif d.click == "dailycombine" then
+    return "Использую «" .. N.damagedName .. "». Если появилось окно задания, нажми ЛКМ ещё раз; если идёт починка, дождись окончания."
+  end
+  return nil
+end
+end
+
 -- VibeProf 0.12.5: Dalaran cooking dailies (Alliance), earning mode.
 -- Data: Wowhead WotLK, Russian.
 do

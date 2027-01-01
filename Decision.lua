@@ -1867,6 +1867,13 @@ function VP.Refresh()
         ep.tasks.optional[1] = { kind = "extra", priority = "optional", action = text, text = text, label = text, available = true }
       end
     end
+    if ed and not ed.optionalDaily and VP.Necklace then
+      local nd = VP.Necklace.Decide(ep)
+      if nd then
+        ed.optionalDaily = nd
+        ep.tasks.optional[1] = { kind = "extra", priority = "optional", action = nd.label, text = nd.label, label = nd.label, available = true }
+      end
+    end
     ed = UI.ApplyPendingScannedPost(ed, ep)
     if VP.Auction.pendingPost and (ed.click == "post" or ed.click == "sellscan" or ed.click == "wait") then ed.ench = true end
     ed.nextActions = {}
@@ -2040,6 +2047,11 @@ function VP.Refresh()
       local od = d.optionalDaily
       local text = od.dailyAction and (od.dailyAction .. ". " .. od.dailyReagents) or od.label
       table.insert(plan.tasks.optional, 1, { kind = "extra", priority = "optional", action = text, text = text, label = text, available = true })
+    end
+    local nested = (d.necklace or (d.daily and d.activeDaily)) and d.optionalDaily and d.optionalDaily.optionalDaily
+    if nested and (nested.necklace or nested.activeDaily) and nested ~= d then
+      local text = nested.dailyAction or nested.label
+      table.insert(plan.tasks.optional, { kind = "extra", priority = "optional", action = text, text = text, label = text, available = true })
     end
     if d.optionalCookDaily then
       local od = d.optionalCookDaily

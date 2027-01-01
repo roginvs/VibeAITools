@@ -98,6 +98,8 @@ end
 function RP.PlacePending()
   local p = RP.pending
   if not p then return nil end
+  local necklaceBlock = VP.Auction and VP.Auction.NecklaceSaleBlock and VP.Auction.NecklaceSaleBlock(p.id, p.count)
+  if necklaceBlock then RP.pending = nil; return necklaceBlock end
   local found
   VP.Inventory.EachSlot(function(bag, slot, id, count, locked)
     if not found and id == p.id and (tonumber(count) or 0) == p.count and not (locked and locked ~= 0) then found = { bag = bag, slot = slot } end
