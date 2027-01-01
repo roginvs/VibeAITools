@@ -36,7 +36,7 @@ db.workMode = "earn"
 db.tab = "earn"
 db.sellAH = true
 db.sellFirst = true
-db.earnLimit = 10
+db.earnBatch = 10; db.earnMax = 10
 
 local names = {
   [ZUL_RAW] = "Око Зула",

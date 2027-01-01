@@ -56,7 +56,7 @@ end
 db.recipes = { jc = { [cut.spell] = true } }
 db.emblemOn = true
 db.sellFirst = true
-db.earnLimit = 1
+db.earnBatch = 1; db.earnMax = 1
 UI.Init()
 VP.Modes.Set("earn")
 

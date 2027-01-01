@@ -2112,6 +2112,11 @@ function VP.RefreshBody()
   if VP.Necklace and VP.Necklace.ApplyShop and not (VP.Start and VP.Start.On()) then
     d = VP.Necklace.ApplyShop(d, plan, (VP.Earn and VP.Earn.On()) and beforeDaily or nil)
   end
+  -- 0.13.7: earn mode - bought items / auction gold waiting in the mailbox come before
+  -- hints to go elsewhere. Purchases in transit are known before the mailbox is opened.
+  if VP.Earn and VP.Earn.On() and d and plan and VP.Earn.MailFirst then
+    d = VP.Earn.MailFirst(d, plan) or d
+  end
   plan.tasks = VP.Planner.Tasks(plan, d)
   if plan.tasks and plan.tasks.optional then
     if d.optionalDaily then

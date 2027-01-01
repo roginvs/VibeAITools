@@ -81,7 +81,8 @@ local defaults = {
   sellFirst = true, -- post all AH-destined surplus before buying or crafting
   auction48h = true, -- post auctions for 48h (otherwise 24h)
   workMode = "level",  -- "level" or "earn"
-  earnLimit = 10,     -- crafts per cut in earning mode
+  earnBatch = 20,     -- earn: buy and cut per batch
+  earnMax = 30,       -- earn: max stock per cut
   sellPriceMode = "fast", -- "fast" sells quickly, "high" posts at lowest - 1c
   autoBags = true,  -- move profession items into the bag holding the profession tool
   autoBagsEvict = true, -- evict unrelated items from the tool bag when full
@@ -152,9 +153,16 @@ function VP.ValidateDB(d)
     if d.workMode ~= "level" and d.workMode ~= "earn" then d.workMode = "level" end
   end)
   section("earnLimit", function()
-    local n = tonumber(d.earnLimit)
-    if not n then d.earnLimit = 10 else d.earnLimit = math.max(1, math.min((VP.Earn and VP.Earn.MAX_LIMIT) or 50, math.floor(n))) end
-    if not d.earnLimit10 then d.earnLimit10 = true; if d.earnLimit == 3 then d.earnLimit = 10 end end
+    -- 0.13.7: old earnLimit becomes the batch, except old defaults 3/10 -> 20.
+    if not d.earnSplit then
+      d.earnSplit = true
+      local old = tonumber(d.earnLimit)
+      if old and old ~= 3 and old ~= 10 then d.earnBatch = old else d.earnBatch = 20 end
+    end
+    local b = tonumber(d.earnBatch)
+    d.earnBatch = b and math.max(1, math.min(50, math.floor(b))) or 20
+    local m = tonumber(d.earnMax)
+    d.earnMax = m and math.max(1, math.min(50, math.floor(m))) or 30
   end)
   section("sellPriceMode", function()
     if d.sellPriceMode ~= "fast" and d.sellPriceMode ~= "high" then d.sellPriceMode = defaults.sellPriceMode end

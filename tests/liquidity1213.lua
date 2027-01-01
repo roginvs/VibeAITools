@@ -39,7 +39,7 @@ GetItemInfo = function(id)
   return MOCK.itemNames[id] or ("item" .. tostring(id)), nil, 4, 70, 0, "Самоцветы", "Самоцветы", 20, "", nil, 1000
 end
 db.recipes = { jc = { [DS.spell] = true, [KA.spell] = true, [CR.spell] = true } }
-db.earnLimit = 3
+db.earnBatch = 3; db.earnMax = 3
 UI.Init()
 VP.Modes.Set("earn")
 IsQuestFlaggedCompleted = function() return true end
@@ -66,7 +66,7 @@ local first = g[1]
 VP.Mail.BeginPurchase(first, { name = "x", count = 1, buyout = 1 })
 VP.InitDB().mailPending = {}
 local g2 = gemsOf(plan())
-check(g2[1] ~= first, "after buying " .. first .. " next gem differs: " .. tostring(g2[1]))
+check(g2[1] == first, "0.13.7: no rotation, most profitable gem stays first after buying " .. first .. ": " .. tostring(g2[1]))
 
 -- Own auctions: posted lots counted once.
 local owner = {}

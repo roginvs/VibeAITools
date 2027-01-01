@@ -8,8 +8,10 @@ VP.Earn = E
 
 E.MIN_PROFIT = 50000     -- 5 gold per craft
 E.MIN_MARGIN = 0.10      -- and 10% of the reagent cost
-E.DEFAULT_LIMIT = 10      -- crafts per cut
-E.MAX_LIMIT = 50          -- highest limit selectable in the options
+E.DEFAULT_LIMIT = 20      -- 0.13.7: batch per cut
+E.DEFAULT_MAX = 30        -- 0.13.7: max stock per cut
+E.MAX_LIMIT = 50          -- highest value selectable in the options
+
 E.TOP = 3                -- crafts planned at once
 
 -- Enchanting reagents (dusts, essences, shards, crystals). Names checked on ru.wowhead WotLK.
@@ -33,6 +35,18 @@ E.Enchanting = {
 
 local function db() return VP.InitDB() end
 
+function E.Batch()
+  local n = tonumber(db().earnBatch)
+  if not n or n < 1 then return E.DEFAULT_LIMIT end
+  return math.min(E.MAX_LIMIT, math.floor(n))
+end
+
+function E.MaxStock()
+  local n = tonumber(db().earnMax)
+  if not n or n < 1 then return E.DEFAULT_MAX end
+  return math.min(E.MAX_LIMIT, math.floor(n))
+end
+
 function E.StrategyOn(id)
   local s = db().earnStrategies
   return not (type(s) == "table" and s[id] == false)
@@ -44,9 +58,7 @@ function E.On()
 end
 
 function E.Limit()
-  local n = tonumber(db().earnLimit)
-  if not n or n < 1 then return E.DEFAULT_LIMIT end
-  return math.min(E.MAX_LIMIT, math.floor(n))
+  return E.Batch()
 end
 
 function E.Stats()
@@ -230,11 +242,82 @@ function E.RequestOwnAuctions(force)
 end
 
 -- Build the earning plan.
+local wallNow, liq, cutIndex, itemEvents, rawOfCut
+-- 0.13.7: adaptive per-cut maximum from liquidity stats of the last 24 hours.
+-- Sold out (>= 80% of recently posted lots sold, few left): raise by +50% per step, up to 3x base.
+-- Many lots unsold/expired: only replace what sold (active + sold recently), not above base.
+-- If several cuts sold out, every cut is raised by one step.
+E.ADAPT_HOURS = 24
+local function recent(id)
+  local r = liq()
+  local it = itemEvents(r, id)
+  local out = { posted = 0, sold = 0, expired = 0 }
+  if not it then return out end
+  local cutoff = wallNow() - E.ADAPT_HOURS * 3600
+  for _, e in ipairs(it.ev) do
+    if (tonumber(e.t) or 0) >= cutoff then
+      if e.k == "p" then out.posted = out.posted + (tonumber(e.n) or 0)
+      elseif e.k == "s" then out.sold = out.sold + (tonumber(e.n) or 0)
+      elseif e.k == "e" then out.expired = out.expired + (tonumber(e.n) or 0) end
+    end
+  end
+  return out
+end
+
+local function soldOut(id)
+  local c = recent(id)
+  if c.posted < 2 then return false end
+  local active = E.LiquidityActive(id)
+  return c.sold >= 0.8 * c.posted and active <= math.max(1, 0.2 * c.posted)
+end
+
+local soldOutCache
+local function soldOutCount()
+  local now = GetTime and GetTime() or 0
+  if soldOutCache and now - soldOutCache.at < 5 and now >= soldOutCache.at then return soldOutCache.n end
+  local n = 0
+  cutIndex()
+  for item in pairs(rawOfCut) do if soldOut(item) then n = n + 1 end end
+  soldOutCache = { at = now, n = n }
+  return n
+end
+
+function E.EffectiveMax(id)
+  local base = E.MaxStock()
+  if not E.LiquidityOn() then return base, "base" end
+  local steps = 0
+  local why = "base"
+  local so = soldOut(id)
+  local many = soldOutCount()
+  if so then steps = 1 + math.max(0, many - 1) elseif many >= 2 then steps = 1 end
+  if steps > 0 then
+    local m = math.min(3, 1 + 0.5 * steps)
+    return math.floor(base * m), "raised"
+  end
+  local c = recent(id)
+  local active = E.LiquidityActive(id)
+  if (c.posted > 0 or c.expired > 0) and (c.expired > 0 or active > c.sold) and c.sold < 0.8 * math.max(c.posted, 1) then
+    return math.min(base, active + c.sold), "slow"
+  end
+  return base, why
+end
+
+-- 0.13.7: estimated sales per day of a cut from liquidity stats (sold over the tracked days).
+-- Unknown (no posted lots recorded): modest prior of 1 per day.
+E.SALES_PRIOR = 1
+function E.SalesPerDay(id)
+  if not E.LiquidityOn() then return E.SALES_PRIOR end
+  local c = E.LiquidityCounts(id)
+  if (c.posted or 0) <= 0 and (c.sold or 0) <= 0 then return E.SALES_PRIOR end
+  local days = E.LIQ_DAYS or 14
+  return math.max(0.1, (c.sold or 0) / days)
+end
+
 function E.Plan(plan)
   local prof = plan.prof
   local bags, bank, total, mail = plan.bags or {}, plan.bank or {}, plan.owned or {}, plan.mail or {}
   local skill = plan.skill or 0
-  local limit = E.Limit()
+  local limit = E.Batch()
   local known, designs = {}, {}
   local hasJC = VP.Planner.GetSkill(VP.professions.jc) and true or false
   for _, cut in ipairs(hasJC and E.StrategyOn("cuts") and E.AllCuts() or {}) do
@@ -243,16 +326,20 @@ function E.Plan(plan)
     local row = { cut = cut, profit = profit, cost = cost, info = info, gems = have }
     if E.Knows(prof, cut.spell) then
       if profit and E.Profitable(profit, cost) and skill >= cut.req then
-        local posted = E.posted[cut.item] or 0
+        local posted = math.max(E.posted[cut.item] or 0, (E.LiquidityActive and E.LiquidityActive(cut.item)) or 0)
         local inBags = count(bags, cut.item)
-        local room = limit - posted - inBags
-        row.posted = posted
-        row.qty = math.max(0, math.min(room, limit))
-        -- 0.13.7: raw gems to buy = room minus raw already in bags, mailbox or in transit.
-        -- (row.qty stays the craft target; owned raw gems used to cancel buying entirely.)
         local rawHave = count(bags, cut.gem) + count(mail, cut.gem) + count(plan.transit, cut.gem)
+        -- 0.13.7: stock = our active auctions + cuts in bags + raw gems owned (bags/mail/transit).
+        local emax = E.EffectiveMax and E.EffectiveMax(cut.item) or E.MaxStock()
+        local stock = posted + inBags + rawHave
+        local room = math.max(0, emax - stock)
+        row.posted = posted
+        row.emax = emax
+        row.stock = stock
         row.rawHave = rawHave
-        row.buyQty = math.max(0, row.qty - rawHave)
+        -- buyQty: raw gems to buy now = min(batch, room); craft target row.qty = raw already owned + buyQty.
+        row.buyQty = math.min(limit, room)
+        row.qty = math.min(limit, rawHave + row.buyQty)
         -- Buying is limited by nothing else; owned gems limit crafts from stock.
         known[#known + 1] = row
       end
@@ -260,7 +347,11 @@ function E.Plan(plan)
       designs[#designs + 1] = row
     end
   end
+  -- 0.13.7: rank by expected profit per day = profit per gem x sales per day.
+  for _, row in ipairs(known) do row.rate = E.SalesPerDay(row.cut.item); row.dayProfit = row.profit * row.rate end
+  for _, row in ipairs(designs) do row.rate = E.SalesPerDay(row.cut.item); row.dayProfit = row.profit * row.rate end
   local function byProfit(a, b)
+    if a.dayProfit ~= b.dayProfit then return a.dayProfit > b.dayProfit end
     if a.profit ~= b.profit then return a.profit > b.profit end
     return a.cut.spell < b.cut.spell
   end
@@ -681,7 +772,7 @@ function E.TooltipLines(plan)
     for i, row in ipairs(ep.planned) do
       local src = (row.info.owned and "свой камень по цене АХ ~" or "камень ~") .. VP.Money(row.cost)
       lines[#lines + 1] = i .. ". " .. row.cut.name .. ": +" .. VP.Money(row.profit) .. ", сделать " .. row.qty
-        .. " (продажа ~" .. VP.Money(row.info.sell) .. ", " .. src .. ")" .. E.OldPriceNote()
+        .. " (продажа ~" .. VP.Money(row.info.sell) .. ", " .. src .. ")" .. (row.rate and string.format(", ~%.1f продаж/день", row.rate) or "") .. E.OldPriceNote()
     end
   end
   local sales = plan.earnSales or {}
@@ -723,6 +814,37 @@ function E.TooltipLines(plan)
   return lines
 end
 
+-- 0.13.7: in earn mode, collecting mail (bought gems, auction gold) is the main hint
+-- unless the auction house is open and still has a buy/post/sale action to do here.
+function E.MailFirst(d, plan)
+  if not d or not plan then return nil end
+  local M = VP.Mail
+  if M and M.IsOpen and M.IsOpen() then return nil end
+  local c = d.click
+  if c == "mail" or c == "wait" or c == "craft" or c == "post" or c == "sellscan" or c == "earnvendor" then return nil end
+  local ahOpen = VP.Auction.IsOpen()
+  if ahOpen and (c == "buy" or c == "search") then return nil end
+  if ahOpen and (c == "sell" or c == "repost" or c == "repostpost") then return nil end
+  if d.daily and d.activeDaily and (c == "dailyaccept" or c == "dailyturnin" or c == "dailycombine") then return nil end
+  local prof = plan.prof
+  local parts = {}
+  local ids = {}
+  for id, n in pairs(plan.mail or {}) do if (tonumber(n) or 0) > 0 then ids[#ids + 1] = id end end
+  table.sort(ids)
+  for _, id in ipairs(ids) do parts[#parts + 1] = E.ItemName(prof, id) .. " x" .. plan.mail[id] end
+  local tids = {}
+  for id, n in pairs(plan.transit or {}) do
+    if (tonumber(n) or 0) > 0 and (tonumber((plan.mail or {})[id]) or 0) == 0 then tids[#tids + 1] = id end
+  end
+  table.sort(tids)
+  for _, id in ipairs(tids) do parts[#parts + 1] = E.ItemName(prof, id) .. " x" .. plan.transit[id] .. " (покупка, ждём письмо)" end
+  local money = M and M.MoneyMail and M.MoneyMail() or 0
+  if money > 0 then parts[#parts + 1] = "деньги с аукциона " .. VP.Money(money) end
+  if #parts == 0 then return nil end
+  local text = "Иди на почту и забери: " .. table.concat(parts, ", ")
+  return { click = "window", earn = true, mailFirst = true, mailItems = #parts, label = text, todo = text }
+end
+
 -- 0.13.7: compact earn status for the launcher tooltip (reads cached plan only).
 local function joinList(parts, maxn)
   if #parts <= maxn then return table.concat(parts, ", ") end
@@ -758,6 +880,15 @@ function E.StatusLines(plan, d)
     todo[#todo + 1] = "купить " .. E.ItemName(prof, d.buy.id) .. " x" .. tostring(d.buy.count)
   end
   out[#out + 1] = "|cffffb347На аукционе:|r " .. (#todo > 0 and joinList(todo, 5) or "ничего не планируется")
+
+  local mx = {}
+  for _, row in ipairs(ep.planned or {}) do
+    local _, why = E.EffectiveMax(row.cut.item)
+    mx[#mx + 1] = row.cut.name .. " " .. tostring(row.emax or E.MaxStock())
+      .. (why == "raised" and " (продаётся, поднято)" or why == "slow" and " (плохо продаётся)" or "")
+      .. ", в наличии " .. tostring(row.stock or 0)
+  end
+  if #mx > 0 then out[#out + 1] = "|cffffb347Максимум на аукционе (партия " .. E.Batch() .. ", база " .. E.MaxStock() .. "):|r " .. joinList(mx, 3) end
 
   -- Bought this session.
   local bought = {}
@@ -1073,7 +1204,7 @@ E.LIQ_DAYS = 14
 E.LIQ_RETEST = 4         -- a cut that does not sell is tried again every 4th gem purchase
 E.EpicRaw = { 36928, 36922, 36919, 36931, 36934, 36925 }  -- Страхолит, Царский янтарь, Багровый рубин, Аметрин, Око Зула, Величественный циркон
 
-local function wallNow() return time and time() or 0 end
+wallNow = function() return time and time() or 0 end
 
 function E.LiquidityOn()
   return db().earnLiquidity ~= false
@@ -1081,7 +1212,7 @@ end
 
 function E.SetLiquidity(v) db().earnLiquidity = v and true or false end
 
-local function liq()
+liq = function()
   if type(VibeAIToolsAccountDB) ~= "table" then VibeAIToolsAccountDB = {} end
   local a = VibeAIToolsAccountDB
   if type(a.liquidity) ~= "table" then a.liquidity = {} end
@@ -1097,8 +1228,8 @@ local function liq()
 end
 E.LiquidityDB = liq
 
-local cutByItem, rawOfCut
-local function cutIndex()
+local cutByItem
+cutIndex = function()
   if cutByItem then return end
   cutByItem, rawOfCut = {}, {}
   for _, c in ipairs(E.AllCuts()) do
@@ -1112,7 +1243,7 @@ function E.IsCutItem(id)
   return rawOfCut[id] ~= nil
 end
 
-local function itemEvents(r, id, create)
+itemEvents = function(r, id, create)
   local it = r.items[id]
   if not it and create then it = { ev = {} }; r.items[id] = it end
   if it and type(it.ev) ~= "table" then it.ev = {} end
@@ -1416,21 +1547,19 @@ function E.ApplyLiquidity(known, planned, limit, plan)
     end
   end
   if #gems == 0 then return planned end
-  local order = {}
-  local seen = {}
-  for _, g in ipairs(E.EpicRaw) do
-    if byGem[g] then order[#order + 1] = g; seen[g] = true end
+  -- 0.13.7: most profitable cut first (known is sorted by profit); no rotation.
+  local order, seen = {}, {}
+  for _, row in ipairs(known) do
+    local g = row.cut.gem
+    if byGem[g] and not seen[g] then order[#order + 1] = g; seen[g] = true end
   end
-  for _, g in ipairs(gems) do if not seen[g] then order[#order + 1] = g end end
   for _, g in ipairs(order) do
     table.sort(byGem[g], function(a, b)
       if a.score ~= b.score then return a.score > b.score end
       return a.cut.spell < b.cut.spell
     end)
   end
-  -- Start after the last bought raw gem.
   local start = 1
-  for i, g in ipairs(order) do if g == r.rot.lastGem then start = i % #order + 1 end end
   local rotated = {}
   for k = 0, #order - 1 do rotated[#rotated + 1] = order[(start + k - 1) % #order + 1] end
   local buys = tonumber(r.rot.buys) or 0
@@ -1443,14 +1572,6 @@ function E.ApplyLiquidity(known, planned, limit, plan)
   local out, used = {}, {}
   local function push(row)
     if row and not used[row] and #out < E.TOP then used[row] = true; out[#out + 1] = row end
-  end
-  -- 0.13.7: finish a gem that is already partly bought (in transit / mailbox) before rotating on.
-  for _, row in ipairs(known) do
-    if (row.buyQty or 0) > 0 and row.liqState ~= "bad" then
-      local g = row.cut.gem
-      local pending = count(pmail, g) + count(ptransit, g)
-      if pending > 0 and count(pbags, g) == 0 then push(row) end
-    end
   end
   -- Owned raw gems first: cutting what is already bought does not spend gold.
   for _, row in ipairs(planned) do
@@ -1632,7 +1753,7 @@ function E.RawPlan(plan)
       end
       res.handled[id] = cut and "cut" or "sell"
       if avail > 0 and cut then
-        res.cuts[#res.cuts + 1] = { cut = best, qty = avail, profit = bestNet - (E.BuyPrice(prof, id) or rawNet or 0), cost = E.BuyPrice(prof, id) or 0,
+        res.cuts[#res.cuts + 1] = { cut = best, qty = math.min(avail, E.Batch()), profit = bestNet - (E.BuyPrice(prof, id) or rawNet or 0), cost = E.BuyPrice(prof, id) or 0,
           info = { sell = E.SellUnit(prof, best.item), net = bestNet, owned = true }, gems = avail, rawOwned = true }
       elseif avail > 0 then
         local toVendor = false

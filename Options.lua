@@ -398,17 +398,33 @@ function UI.CreateOptions(f)
   earnMinus:SetScript("OnClick", function()
     if not optionsAllowed() then return end
     local db = VP.InitDB()
-    db.earnLimit = math.max(1, VP.Earn.Limit() - 1)
+    db.earnBatch = math.max(1, VP.Earn.Batch() - 1)
     VP.Refresh()
   end)
   earnPlus:SetScript("OnClick", function()
     if not optionsAllowed() then return end
     local db = VP.InitDB()
-    db.earnLimit = math.min(VP.Earn.MAX_LIMIT, VP.Earn.Limit() + 1)
+    db.earnBatch = math.min(VP.Earn.MAX_LIMIT, VP.Earn.Batch() + 1)
     VP.Refresh()
   end)
-  tip(earnPlus, "Лимит на огранку", "Сколько камней одной огранки делать и держать на аукционе. По умолчанию " .. tostring(VP.Earn.DEFAULT_LIMIT) .. ", максимум " .. tostring(VP.Earn.MAX_LIMIT) .. ".")
-  tip(earnMinus, "Лимит на огранку", "Сколько камней одной огранки делать и держать на аукционе. По умолчанию " .. tostring(VP.Earn.DEFAULT_LIMIT) .. ", максимум " .. tostring(VP.Earn.MAX_LIMIT) .. ".")
+  tip(earnPlus, "Покупать и гранить за раз", "Сколько сырых камней одной огранки покупать и гранить за один заход. По умолчанию " .. tostring(VP.Earn.DEFAULT_LIMIT) .. ", максимум " .. tostring(VP.Earn.MAX_LIMIT) .. ".")
+  tip(earnMinus, "Покупать и гранить за раз", "Сколько сырых камней одной огранки покупать и гранить за один заход. По умолчанию " .. tostring(VP.Earn.DEFAULT_LIMIT) .. ", максимум " .. tostring(VP.Earn.MAX_LIMIT) .. ".")
+  local earnMaxMinus = UI._makeButton(box, "-", 24, BH)
+  local earnMaxPlus = UI._makeButton(box, "+", 24, BH)
+  local earnMaxLabel = label(box, "", 0, 0, 230)
+  f.earnMaxMinus, f.earnMaxPlus, f.earnMaxLabel = earnMaxMinus, earnMaxPlus, earnMaxLabel
+  earnMaxMinus:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    VP.InitDB().earnMax = math.max(1, VP.Earn.MaxStock() - 1)
+    VP.Refresh()
+  end)
+  earnMaxPlus:SetScript("OnClick", function()
+    if not optionsAllowed() then return end
+    VP.InitDB().earnMax = math.min(VP.Earn.MAX_LIMIT, VP.Earn.MaxStock() + 1)
+    VP.Refresh()
+  end)
+  tip(earnMaxPlus, "Максимум на аукционе", "Сколько всего держать одной огранки: наши лоты на аукционе + огранки в сумках + сырые камни в сумках и на почте. По умолчанию " .. tostring(VP.Earn.DEFAULT_MAX) .. ".")
+  tip(earnMaxMinus, "Максимум на аукционе", "Сколько всего держать одной огранки: наши лоты на аукционе + огранки в сумках + сырые камни в сумках и на почте. По умолчанию " .. tostring(VP.Earn.DEFAULT_MAX) .. ".")
 
   -- Режим
   f.sections[1] = { title = sectionTitle(box, "Режим"), widgets = {} }
@@ -1016,7 +1032,7 @@ function UI.LayoutOptions(f)
   UI.LayoutTabs(f)
 
   local controls = {
-    "workMode", "junkBtn", "earnMinus", "earnPlus", "earnLimitLabel",
+    "workMode", "junkBtn", "earnMinus", "earnPlus", "earnLimitLabel", "earnMaxMinus", "earnMaxPlus", "earnMaxLabel",
     "bulkLabel", "bulkMinus", "bulkEdit", "bulkPlus", "bulkMode", "bulkInfo",
     "optCap", "optEdit", "capMinus", "capPlus", "optRaise", "capInfo",
     "rebuy", "clearTransit", "bulkReauth", "sellToggle", "sellPriceMode", "sellPreview",
@@ -1251,6 +1267,7 @@ function UI.LayoutOptions(f)
   elseif view == "earn" then
     section("Огранка")
     stepper(f.earnLimitLabel, f.earnMinus, nil, f.earnPlus)
+    stepper(f.earnMaxLabel, f.earnMaxMinus, nil, f.earnMaxPlus)
     if f.liqToggle and VP.Earn and VP.Earn.LiquidityLines then
       f.liqToggle:SetChecked(VP.Earn.LiquidityOn())
       checks({ f.liqToggle })
@@ -1498,7 +1515,8 @@ function UI.RefreshSections()
     f.workMode:SetText(VP.Modes.Get().title)
   end
   if f.earnLimitLabel and VP.Earn then
-    f.earnLimitLabel:SetText("Лимит на одну огранку: " .. VP.Earn.Limit())
+    f.earnLimitLabel:SetText("Покупать и гранить за раз: " .. VP.Earn.Batch() .. " (по умолчанию " .. VP.Earn.DEFAULT_LIMIT .. ")")
+    if f.earnMaxLabel then f.earnMaxLabel:SetText("Максимум на аукционе: " .. VP.Earn.MaxStock() .. " (по умолчанию " .. VP.Earn.DEFAULT_MAX .. ")") end
   end
   if f.sellToggle then
     if f.sellToggle.SetChecked then f.sellToggle:SetChecked(VP.Sell.AHEnabled()) end

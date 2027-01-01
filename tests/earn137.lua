@@ -11,7 +11,7 @@ for _, name in ipairs({ "AuctionFrame", "MerchantFrame", "MailFrame", "TradeSkil
   _G[name]:Hide()
 end
 MOCK.skills = { { name = "Ювелирное дело", rank = 450, max = 450 } }
-MOCK.money = 20000000
+MOCK.money = 200000000
 MOCK.bags = { [0] = { slots = 20 } }
 MOCK.load()
 local gt = 100
@@ -39,7 +39,7 @@ UI.Init()
 VP.Modes.Set("earn")
 IsQuestFlaggedCompleted = function() return true end
 AuctionFrame:Show()
-db.earnLimit = 10
+db.earnBatch = 20; db.earnMax = 30
 VP.Refresh()
 local ep = E.Plan(VP.plan)
 print("limit", ep.limit, "planned", #ep.planned, "known", #ep.known)
@@ -63,15 +63,20 @@ for step = 1, 60 do
   MOCK.fire("CHAT_MSG_SYSTEM", "Вы выиграли торги по предмету |cff0070dd|Hitem:" .. d.buy.id .. ":0|h[" .. nm .. "]|h|r.")
 end
 -- First gem is filled to 10 before moving on.
-check(seq[1] == "36928x10", "first buy is Страхолит x10, got " .. tostring(seq[1]))
-check(boughtBy[36928] == 10, "Страхолит bought 10 times (one per lot), got " .. tostring(boughtBy[36928]))
-check(seq[11] and seq[11]:find("^36922x10"), "after 10 Страхолит next gem is Царский янтарь x10, got " .. tostring(seq[11]))
-local firstNecklace
-for i, s in ipairs(seq) do if s:find("ожерелье") then firstNecklace = i end end
-for id, n in pairs(boughtBy) do check(n == 10, "gem " .. id .. " bought up to limit 10, got " .. n) end
-local nb = 0
-for _ in pairs(boughtBy) do nb = nb + 1 end
-check(nb >= 3, "several gem types bought, got " .. nb)
+-- Defaults: batch 20, max 30. Buy the most profitable gem up to the batch, then up to max.
+local perGem, order = {}, {}
+for _, x in ipairs(seq) do
+  local id = x:match("^(%d+)x")
+  if id then
+    id = tonumber(id)
+    if not perGem[id] then order[#order + 1] = id end
+    perGem[id] = (perGem[id] or 0) + 1
+  end
+end
+check(#order >= 1, "bought something")
+check(perGem[order[1]] == 30, "first gem bought up to max 30 (20 + 10), got " .. tostring(perGem[order[1]]))
+check(seq[1]:find("x20$") ~= nil, "first buy asks for batch 20, got " .. tostring(seq[1]))
+for _, id in ipairs(order) do check(perGem[id] <= 30, "gem " .. id .. " not above max 30: " .. perGem[id]) end
 
 -- Tooltip status lines
 VP.Refresh()
@@ -86,10 +91,53 @@ local tt = table.concat(tip, "\n")
 check(tt:find("Ждём на почте:", 1, true), "earn launcher tooltip includes status lines")
 
 -- Limit bounds
-check(E.MAX_LIMIT == 50 and E.DEFAULT_LIMIT == 10, "limit default 10, max 50")
-db.earnLimit = 45
-check(E.Limit() == 45, "limit 45 accepted, got " .. E.Limit())
-db.earnLimit = 80
-check(E.Limit() == 50, "limit capped at 50, got " .. E.Limit())
-print("SEQ", table.concat(seq, " "))
+check(E.MAX_LIMIT == 50 and E.DEFAULT_LIMIT == 20 and E.DEFAULT_MAX == 30, "batch default 20, max default 30, cap 50")
+db.earnBatch = 45
+check(E.Batch() == 45, "batch 45 accepted, got " .. E.Batch())
+db.earnBatch = 80
+check(E.Batch() == 50, "batch capped at 50, got " .. E.Batch())
+
+-- Migration of the old single limit.
+local function migrate(old)
+  local d = VP.InitDB()
+  d.earnSplit = nil; d.earnBatch = nil; d.earnMax = nil; d.earnLimit = old
+  VP.ValidateDB(d)
+  return d.earnBatch, d.earnMax
+end
+if VP.ValidateDB then
+  local b, m = migrate(3); check(b == 20 and m == 30, "migrate old 3 -> batch 20, max 30: " .. tostring(b) .. "/" .. tostring(m))
+  b, m = migrate(10); check(b == 20, "migrate old 10 -> batch 20: " .. tostring(b))
+  b, m = migrate(7); check(b == 7, "migrate custom old 7 -> batch 7: " .. tostring(b))
+end
+
+-- Adaptive max.
+db.earnBatch = 20; db.earnMax = 30
+local EP = E.Plan(VP.plan)
+local cid = EP.known[1].cut.item
+local m0, w0 = E.EffectiveMax(cid)
+check(m0 == 30 and w0 == "base", "no stats: base max 30, got " .. m0 .. " " .. w0)
+local now = time()
+for k = 1, 10 do E.AddLiquidityEvent(cid, "p", 1, now - 3600) end
+for k = 1, 9 do E.AddLiquidityEvent(cid, "s", 1, now - 1800) end
+E.LiquidityDB().lots[cid] = 1
+local m1, w1 = E.EffectiveMax(cid)
+check(w1 == "raised" and m1 == 45, "sold out cut: max raised to 45, got " .. m1 .. " " .. w1)
+local sid = EP.known[2] and EP.known[2].cut.item
+if sid and sid ~= cid then
+  for k = 1, 10 do E.AddLiquidityEvent(sid, "p", 1, now - 3600) end
+  for k = 1, 6 do E.AddLiquidityEvent(sid, "e", 1, now - 1800) end
+  E.LiquidityDB().lots[sid] = 4
+  local m2, w2 = E.EffectiveMax(sid)
+  check(w2 == "slow" and m2 <= 30, "unsold cut: max only replaces sold, got " .. m2 .. " " .. w2)
+end
+
+do
+  local nm = GetItemInfo(36917)
+  VP.Mail.BeginPurchase(36917, { name = nm, count = 1, buyout = 1 })
+  MOCK.fire("CHAT_MSG_SYSTEM", "Вы выиграли торги по предмету |cff0070dd|Hitem:36917:0|h[" .. nm .. "]|h|r.")
+  AuctionFrame:Hide()
+  VP.Refresh()
+  check(VP.decision and VP.decision.mailFirst, "away from AH with a purchase in transit: main hint is the mailbox, got " .. tostring(VP.decision and VP.decision.label))
+end
+
 if fails == 0 then print("OK earn137 " .. checks) end
