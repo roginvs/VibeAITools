@@ -779,10 +779,31 @@ function S.AllAHStacks(plan)
   if VP.Earn and jcProf then
     for _, st in ipairs(VP.Earn.CutStacks(jcProf)) do add(st) end
     local enchNeed = (plan and plan.enchMode and (plan.need or {})) or nil
+    local levelEnch = VP.Enchant and VP.Enchant.RouteReserve and not (VP.Earn and VP.Earn.On and VP.Earn.On())
+      and VP.Planner.GetSkill and VP.professions.ench and VP.Planner.GetSkill(VP.professions.ench)
+    local enchPlan = levelEnch and ((plan and plan.enchMode) and plan or VP.Enchant.Build()) or nil
+    local enchBags = {}
     for _, st in ipairs(VP.Earn.EnchantingStacks()) do
       -- 0.10.10: do not offer enchanting mats that this jewelcrafting route still needs.
       local jcNeeds = S.JCRouteNeeds(st.id, jcPlan)
-      if not jcNeeds and not (enchNeed and (tonumber(enchNeed[st.id]) or 0) > 0) then
+      local reserveOK = true
+      if enchPlan then
+        -- 0.13.24: keep everything the remaining enchanting route still needs.
+        if enchBags[st.id] == nil then
+          local total = 0
+          for bag = 0, (NUM_BAG_SLOTS or 4) do
+            for slot = 1, tonumber((VP.Safe(GetContainerNumSlots, bag))) or 0 do
+              local l = VP.Safe(GetContainerItemLink, bag, slot)
+              local iid = type(l) == "string" and tonumber((l:match("item:(%d+)"))) or nil
+              if iid == st.id then total = total + (tonumber(select(2, VP.Safe(GetContainerItemInfo, bag, slot))) or 1) end
+            end
+          end
+          enchBags[st.id] = VP.Enchant.SellableAmount(enchPlan, st.id, total)
+        end
+        reserveOK = enchBags[st.id] >= st.count
+        if reserveOK then enchBags[st.id] = enchBags[st.id] - st.count end
+      end
+      if not jcNeeds and reserveOK and not (enchNeed and (tonumber(enchNeed[st.id]) or 0) > 0) then
         local v = sellPrice(st.id)
         local floor = VP.Auction and VP.Auction.SellFloor and VP.Auction.SellFloor(st.id, v, st.count) or 0
         local ref = VP.Earn.Reference(jcProf, st.id)

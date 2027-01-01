@@ -2558,3 +2558,60 @@ function SE.Decide(plan)
   local text = "Иди к аукционеру: купить " .. mname .. " x" .. m.count .. " для " .. sname .. " (прибыль ~" .. VP.Money(best.profit) .. ")"
   return { click = "window", earn = true, plannedBuy = { id = m.id, count = m.count }, label = text, todo = text }
 end
+
+
+-- 0.13.24: total remaining need of every material from the current skill to the route end.
+-- Later steps count even if their formula is not learned yet or a rod/trainer boundary is ahead.
+function EN.RouteReserve(plan)
+  local prof = EN.Prof()
+  local out = {}
+  if not prof or not plan or plan.state ~= "level" then return out end
+  local skill = tonumber(plan.skill) or 0
+  local rodHave = rodTierOwned(plan)
+  for _, st in ipairs(prof.steps or {}) do
+    if st.to > skill and st.kind ~= "shatter" then
+      local spell = st.spell
+      if st.alt and not EN.Knows(spell) and EN.Knows(st.alt) then spell = st.alt end
+      local r = prof.recipes[spell]
+      if r then
+        local rod = isRodStep(prof, st)
+        local c
+        if rod then
+          c = ((st.rod or 0) > 0 and rodHave >= (st.rod or 0)) and 0 or 1
+          for i, rd in ipairs(prof.rods or {}) do
+            if rd.spell == spell and rodHave >= i then c = 0 end
+          end
+        else
+          c = craftsToReach(r, math.max(skill, st.from), st.to)
+        end
+        if c > 0 then
+          for _, rg in ipairs(r.reagents or {}) do out[rg[1]] = (out[rg[1]] or 0) + rg[2] * c end
+          if usesScrolls(st, spell) then
+            local req = st.req or 0
+            if req ~= 35 and req ~= 60 then req = 0 end
+            local vt = prof.vellum and prof.vellum[st.slot or "armor"]
+            local v = vt and vt[req]
+            if v then out[v] = (out[v] or 0) + c end
+          end
+        end
+      end
+    end
+  end
+  -- Currently chosen fallback or orange alternative.
+  if (plan.orangeAlt or plan.formulaFallback) and plan.recipe then
+    local c = math.max(1, tonumber(plan.crafts) or 1)
+    for _, rg in ipairs(plan.recipe.reagents or {}) do out[rg[1]] = (out[rg[1]] or 0) + rg[2] * c end
+  end
+  return out
+end
+
+-- Sellable amount of a material in leveling mode: bags above the reserve not covered by bank/mail/transit.
+-- Dust, essences and shards are never sold while any remaining step needs them.
+function EN.SellableAmount(plan, id, bags)
+  local reserve = EN.RouteReserve(plan)
+  local need = tonumber(reserve[id]) or 0
+  if need <= 0 then return bags end
+  if VP.Earn and VP.Earn.Enchanting and VP.Earn.Enchanting[id] then return 0 end
+  local elsewhere = n(plan.bank, id) + n(plan.mail, id) + n(plan.transit, id)
+  return math.max(0, bags - math.max(0, need - elsewhere))
+end
