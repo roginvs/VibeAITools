@@ -625,6 +625,8 @@ function E.TooltipLines(plan)
       lines[#lines + 1] = i .. ". " .. dname .. " - " .. designWhere(c) .. skillNote .. ", прибыль ~" .. VP.Money(row.profit) .. " за шт."
     end
   end
+  local dh = E.DesignHint and E.DesignHint(plan)
+  if dh then lines[#lines + 1] = "|cffffb347" .. dh .. "|r" end
   local st = E.Stats()
   lines[#lines + 1] = "В этом режиме: потрачено " .. VP.MoneyFull(st.spent or 0) .. ", получено " .. VP.MoneyFull(st.earned or 0)
   local net = (st.earned or 0) - (st.spent or 0)
@@ -1477,6 +1479,60 @@ function E.RawPlan(plan)
     end
   end
   return res
+end
+
+-- VibeProf 0.12.15: raw epic gem in bags (or planned to buy) but no known cut for it:
+-- suggest buying a cut design. All epic cut designs (skill 450) are sold by
+-- Тимоти Джонс (Даларан) and Инессера (Шаттрат) for 4 Даларанских знака ювелира
+-- (ru.wowhead wotlk, sold-by lists).
+local DESIGN_GEMS = { 36928, 36922, 36919, 36931, 36934, 36925 }
+function E.DesignHint(plan)
+  if not plan or not E.On() then return nil end
+  local jc = VP.professions.jc
+  if not jc then return nil end
+  local hasJC, skill = VP.Planner.GetSkill(jc)
+  if not hasJC or not E.StrategyOn("cuts") then return nil end
+  local index = rawGems()
+  local bags = VP.Inventory.BagCounts()
+  local ep = plan.earn
+  local hints = {}
+  for _, gid in ipairs(DESIGN_GEMS) do
+    local cuts = index[gid] or {}
+    local knows, present = false, count(bags, gid) > 0
+    for _, c in ipairs(cuts) do if E.Knows(jc, c.spell) then knows = true end end
+    if not present and ep then
+      for _, row in ipairs(ep.planned or {}) do if row.cut.gem == gid then present = true end end
+    end
+    if not knows and present and #cuts > 0 then
+      local rawNet = weightedSale(jc, gid)
+      local best, bestNet
+      for _, c in ipairs(cuts) do
+        if c.design and c.source == "token" then
+          local net = weightedSale(jc, c.item)
+          if net and (not bestNet or net > bestNet) then best, bestNet = c, net end
+        end
+      end
+      if not best then
+        for _, c in ipairs(cuts) do if c.design and c.source == "token" then best = c; break end end
+      end
+      if best then
+        local dn = VP.Safe(GetItemInfo, best.design)
+        if type(dn) ~= "string" or dn == "" then dn = "Эскиз: " .. best.name:lower() end
+        local t = "Можно купить «" .. dn .. "» за " .. tostring(best.tokens or 4) .. " "
+          .. VP.Plural(best.tokens or 4, "Даларанский знак ювелира", "Даларанских знака ювелира", "Даларанских знаков ювелира")
+          .. " у Тимоти Джонса (Даларан) или Инессеры (Шаттрат)"
+        if bestNet and rawNet then
+          local diff = bestNet - rawNet
+          if diff > 0 then t = t .. ": огранка " .. best.name .. " даст ~" .. VP.Money(diff) .. " больше за шт., чем сырой " .. E.ItemName(jc, gid)
+          else t = t .. ": сейчас огранка " .. best.name .. " не дороже сырого " .. E.ItemName(jc, gid) end
+        end
+        if (tonumber(skill) or 0) < (best.req or 0) then t = t .. " (нужен навык " .. best.req .. ")" end
+        hints[#hints + 1] = t
+      end
+    end
+  end
+  if #hints == 0 then return nil end
+  return table.concat(hints, ". ")
 end
 
 function E.RawCutDecision(plan)

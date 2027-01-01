@@ -1984,6 +1984,14 @@ function VP.Refresh()
       local pd = VP.Prospect.Decide(plan)
       if pd then d = pd end
     end
+    -- 0.12.15: hint to buy a cut design for a raw epic gem without a known cut.
+    if d and VP.Earn.DesignHint then
+      local hint = VP.Earn.DesignHint(plan)
+      if hint then
+        d.designHint = hint
+        d.label = tostring(d.label or "") .. ". " .. hint
+      end
+    end
     if VP.Repost and d and d.click ~= "post" and d.click ~= "sellscan" and d.click ~= "buy" and d.click ~= "search" then
       local rd = VP.Repost.Decide(plan)
       if rd and (d.done or rd.click == "repostpost") then d = rd end
