@@ -250,7 +250,7 @@ end
 function UI.HasAction(d)
   local c = d and d.click
   return c == "search" or c == "buy" or c == "craft" or c == "learn" or c == "sell" or c == "mail"
-    or c == "bscraft" or c == "bslearn" or c == "bsvendor"
+    or VP.Actions.HasAction(d)
     or (d and d.openJC) or c == "estimate" or c == "design"
 end
 
@@ -291,9 +291,9 @@ function UI.UpdateSecure(d, plan)
       return
     end
   end
-  -- Enchanting: targeted spells via a secure macro, applied to a bag or inventory slot.
-  if d and (d.click == "enchde" or d.click == "enchenchant" or d.click == "enchown") and VP.IsActive() and VP.Enchant then
-    local macro, tBag, tSlot = VP.Enchant.Macro(d)
+  -- Макросы действий регистрируются в модуле фичи.
+  if d and VP.IsActive() then
+    local macro, tBag, tSlot = VP.Actions.Macro(d, plan)
     if macro then
       btn:SetAttribute("item1", nil)
       btn:SetAttribute("spell1", nil)
@@ -305,7 +305,7 @@ function UI.UpdateSecure(d, plan)
       btn.secureOpen = false
       btn.secureDesign = nil
       -- Arm REPLACE_ENCHANT auto-confirm before the click: the macro runs before PostClick.
-      if VP.Enchant.ArmReplace then VP.Enchant.ArmReplace(d) end
+      VP.Actions.Arm(d)
       local sig = macro .. "|" .. tostring(tBag) .. "|" .. tostring(tSlot)
       if VP.Debug and btn.loggedMacro ~= sig then
         btn.loggedMacro = sig
@@ -315,7 +315,7 @@ function UI.UpdateSecure(d, plan)
       return
     end
   end
-  if VP.Enchant and VP.Enchant.ArmReplace then VP.Enchant.ArmReplace(nil) end
+  VP.Actions.Arm(nil)
   if btn.secureMacro then
     btn:SetAttribute("macrotext1", nil)
     btn:SetAttribute("target-bag1", nil)

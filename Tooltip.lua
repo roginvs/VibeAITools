@@ -755,9 +755,9 @@ function T.BuildStable(d, plan, width, measure)
   local instruction = UI.Instruction(d, plan)
   local ench = plan and plan.enchMode and VP.Enchant
   local enchAction = ench and d and type(d.click) == "string" and d.click:sub(1, 4) == "ench"
-  local bs = plan and plan.bsMode and VP.Blacksmith
-  local bsAction = bs and d and type(d.click) == "string" and d.click:sub(1, 2) == "bs"
-  local color = plan and (UI.HasAction(d) or enchAction or bsAction) and VP.IsActive() and GREEN or YELLOW
+  local mode = VP.Modes.ForDecision(d)
+  local customLines = mode and mode.tooltipLines
+  local color = plan and (UI.HasAction(d) or enchAction) and VP.IsActive() and GREEN or YELLOW
   -- Keep the main task and the optional tasks on separate lines.
   local parts = {}
   for line in tostring(instruction):gmatch("[^\n]+") do parts[#parts + 1] = line end
@@ -873,8 +873,8 @@ function T.BuildStable(d, plan, width, measure)
 
   -- 4. Materials for the current step
   begin("materials")
-  if bs then
-    for _, text in ipairs(bs.TooltipLines(plan)) do
+  if customLines then
+    for _, text in ipairs(customLines(plan, d)) do
       for _, line in ipairs(T.Wrap(text, math.huge, width, measure)) do lines[#lines + 1] = line end
     end
     return lines

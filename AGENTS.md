@@ -1,70 +1,47 @@
-# AGENTS.md — VibeAITools
+# VibeAITools — инструкции агенту
 
-Аддон WoW 3.3.5a (Interface 30300, ruRU), Lua 5.1. Один аддон: VibeProf и VibeExport объединены. Экспорт для ИИ — файлы `Export_*.lua`, режим «Начало» — `Start.lua`, таланты — `Talents.lua`. Файлы в корне. Карта: [ARCHITECTURE.md](ARCHITECTURE.md). Отвечай пользователю по-русски.
+WoW 3.3.5a, Interface 30300, ruRU, Lua 5.1. Отвечай по-русски. Рабочая ветка — **main**; `vibeprof` удалена как дубль.
 
-Не читай большие файлы целиком: ищи `grep -n 'function UI.Decide'` и читай только нужную функцию.
+## Сначала найти место, затем читать
 
-## Что менять, чтобы изменить X
-
-| X | Файлы |
-|---|---|
-| Маршрут ювелирки | `Data_JC.lua`, `Planner.Build` |
-| Маршрут наложения чар | `Data_Enchant.lua`, `Enchant.lua` (`EN.Build`, `EN.Decide`, `EN.Perform`) |
-| Выбор действия ЛКМ (ювелирка) | `Decision.lua` (`VP.Refresh`, `UI.Decide`), `Planner.Tasks` |
-| Выполнение клика | `Actions.lua` (`UI.Perform`, `performAction`, `UI.BusyStatus`) |
-| Тексты подсказки | `Text.lua` (`UI.Instruction`, `UI.TaskView`), `Tooltip.lua` |
-| Кнопка, защищённые макросы, главное окно | `UI.lua` (`UI.UpdateSecure`) |
-| Окно ПКМ, вкладки, настройки | `Options.lua`, `Modes.lua` |
-| Покупка, потолок цены | `Auction.lua` (`A.Reference`, `A.Cap`, `A.RemainingNeed`), `Mail.lua` |
-| Продажа | `Sell.lua`, `Auction.lua` (`A.ChooseSellUnit`, `A.PostOne`) |
-| Зарабатывание | `Earn.lua`, `Data_Earn.lua`, стратегии `E.RegisterStrategy` |
-| Почта, покупки в пути | `Mail.lua` |
-| Сохранённые данные | `Core.lua` (`defaults`, `VP.ValidateDB`), `Store.lua` (spent/bulk по профессиям) |
-| Сумки, место | `Space.lua`, `Inventory.lua` |
-| Цены Аукционатора | `Prices.lua` |
-| Между персонажами | `Account.lua` |
-
-## Правила
-
-- Все тексты по-русски; названия предметов в именительном падеже с количеством: «Мифриловый слиток x79». Каждое состояние говорит, что сделать и где.
-- Никаких новых слеш-команд: всё в окне по ПКМ.
-- ЛКМ — лучшее действие в текущем месте; ПКМ — окно. Повторные клики не дублируют действие. Когда всё сделано — «Хватит».
-- Ничего в бою и в подземельях/рейдах (`VP.IsActive()`).
-- Покупки только по клику, потолок цены — единственный лимит, одно подтверждение на предмет. Покупки в пути только после «Вы выиграли торги».
-- Новый файл — в `VibeAITools.toc` после зависимостей и в `MOCK.load` в `tests/mock.lua`. После нового файла нужен полный перезапуск игры.
-- Данные игры (ID, названия) сверяй с ru.wowhead.com/wotlk.
-
-## Баги в игре: сначала лог
-
-При любом баге в игре сначала запусти `tools/vplog.py` и читай полный лог SavedVariables только если сводки недостаточно.
+Не открывай большие файлы целиком. Получи короткую карту и нужную функцию:
 
 ```bash
-python3 tools/vplog.py --chars              # персонажи по времени изменения SV, новые сверху
-python3 tools/vplog.py Булкодевка           # сводка последней сессии персонажа
-python3 tools/vplog.py Булкодевка --since 22:00
-python3 tools/vplog.py Булкодевка --last 10  # последние 10 минут до последней записи
-python3 tools/vplog.py /path/VibeAITools.lua   # копия SV
+python3 tools/vpcontext.py --task 'новая профессия'
+python3 tools/vpcontext.py --task 'покупки'
+python3 tools/vpcontext.py --symbol C.Build --lines 60
 ```
 
-Сводка: ошибки Lua (первое появление и число), клики и ответ аддона, запросы аукциона, перемещения сумок; подряд идущие повторы свёрнуты в «xN», не больше ~60 строк. SV пишется при выходе из игры или /reload.
+[ARCHITECTURE.md](ARCHITECTURE.md) — краткая карта. [docs/EXTENDING.md](docs/EXTENDING.md) — контракт расширения и шаблон. Для обычной фичи достаточно этих инструкций, карты задачи и целевой функции; не перечитывай историю README и весь аддон.
 
-## Тесты
+## Как расширять
+
+- **Профессия:** `Data_<Name>.lua` + небольшой модуль, `VP.RouteMode.New(key)` и регистрации. Образец — `Blacksmith.lua` (26 строк). Не добавляй проверки нового ID в общие обработчики.
+- **Особый режим:** `VP.Modes.Register` + `VP.Modes.Attach(build/decide/...)`. Общий конвейер — `ModeRuntime.lua`; чары сохраняют собственный алгоритм.
+- **Действие:** `VP.Actions.Register(id, {perform, macro?, mode?})` в модуле фичи. ЛКМ и secure-кнопка подключаются автоматически.
+- **Настройки:** `VP.RegisterSettings(owner, defaults)` + `mode.options` для чекбоксов. Не расширяй Core.lua и Options.lua отдельной веткой профессии.
+- **Маршрут:** `Data_JC.lua`, `Data_Enchant.lua`, `Data_Blacksmith.lua`; обычные шаги — `Planner.lua`, нестандартные чары — `Enchant.lua`.
+- **Покупка:** `Shopping.lua:S.AhBuy`, `Auction.lua:A.RemainingNeed/A.Buy/A.Cap`; почта — `Mail.lua`; расходы — `Spend.lua` и `Store.lua`.
+- **Продажа:** `Sell.lua`, `SellRules.lua`; сумки — `Space.lua`; подсказки — `Text.lua`, `Tooltip.lua` и tooltip модуля; интерфейс — `UI.lua`.
+- **Заработок:** `Earn.lua`, `Data_Earn.lua`, `E.RegisterStrategy`. Экспорт — `Export_*.lua`; начало/таланты — `Start.lua`, `Talents.lua`; координаты — `NPCMap.lua`.
+- Новый игровой файл добавляй в `.toc` после зависимостей. Mock читает `.toc` автоматически: второго списка нет. После нового файла нужен полный перезапуск клиента.
+
+## Правила поведения
+
+Все тексты по-русски. Названия предметов в именительном падеже с количеством: «Мифриловый слиток x79». Состояние говорит, что сделать и где. ЛКМ — лучшее действие здесь; ПКМ — настройки. Повторный клик не дублирует действие. Когда всё закончено — «Хватит». Новых слеш-команд нет; вкл/выкл — чекбоксом.
+
+Соблюдай `VP.IsActive()` и ограничения режима. Кузнечное и стандартные маршрутные режимы ничего не выполняют в бою, группе, рейде и подземелье. Покупки только по клику, потолок цены — единственный лимит, одно подтверждение на предмет. Transit — только после «Вы выиграли торги». Инструменты не продавать и не перемещать. Не добавляй тяжёлую работу в OnUpdate. Новые игровые ID, русские имена и координаты проверяй по ru.wowhead.com/wotlk, AzerothCore или установленному Questie; источник записывай рядом с данными.
+
+## Баги, проверки, Git
+
+При баге в игре сначала сводка, полный SavedVariables — только если её недостаточно:
 
 ```bash
-bash tests/all.sh   # luac всех файлов, сверка MOCK.load с .toc, все тесты, код выхода честный
+python3 tools/vplog.py --chars
+python3 tools/vplog.py Булкодевка --last 10
+bash tests/all.sh
 ```
 
-## Установка
+Логи через `VP.Debug`. Тесты должны проверять поведение и использовать `tests/mock.lua`; образец подключения новой профессии — `tests/review_runtime.lua`.
 
-Скопировать в `/media/vasilii/externalssd/WorldOfWarcraft/Interface/AddOns/VibeAITools/` только файлы из `.toc` и сам `.toc`, удалить устаревшие, сверить md5. Git: `git pull --rebase origin vibeprof`, `git push origin vibeprof`, без force.
-
-## 0.10.0
-
-| X | Файлы |
-|---|---|
-| Просеивание | `Prospect.lua`, данные `Data_Extra.lua` (`VP.ProspectOres`) |
-| Ежедневки ювелира | `Daily.lua`, `Data_Extra.lua` (`VP.JCDaily`) |
-| Эмблемы | `Emblem.lua`, `Data_Extra.lua` (`VP.Emblems`, `VP.EmblemGems`) |
-| Перевыставление перебитых лотов | `Repost.lua` |
-| Сводка дня | `Summary.lua` |
-| Подключение к решению | `Decision.lua` (конец `VP.Refresh`) |
+Перед работой и перед пушем: `git pull --rebase origin main`; пуш: `git push origin main`, без force. Не теряй незакоммиченные правки. Рабочая папка уже является папкой установленного аддона; при отдельной установке копируй только `.toc` и перечисленные файлы, сверяй md5.

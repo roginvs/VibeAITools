@@ -13,17 +13,19 @@ local function wall() return time and time() or 0 end
 
 local function currentProf()
   local d = VP.InitDB()
-  if d.tab == "bs" then return VP.professions.bs end
-  return VP.professions[d.prof] or VP.professions.jc
+  return VP.Modes and VP.Modes.Profession() or VP.professions[d.prof] or VP.professions.jc
 end
 
-local function stepKey()
-  local plan = VP.plan
-  if plan and plan.current and plan.current.step and type(plan.current.step.id) == "string" then
-    return plan.current.step.id
+function SP.StepKey(plan)
+  plan = plan or VP.plan
+  local step = plan and ((plan.current and plan.current.step) or plan.step)
+  if step then
+    if type(step.id) == "string" then return step.id end
+    if plan.prof and step.from and step.to then return plan.prof.key .. "_" .. step.from .. "_" .. step.to end
   end
   return "other"
 end
+local stepKey = SP.StepKey
 
 function SP.DB()
   local d = VP.InitDB()
@@ -47,10 +49,11 @@ local function addStep(s, key, field, amount)
   e[field] = (tonumber(e[field]) or 0) + amount
 end
 
-function SP.Add(field, amount, key)
+function SP.Add(field, amount, key, profKey)
   amount = math.floor(tonumber(amount) or 0)
   if amount <= 0 then return end
-  local s = SP.DB()
+  local s = profKey and VP.Store and VP.Store.Spent(profKey) or SP.DB()
+  s.steps = s.steps or {}
   s[field] = s[field] + amount
   addStep(s, key or stepKey(), field, amount)
   VP.RequestUpdate()
@@ -59,8 +62,9 @@ end
 -- Confirmed auction purchase (called from the mail confirmation).
 -- Profession a bought item belongs to: enchanting if it is an enchanting item, else jewelcrafting.
 function SP.ProfForItem(id)
-  local bs = VP.professions.bs
-  if VP.InitDB().tab == "bs" and bs and id and (bs.items[id] or bs.vendorReagents[id] or id == bs.tool) then return "bs" end
+  local mode = VP.Modes.Get()
+  local active = mode.leveling and VP.professions[mode.prof]
+  if active and id and VP.Mail.IsPlanItem(active, id) then return active.key end
   local ench = VP.professions and VP.professions.ench
   if id and ench then
     if ench.items and ench.items[id] then return "ench" end
@@ -123,6 +127,7 @@ function SP.BeforeLearn(index)
     money = VP.Safe(GetMoney),
     at = wall(),
     step = stepKey(),
+    prof = VP.Store and VP.Store.ProfKey(),
   }
 end
 
@@ -131,9 +136,10 @@ local function trainerOpen()
 end
 
 local function confirmTraining(amount, key)
+  local prof = SP.trainPending and SP.trainPending.prof
   SP.trainPending = nil
   SP.trainerMoney = VP.Safe(GetMoney)
-  SP.Add("training", amount, key)
+  SP.Add("training", amount, key, prof)
 end
 
 function SP.OnMoney(money)

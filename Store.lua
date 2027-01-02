@@ -17,11 +17,12 @@ ST.OWNERS = {
   Earn = { "earnLimit", "earnStats", "earnStrategies" },
   Auction = { "ahPosted" },
   Enchant = { "enchBought", "enchJunk", "enchDEConfirmed", "enchDEOff", "enchBuyGreensOff", "enchDEBlueOff", "enchDEEpicOff" },
-  BS = { "bsVendorOn", "bsDesignAHOn", "bsSocketsOn" },
   Daily = { "jcDailyDone", "jcDailyReminded", "jcDailyOn", "jcDailyQuests", "cookDailyOn", "cookDailyQuests", "cookDailyDone", "jcNecklaceOn" },
   Debug = { "debug", "lastError" },
   Account = { "VibeAIToolsAccountDB.enchNeeds" },
 }
+
+for owner, fields in pairs(VP.settingOwners or {}) do ST.OWNERS[owner] = fields end
 
 function ST.ProfKey()
   local db = VibeAIToolsDB

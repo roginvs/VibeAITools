@@ -1040,31 +1040,12 @@ function A.RemainingNeed(prof, itemID)
     local want = VP.Necklace.ShopNeed(itemID)
     if want and want > 0 then return want end
   end
-  if prof.key == "bs" and VP.Blacksmith and VP.Blacksmith.On() then
-    local p = VP.Blacksmith.Build()
-    local want = tonumber(p.buyNow[itemID]) or 0
-    local part = p.part
-    if part and part.recipe.design == itemID and not VP.Blacksmith.Knows(part.spell) then
-      want = math.max(0, 1 - (tonumber(p.owned[itemID]) or 0))
-    end
+  local mode = VP.Modes.Get()
+  if mode.prof == prof.key and mode.remainingNeed then
+    local want = mode.remainingNeed(itemID)
     if VP.Mail.Expire then VP.Mail.Expire() end
     for _, pending in ipairs(VP.InitDB().mailPending or {}) do
       if pending.id == itemID then want = want - (tonumber(pending.count) or 0) end
-    end
-    return math.max(0, want)
-  end
-  if VP.Enchant and VP.Enchant.On() and VP.plan and VP.plan.enchMode then
-    local p = VP.plan
-    local function c(t) return tonumber(t and t[itemID]) or 0 end
-    local want = c(p.need)
-    -- Rods and formulas bought as single items are listed in buyNow.
-    if want <= 0 then want = c(p.buyNow) end
-    local db = VP.InitDB()
-    if VP.Mail and VP.Mail.Expire then VP.Mail.Expire() end
-    for _, pending in ipairs(db.mailPending or {}) do
-      if pending.id == itemID then
-        want = want - (tonumber(pending.count) or 0)
-      end
     end
     return math.max(0, want)
   end

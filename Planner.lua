@@ -309,7 +309,8 @@ end
 
 -- If the normal choice needs a design the player does not own, use a known recipe instead.
 function P.ChooseOption(prof, step, skill, owned)
-  if prof.key == "bs" and VP.Blacksmith then return VP.Blacksmith.ChooseOption(prof, step, skill, owned) end
+  local mode = VP.Modes.ForProfession(prof.key)
+  if mode and mode.chooseOption then return mode.chooseOption(prof, step, skill, owned) end
   local chosen, idx, reason = chooseByCost(prof, step, skill, owned)
   if not chosen or type(step.options) ~= "table" or reason == "manual" or #step.options < 2 then
     return chosen, idx, reason
@@ -378,17 +379,11 @@ local function s0(step, horizon)
 end
 
 -- Simulate the remaining route. Returns a plan table.
--- horizon: optional skill to stop the simulation at (bulk buying).
-function P.Build(profKey, horizon)
-  local key = profKey or VP.InitDB().prof or "jc"
-  if key == "ench" and VP.Enchant and VP.Enchant.Build then
-    return VP.Enchant.Build()
-  end
-  local prof = VP.professions[key]
-  local plan = { prof = prof, steps = {}, buyNow = {}, buyTotal = {}, notes = {} }
-  local learned, skill, maxRank = P.GetSkill(prof)
-  plan.learned, plan.skill, plan.maxRank = learned, skill, maxRank
-  local bags, bank, owned, mail = P.GetInventory()
+-- Только инвентарь: без построения чужого маршрута. Один снимок на Refresh.
+function P.InventoryPlan()
+  if VP.refreshing and VP.refreshInventory then return VP.refreshInventory end
+  local plan = {}
+  local bags, bank, owned = P.GetInventory()
   plan.bags, plan.bank, plan.owned = bags, bank, owned
   plan.mail = {}
   plan.mailTotal = 0
@@ -410,6 +405,23 @@ function P.Build(profKey, horizon)
   end
   local db = VP.InitDB()
   plan.bankCachedAt = db.bank and db.bank.updatedAt or nil
+
+  if VP.refreshing then VP.refreshInventory = plan end
+  return plan
+end
+
+-- horizon: optional skill to stop the simulation at (bulk buying).
+function P.Build(profKey, horizon)
+  local key = profKey or VP.Modes.Profession().key
+  local mode = VP.Modes.ForProfession(key)
+  if mode and mode.routeBuilder then return mode.routeBuilder(horizon) end
+  local prof = VP.professions[key]
+  local plan = { prof = prof, steps = {}, buyNow = {}, buyTotal = {}, notes = {} }
+  local learned, skill, maxRank = P.GetSkill(prof)
+  plan.learned, plan.skill, plan.maxRank = learned, skill, maxRank
+  local inventory = P.InventoryPlan()
+  for field, value in pairs(inventory) do plan[field] = value end
+  local bags, bank, owned = plan.bags, plan.bank, plan.owned
 
   if not learned then
     plan.state = "learn"

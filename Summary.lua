@@ -11,7 +11,7 @@ local function today() return date and date("%Y-%m-%d") or "" end
 local function snapshot()
   local d = db()
   local s = { spent = {}, skill = {} }
-  for _, key in ipairs({ "jc", "ench", "bs" }) do
+  for _, key in ipairs(VP.profOrder) do
     local sp = VP.Store and VP.Store.Spent(key) or { purchases = 0, training = 0, sales = 0 }
     s.spent[key] = (tonumber(sp.purchases) or 0) + (tonumber(sp.training) or 0)
     s.sales = (s.sales or 0) + (tonumber(sp.sales) or 0)
@@ -27,7 +27,7 @@ end
 
 local function diff(base, now)
   local r = { spent = 0, earned = 0, skill = {} }
-  for _, key in ipairs({ "jc", "ench", "bs" }) do
+  for _, key in ipairs(VP.profOrder) do
     r.spent = r.spent + math.max(0, (now.spent[key] or 0) - (base.spent[key] or 0))
     r.skill[key] = math.max(0, (now.skill[key] or 0) - (base.skill[key] or 0))
   end
@@ -61,11 +61,15 @@ end
 
 function SU.Line(r, title)
   if not r then return title .. ": данных нет" end
+  local skills = {}
+  local labels = { jc = "ювелирка", ench = "наложение чар", bs = "кузнечное дело" }
+  for _, key in ipairs(VP.profOrder) do
+    local prof = VP.professions[key]
+    skills[#skills + 1] = (labels[key] or prof.summaryName or prof.name) .. " +" .. tostring(r.skill and r.skill[key] or 0)
+  end
   return title .. ": потрачено " .. money(r.spent) .. ", получено " .. money(r.earned)
     .. ", итог " .. ((r.net or 0) < 0 and "-" or "+") .. money(r.net)
-    .. ", навык: ювелирка +" .. tostring(r.skill and r.skill.jc or 0)
-    .. ", наложение чар +" .. tostring(r.skill and r.skill.ench or 0)
-    .. ", кузнечное дело +" .. tostring(r.skill and r.skill.bs or 0)
+    .. ", навык: " .. table.concat(skills, ", ")
 end
 
 function SU.Lines()

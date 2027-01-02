@@ -59,9 +59,7 @@ end
 
 local function currentProf()
   local d = VP.InitDB()
-  local m = VP.Modes and VP.Modes.Get and VP.Modes.Get() or nil
-  if m and m.prof and VP.professions[m.prof] then return VP.professions[m.prof] end
-  return VP.professions[d.prof] or VP.professions.jc
+  return VP.Modes and VP.Modes.Profession() or VP.professions[d.prof] or VP.professions.jc
 end
 
 local function meta(d, id)
@@ -233,7 +231,7 @@ function M.BeginPurchase(id, lot)
   local p = {
     id = id, name = lot.name, count = lot.count, buyout = lot.buyout,
     money = VP.Safe(GetMoney), at = wall(), t = clock(),
-    step = VP.plan and VP.plan.current and VP.plan.current.step and VP.plan.current.step.id,
+    step = VP.Spend and VP.Spend.StepKey(VP.plan),
     prof = VP.Spend and VP.Spend.ProfForItem and VP.Spend.ProfForItem(id) or nil,
     earn = (VP.Earn and VP.Earn.On and VP.Earn.On()) or nil,
   }

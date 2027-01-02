@@ -137,7 +137,7 @@ local function yes(v) return v ~= nil and v ~= false and v ~= 0 end
 
 local function profession()
   local db = VP.InitDB()
-  return VP.professions[db.prof or "jc"] or VP.professions.jc
+  return VP.Modes.Profession()
 end
 
 function B.Enabled()
@@ -457,15 +457,19 @@ end
 local function nextMove(state, prof, items)
   local jc = VP.professions and VP.professions.jc or prof
   local ench = VP.professions and VP.professions.ench
-  local bs = VP.professions and VP.professions.bs
   local jcTool = jc and jc.tool
-  local bsTool = bs and bs.tool
-  local jcBag, enchBag, bsBag, keyRod
+  local toolOwners, toolBags, extra = {}, {}, {}
+  for _, key in ipairs(VP.profOrder) do
+    local registered = VP.professions[key]
+    if registered.tool then toolOwners[registered.tool] = registered end
+  end
+  local jcBag, enchBag, keyRod
   local best = 0
   for _, bag in ipairs(state.order) do
     for _, s in ipairs(state.bags[bag]) do
       if not jcBag and jcTool and s.id == jcTool then jcBag = bag end
-      if not bsBag and bsTool and s.id == bsTool then bsBag = bag end
+      local owner = s.id and toolOwners[s.id]
+      if owner and not toolBags[owner.key] then toolBags[owner.key] = bag end
       local rank = s.id and ROD_RANK[s.id] or 0
       if rank > best then best, keyRod, enchBag = rank, s.id, bag end
     end
@@ -479,15 +483,19 @@ local function nextMove(state, prof, items)
     end
   end
   local function isKey(id)
-    return id ~= nil and (id == keyRod or (jcTool ~= nil and id == jcTool) or (bsTool ~= nil and id == bsTool))
+    return id ~= nil and (id == keyRod or toolOwners[id] ~= nil)
   end
-  if not jcBag and not enchBag and not bsBag then return nil, { reason = "no kit" } end
+  for _, key in ipairs(VP.profOrder) do
+    if key ~= "jc" and key ~= "ench" and toolBags[key] then
+      extra[#extra + 1] = { prof = VP.professions[key], bag = toolBags[key] }
+    end
+  end
+  if not jcBag and not enchBag and #extra == 0 then return nil, { reason = "no kit" } end
 
   local jcSet = jcBag and (prof == jc and items or B.Items(jc)) or nil
   local enchSet = enchBag and B.EnchItems() or nil
-  local bsSet = bsBag and B.Items(bs) or nil
 
-  if bsBag then
+  if #extra > 0 then
     local targets = {}
     local function group(bag, pr, key, set, enchanted)
       if not bag then return end
@@ -497,7 +505,7 @@ local function nextMove(state, prof, items)
     end
     group(jcBag, jc, "jc", jcSet)
     group(enchBag, ench, "ench", enchSet, true)
-    group(bsBag, bs, "bs", bsSet)
+    for _, entry in ipairs(extra) do group(entry.bag, entry.prof, entry.prof.key, B.Items(entry.prof)) end
     local function matches(g, slot)
       for _, set in ipairs(g.sets) do
         if set.enchanted and isSlotEnch(slot, set.items) or (not set.enchanted and set.items[slot.id]) then return true end
@@ -640,7 +648,7 @@ local function blocked()
     if yes(inside) then return "instance" end
   end
   if VP.IsActive and not VP.IsActive() then return "inactive" end
-  if VP.Blacksmith and VP.Blacksmith.On() and not VP.Blacksmith.CanAct() then return "group" end
+  if not VP.Modes.Allowed() then return "group" end
   if not PickupContainerItem then return "api" end
   if cursorBusy() then return "cursor" end
   local M, A = VP.Mail, VP.Auction

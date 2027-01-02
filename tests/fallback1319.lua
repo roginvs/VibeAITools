@@ -100,18 +100,15 @@ EN.Formulas.recordAH(11039, false)
 p = EN.Build()
 local prof = EN.Prof()
 check(p.spell == 14807, "unavailable AH uses fallback")
-local base = VP.Planner.Build
+local oldBank = db.bank
+local oldInbox = VP.Mail.InboxCounts
 for _, place in ipairs({ "bank", "mail" }) do
-  VP.Planner.Build = function(...)
-    local b = base(...)
-    b[place] = b[place] or {}
-    b[place][11039] = 1
-    return b
-  end
+  db.bank = place == "bank" and { updatedAt = now, items = { [11039] = 1 } } or nil
+  VP.Mail.InboxCounts = function() return place == "mail" and { [11039] = 1 } or {} end
   p = EN.Build()
   check(p.spell == 13419, "formula in " .. place .. " keeps original step, got " .. tostring(p.spell))
 end
-VP.Planner.Build = base
+db.bank, VP.Mail.InboxCounts = oldBank, oldInbox
 
 -- Vendor has stock again: buy the formula.
 stock[1].available = 1

@@ -22,7 +22,7 @@ end
 -- Find recipe index in the open trade skill window. Returns index, colour, numAvailable
 local function findVisible(spell)
   local d = VP.InitDB()
-  local prof = VP.professions[d.prof] or VP.professions.jc
+  local prof = VP.Modes and VP.Modes.Profession() or VP.professions[d.prof] or VP.professions.jc
   local n = VP.Safe(GetNumTradeSkills) or 0
   for i = 1, n do
     local name, skillType, numAvailable = VP.Safe(GetTradeSkillInfo, i)

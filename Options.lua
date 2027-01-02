@@ -886,15 +886,12 @@ function UI.CreateOptions(f)
     d.sellFirst = not VP.Sell.SellFirst()
   end, "При открытом аукционе сначала продавать все излишки (остатки прокачки, материалы чар, огранённые камни и свитки), а потом покупать для профессии. Выключи, чтобы сначала покупать.")
 
-  check("bsVendorOn", "Покупать реагенты у торговца", function(d)
-    d.bsVendorOn = not d.bsVendorOn
-  end, "Для кузнечного дела покупать плавни, уголь, краску и молот у указанного торговца.")
-  check("bsDesignAHOn", "Чертежи: искать на аукционе", function(d)
-    d.bsDesignAHOn = not d.bsDesignAHOn
-  end, "Если рецепт кузнечного дела даёт только чертёж — сначала искать его на аукционе, потом у торговца. Если чертёж распродан, использовать запасной рецепт.")
-  check("bsSocketsOn", "Предлагать гнёзда кузнеца", function(d)
-    d.bsSocketsOn = not d.bsSocketsOn
-  end, "После навыка 400 предлагать поставить гнёзда кузнеца (наручи/перчатки) на предметы из сетов Outfitter Протовар и Фури.")
+  for _, mode in ipairs(VP.Modes.list) do
+    for _, option in ipairs(mode.options or {}) do
+      local key = option.key
+      check(key, option.label, function(d) d[key] = not d[key] end, option.tip)
+    end
+  end
 
   check("npcMapToggle", "Точка на карте для NPC", function(d)
     d.npcMapPin = d.npcMapPin == false
@@ -1115,9 +1112,11 @@ function UI.LayoutOptions(f)
     "bagToggle", "bagNow", "bagEvictToggle", "emblemToggle", "emblemMinus", "emblemPlus", "emblemReserveLabel",
     "mailStop", "cutToggle", "prospectToggle", "enchMatsToggle",
     "ownGearToggle", "deToggle", "deBlueToggle", "deEpicToggle", "deBuyToggle", "deClear", "deConfirm", "materialsToggle",
-    "bsVendorOn", "bsDesignAHOn", "bsSocketsOn",
     "sellFirstToggle", "auction48hToggle", "npcMapToggle", "sellKeepToggle", "dailyToggle", "necklaceToggle", "liqToggle", "cookDailyToggle", "scrollToggle", "cookToggle",
   }
+  for _, mode in ipairs(VP.Modes.list) do
+    for _, option in ipairs(mode.options or {}) do controls[#controls + 1] = option.key end
+  end
   for _, key in ipairs(controls) do
     local w = f[key]
     if w then
@@ -1268,7 +1267,8 @@ function UI.LayoutOptions(f)
     y = y + 24
   end
 
-  if view == "jc" or view == "ench" or view == "bs" then
+  local viewMode = VP.Modes.Get(view)
+  if viewMode and viewMode.leveling then
     local prof = VP.Modes.Get(view).prof
     prof = VP.professions[prof]
     local _, skill = VP.Planner.GetSkill(prof)
@@ -1436,15 +1436,13 @@ function UI.LayoutOptions(f)
     local marked = 0
     for _ in pairs(db.enchJunk or {}) do marked = marked + 1 end
     extra("|cffaaaaaaПомечено видов вещей: " .. marked .. ". Надетые вещи и вещи с камнями или чарами не распыляются.|r")
-  elseif view == "bs" then
+  elseif viewMode and viewMode.options then
     section("Прокачка")
-    f.bsVendorOn:SetChecked(db.bsVendorOn ~= false)
-    f.bsDesignAHOn:SetChecked(db.bsDesignAHOn ~= false)
-    f.bsSocketsOn:SetChecked(db.bsSocketsOn ~= false)
-    checks({ f.bsVendorOn })
-    checks({ f.bsDesignAHOn })
-    checks({ f.bsSocketsOn })
-    extra("|cffaaaaaaПосле навыка 400: гнёзда кузнеца (наручи/перчатки) для сетов Outfitter 'Протовар' и 'Фури'.|r")
+    for _, option in ipairs(viewMode.options) do
+      f[option.key]:SetChecked(db[option.key] == true)
+      checks({ f[option.key] })
+    end
+    if viewMode.optionsHint then extra("|cffaaaaaa" .. viewMode.optionsHint .. "|r") end
   elseif view == "general" then
     section("Покупки")
     stepper(f.optCap, f.capMinus, f.optEdit, f.capPlus, nil, f.optRaise)

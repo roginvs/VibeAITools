@@ -125,9 +125,20 @@ function MOCK.tick(dt)
   local f = VibeAIToolsUpdateFrame
   if f._shown and f._scripts.OnUpdate then f._scripts.OnUpdate(f, dt or 1) end
 end
+-- Единственный список загрузки — игровой .toc; новый модуль не дублируется в mock.
+function MOCK.addonFiles()
+  local files = {}
+  for line in io.lines("VibeAITools.toc") do
+    local file = line:match("^%s*([^#%s].-%.lua)%s*$")
+    if file then files[#files + 1] = file end
+  end
+  return files
+end
 function MOCK.load()
-  for _, file in ipairs({ "Core.lua", "Store.lua", "Prices.lua", "Inventory.lua", "Trade.lua", "Debug.lua", "Data_JC.lua", "Data_Earn.lua", "Data_Enchant.lua", "Data_Blacksmith.lua", "Data_Extra.lua", "Modes.lua", "Enchant.lua", "Blacksmith.lua", "Account.lua", "Mail.lua", "Planner.lua", "Auction.lua", "Craft.lua", "Earn.lua", "Recipes.lua", "Sell.lua", "SellRules.lua", "Spend.lua", "Space.lua", "Decision.lua", "Text.lua", "Actions.lua", "UI.lua", "Options.lua", "Tooltip.lua", "Prospect.lua", "Daily.lua", "Emblem.lua", "Repost.lua", "Summary.lua", "Export_Core.lua", "Export_BankCache.lua", "Export_RecipeCache.lua", "Export_Collectors.lua", "Export_Formatter.lua", "Export_FileExport.lua", "Export_UI.lua", "Talents.lua", "NPCMap.lua", "Start.lua" }) do
+  MOCK.loadedFiles = {}
+  for _, file in ipairs(MOCK.addonFiles()) do
     assert(loadfile(file))()
+    MOCK.loadedFiles[#MOCK.loadedFiles + 1] = file
   end
   MOCK.fire("ADDON_LOADED", "VibeAITools")
   MOCK.fire("PLAYER_LOGIN")

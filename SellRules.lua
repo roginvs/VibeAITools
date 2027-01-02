@@ -28,30 +28,24 @@ function SR.SetKeep(id, on)
 end
 
 -- Crafted by this character ---------------------------------------------------
-local producers
+local producers, producersGeneration
 local function buildProducers()
   producers = {}
+  producersGeneration = VP.profGeneration
   local function add(id, prof, spell)
     if not id or not spell then return end
     producers[id] = producers[id] or {}
     table.insert(producers[id], { prof = prof, spell = spell })
   end
-  local jc = VP.professions and VP.professions.jc
-  for spell, r in pairs(jc and jc.recipes or {}) do
-    if type(r) == "table" then add(r.item, "jc", spell) end
+  for key, prof in pairs(VP.professions) do
+    for spell, recipe in pairs(prof.recipes or {}) do
+      if type(recipe) == "table" then add(recipe.item, key, spell) end
+    end
+    for _, rod in ipairs(prof.rods or {}) do add(rod.item, key, rod.spell) end
   end
   for _, c in ipairs(VP.EarnCuts or {}) do add(c.item, "jc", c.spell) end
   if VP.Earn and VP.Earn.AllCuts then
     for _, c in ipairs(VP.Earn.AllCuts()) do add(c.item, "jc", c.spell) end
-  end
-  local ench = VP.professions and VP.professions.ench
-  for _, rod in ipairs(ench and ench.rods or {}) do add(rod.item, "ench", rod.spell) end
-  for spell, r in pairs(ench and ench.recipes or {}) do
-    if type(r) == "table" then add(r.item, "ench", spell) end
-  end
-  local bs = VP.professions and VP.professions.bs
-  for spell, r in pairs(bs and bs.recipes or {}) do
-    if type(r) == "table" then add(r.item, "bs", spell) end
   end
 end
 
@@ -84,7 +78,7 @@ end
 
 -- true / false if the item is a jewelcrafting or enchanting product; nil if it is not one.
 function SR.CraftableProduct(id)
-  if not producers then buildProducers() end
+  if not producers or producersGeneration ~= VP.profGeneration then buildProducers() end
   local list = producers[id]
   if not list then return nil end
   local unknown = false

@@ -61,6 +61,7 @@ end
 function VP.RegisterProfession(data)
   VP.professions[data.key] = data
   table.insert(VP.profOrder, data.key)
+  VP.profGeneration = (VP.profGeneration or 0) + 1
 end
 
 local defaults = {
@@ -86,9 +87,6 @@ local defaults = {
   sellPriceMode = "fast", -- "fast" sells quickly, "high" posts at lowest - 1c
   autoBags = true,  -- move profession items into the bag holding the profession tool
   autoBagsEvict = true, -- evict unrelated items from the tool bag when full
-  bsVendorOn = true,       -- BS mode: buy vendor reagents
-  bsDesignAHOn = true,     -- BS mode: buy designs at AH
-  bsSocketsOn = true,      -- BS mode: suggest blacksmith sockets
 }
 
 VP.SCHEMA = 2
@@ -98,6 +96,21 @@ local function copyDefaults(v)
   local r = {}
   for k, x in pairs(v) do r[k] = copyDefaults(x) end
   return r
+end
+
+VP.settingOwners = {}
+function VP.RegisterSettings(owner, values)
+  assert(type(owner) == "string" and type(values) == "table", "settings owner/table required")
+  local fields = {}
+  for key, value in pairs(values) do
+    assert(defaults[key] == nil, "duplicate setting: " .. key)
+    defaults[key] = copyDefaults(value)
+    fields[#fields + 1] = key
+  end
+  table.sort(fields)
+  VP.settingOwners[owner] = fields
+  VP.dbValidated = nil
+  if VP.Store then VP.Store.OWNERS[owner] = fields end
 end
 
 local function validID(id)
@@ -183,11 +196,6 @@ function VP.ValidateDB(d)
       local value = tonumber(d.shoppingSteps)
       d.shoppingSteps = value and value == value and math.max(0, math.min(1000, math.floor(value))) or nil
     end
-  end)
-  section("bsToggles", function()
-    if type(d.bsVendorOn) ~= "boolean" then d.bsVendorOn = defaults.bsVendorOn end
-    if type(d.bsDesignAHOn) ~= "boolean" then d.bsDesignAHOn = defaults.bsDesignAHOn end
-    if type(d.bsSocketsOn) ~= "boolean" then d.bsSocketsOn = defaults.bsSocketsOn end
   end)
   section("capPercent", function()
     local n = tonumber(d.capPercent)
@@ -345,6 +353,11 @@ function VP.ValidateDB(d)
     if d.lastErrorAt ~= nil and type(d.lastErrorAt) ~= "number" then d.lastErrorAt = nil end
     if d.lastErrorStack ~= nil and type(d.lastErrorStack) ~= "string" then d.lastErrorStack = nil end
   end)
+  for _, fields in pairs(VP.settingOwners) do
+    for _, key in ipairs(fields) do
+      if type(d[key]) ~= type(defaults[key]) then d[key] = copyDefaults(defaults[key]) end
+    end
+  end
   d.schema = VP.SCHEMA
   return fixed
 end

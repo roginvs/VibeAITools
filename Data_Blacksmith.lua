@@ -8,6 +8,7 @@ local BS = {
   key = "bs", name = "Кузнечное дело", target = 450,
   skillNames = { ["Кузнечное дело"] = true, ["Blacksmithing"] = true },
   trainerText = "к Аларду Шмиду (Даларан, 45.3 27.7)", trainerShort = "учитель кузнечного дела",
+  craftPlace = "У наковальни",
   tool = 5956, openSpell = 2018, windowText = "кузнечное дело", protectedItems = { [5956] = true },
   ranks = {
     { name = "Ученик", req = 0, max = 75 }, { name = "Подмастерье", req = 50, max = 150 },

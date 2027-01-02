@@ -178,9 +178,8 @@ end
 S.TotalInBags = totalInBags
 
 function S.FreshPlan(plan)
-  if plan and (plan.enchMode or (plan.prof and plan.prof.key == "ench")) and VP.Enchant and VP.Enchant.Build then
-    return VP.Enchant.Build()
-  end
+  local mode = plan and plan.prof and VP.Modes.ForProfession(plan.prof.key)
+  if mode and mode.build then return mode.build() end
   if plan and plan.prof and plan.prof.key and VP.Planner and VP.Planner.Build then
     return VP.Planner.Build(plan.prof.key)
   end
@@ -767,7 +766,8 @@ function S.AllAHStacks(plan)
     out[#out + 1] = st
   end
 
-  if plan and plan.bsMode then
+  local mode = plan and plan.prof and VP.Modes.ForProfession(plan.prof.key)
+  if mode and mode.surplus then
     local ah = S.Surplus(plan)
     for _, st in ipairs(ah) do add(st) end
   end
@@ -877,6 +877,10 @@ end
 function S.Protected(prof)
   local prot = {}
   for id in pairs(NEVER) do prot[id] = true end
+  for _, registered in pairs(VP.professions) do
+    if registered.tool then prot[registered.tool] = true end
+    for id in pairs(registered.protectedItems or {}) do prot[id] = true end
+  end
   if prof and prof.protectedItems then for id in pairs(prof.protectedItems) do prot[id] = true end end
   for _, r in pairs(prof.recipes) do
     if r.design then prot[r.design] = true end
