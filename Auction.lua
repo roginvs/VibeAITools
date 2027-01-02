@@ -1066,7 +1066,7 @@ function A.RemainingNeed(prof, itemID)
     if (plan.skill or 0) < bulk.target then
       local shopping = false
       for _, n in pairs(bulk.buy) do if n > 0 then shopping = true end end
-      if shopping then remaining = tonumber(bulk.buy[itemID]) or 0 end
+      if shopping then remaining = tonumber((bulk.stepBuy or bulk.buy)[itemID]) or 0 end
     end
   end
   -- Rare fallback shown by the UI: the current recipe's design is missing.

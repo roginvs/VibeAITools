@@ -242,14 +242,17 @@ function EN.ApplyShoppingSteps(plan)
   if not target or plan.state ~= "level" or not plan.step then return end
   local prof, skill = plan.prof, plan.skill
   local gross, vellumGross, segment, order, seen = {}, {}, {}, {}, {}
+  local stageGross = {}
   local function add(id, count, vellum)
     local t = vellum and vellumGross or gross
     t[id] = (t[id] or 0) + count
+    stageGross[id] = (stageGross[id] or 0) + count
     if not seen[id] then seen[id] = true; order[#order + 1] = id end
   end
   local first = true
   for _, step in ipairs(prof.steps) do
     if step.to > skill and step.from < target then
+      stageGross = {}
       local spell = first and plan.spell or step.spell
       if not first and step.alt and not EN.Knows(spell) and EN.Knows(step.alt) then spell = step.alt end
       -- preferOrange can construct a scroll recipe outside prof.recipes.
@@ -272,18 +275,22 @@ function EN.ApplyShoppingSteps(plan)
       end
       for _, rg in ipairs(recipe.reagents) do add(rg[1], rg[2] * count) end
       if usesScrolls(activeStep, spell) then local v = vellumFor(activeStep); if v then add(v, count, true) end end
-      segment[#segment + 1] = { step = activeStep, spell = spell, recipe = recipe, crafts = count, from = from, to = to }
+      segment[#segment + 1] = { step = activeStep, spell = spell, recipe = recipe, crafts = count,
+        from = from, to = to, gross = stageGross }
       first = false
     end
   end
-  local need = {}
+  local need, stock = {}, {}
   for _, id in ipairs(order) do
-    local missing = (gross[id] or 0) + (vellumGross[id] or 0) - countOwned(plan, id)
+    stock[id] = countOwned(plan, id)
+    local missing = (gross[id] or 0) + (vellumGross[id] or 0) - stock[id]
     if missing > 0 then need[id] = missing end
   end
   plan.gross, plan.vellumGross = gross, vellumGross
   plan.segment, plan.segmentTo = segment, target
   plan.need, plan.needFull, plan.needOrder = need, need, order
+  plan.shoppingStages = segment
+  plan.shopNeed = VP.Shopping.StepNeeds(segment, "gross", need, stock)
   plan.goldCapped = nil
   plan.shoppingTarget = target
 end
@@ -942,7 +949,7 @@ function EN.MarkJunk()
 end
 
 local function firstMissing(plan)
-  local need = plan.need or {}
+  local need = plan.shopNeed or plan.need or {}
   local list = {}
   if type(plan.needOrder) == "table" and #plan.needOrder > 0 then
     local seen = {}
@@ -1911,8 +1918,9 @@ do
     local mailOpen = M and M.IsOpen and M.IsOpen()
     if mailOpen then return nil end
     local missing
+    local shopNeed = plan.shopNeed or plan.need or {}
     for _, id in ipairs(plan.needOrder or {}) do
-      if n(plan.need, id) > 0 and not (A and A.IsUnavailable and A.IsUnavailable(id)) then missing = missing or id end
+      if n(shopNeed, id) > 0 and not (A and A.IsUnavailable and A.IsUnavailable(id)) then missing = missing or id end
     end
     local incoming = false
     for id in pairs(plan.scrollBatchItems or {}) do
@@ -1923,10 +1931,10 @@ do
     -- Collect all purchased ingredients together before starting to craft.
     if not ah and incoming and not inBagsNow then
       if missing then
-        local d = EN.AhBuy(plan, missing, plan.need[missing], "для " .. plan.recipe.name)
+        local d = EN.AhBuy(plan, missing, shopNeed[missing], "для " .. plan.recipe.name)
         -- Force the auction-house instruction even if this particular item is partly in mail.
-        local text = "Главное: иди к аукционеру и открой аукцион. Я докуплю " .. EN.Name(missing) .. " x" .. plan.need[missing] .. " для всей партии"
-        return { click = "window", ench = true, plannedBuy = { id = missing, count = plan.need[missing] }, label = text, todo = text }
+        local text = "Главное: иди к аукционеру и открой аукцион. Я докуплю " .. EN.Name(missing) .. " x" .. shopNeed[missing] .. " для ближайшего шага"
+        return { click = "window", ench = true, plannedBuy = { id = missing, count = shopNeed[missing] }, label = text, todo = text }
       end
       return nil
     end
@@ -2902,6 +2910,12 @@ end
 function EN.RemainingNeed(id)
   local p = VP.plan
   if not p or not p.enchMode then return 0 end
+  if p.shoppingStages and (p.gross[id] or p.vellumGross[id]) then
+    -- Purchases may be confirmed before the next UI refresh; use fresh stock.
+    local stock = VP.Planner.InventoryPlan().owned
+    local stage = VP.Shopping.StepNeeds(p.shoppingStages, "gross", p.need, stock)
+    return n(stage, id)
+  end
   local need = n(p.need, id)
   return need > 0 and need or n(p.buyNow, id)
 end

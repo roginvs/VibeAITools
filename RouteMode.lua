@@ -77,6 +77,8 @@ function C.Build()
   end
   -- Чертежи учатся последовательно, при переходе к соответствующему рецепту.
   for _, r in pairs(p.recipes) do plan.buyNow[r.design or 0] = nil end
+  plan.shopNeed = VP.Shopping.StepNeeds(plan.steps, "gross", plan.buyNow, plan.owned)
+  plan.vendorStage = VP.Shopping.StepNeeds(plan.steps, "gross", plan.vendorNeed, plan.owned)
   plan.shoppingTarget = selected or to
   return plan
 end
@@ -170,12 +172,12 @@ function C.Decide(plan)
   local rd = recipeDecision(plan, part.spell)
   if rd then return rd end
   -- На аукционе заканчиваем закупку на весь выбранный отрезок перед почтой.
-  local id = first(plan.buyNow)
-  if VP.Auction.IsOpen() and id then return ah(plan, id, plan.buyNow[id]) end
-  local vid = first(plan.vendorNeed)
-  if VP.Sell.IsOpen() and vid then return vendor(plan, vid, plan.vendorNeed[vid], prof().vendorReagents[vid]) end
-  if id then return ah(plan, id, plan.buyNow[id]) end
-  if vid then return vendor(plan, vid, plan.vendorNeed[vid], prof().vendorReagents[vid]) end
+  local id = first(plan.shopNeed)
+  if VP.Auction.IsOpen() and id then return ah(plan, id, plan.shopNeed[id]) end
+  local vid = first(plan.vendorStage)
+  if VP.Sell.IsOpen() and vid then return vendor(plan, vid, plan.vendorStage[vid], prof().vendorReagents[vid]) end
+  if id then return ah(plan, id, plan.shopNeed[id]) end
+  if vid then return vendor(plan, vid, plan.vendorStage[vid], prof().vendorReagents[vid]) end
   -- Не начинаем крафт из кэша банка/почты: материалы нужны именно в сумках.
   for _, rg in ipairs(part.recipe.reagents) do
     if n(plan.bags, rg[1]) < rg[2] then
@@ -271,7 +273,7 @@ function C.TooltipLines(plan) return plan.routeTooltip or {} end
 
 function C.RemainingNeed(id)
   local plan = C.Build()
-  local need = n(plan.buyNow, id)
+  local need = n(plan.shopNeed, id)
   local part = plan.part
   if part and part.recipe.design == id and not C.Knows(part.spell) then return math.max(0, 1 - n(plan.owned, id)) end
   return need

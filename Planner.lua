@@ -663,7 +663,8 @@ function P.BulkPlan(plan)
   for id, n in pairs(bp.buyTotal or {}) do
     if n > 0 then list[id] = n end
   end
-  return { target = target, buy = list, gross = bp.grossTotal or {}, plan = bp }
+  return { target = target, buy = list, stepBuy = VP.Shopping.StepNeeds(bp.steps, "buy", list),
+    gross = bp.grossTotal or {}, plan = bp }
 end
 
 -- Structured candidate tasks: required tasks block progress, optional ones only help.
@@ -743,7 +744,7 @@ function P.Tasks(plan, d)
   local function buyItems()
     local out = {}
     if UI and UI.BulkShopping and UI.BulkShopping(plan) then
-      for id, c in pairs(plan.bulk.buy or {}) do if c > 0 then out[id] = c end end
+      for id, c in pairs(plan.bulk.stepBuy or plan.bulk.buy or {}) do if c > 0 then out[id] = c end end
     else
       for id, c in pairs(plan.buyNow or {}) do if c > 0 then out[id] = c end end
     end

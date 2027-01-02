@@ -4,6 +4,24 @@ local S = {}
 VP.Shopping = S
 local function n(t, id) return tonumber(t and t[id]) or 0 end
 
+-- Only the earliest incomplete step may spend money. Shared reagents are bought
+-- again for later steps after every ingredient of the earlier step is covered.
+-- field="buy" accepts already-net planner rows; gross rows also need stock.
+function S.StepNeeds(steps, field, remaining, stock)
+  if not steps then return remaining or {} end
+  local cumulative = {}
+  for index, step in ipairs(steps) do
+    local missing = {}
+    for id, count in pairs(step[field] or {}) do
+      cumulative[id] = n(cumulative, id) + count
+      local need = math.min(n(remaining, id), math.max(0, cumulative[id] - n(stock, id)))
+      if need > 0 then missing[id] = need end
+    end
+    if next(missing) then return missing, index end
+  end
+  return {}
+end
+
 local function decide(plan, id, count, why)
   local name = VP.Planner.ItemName(plan.prof, id)
   plan.buyNow[id] = count

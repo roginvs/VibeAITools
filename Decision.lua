@@ -29,7 +29,7 @@ function UI.BulkNext(plan)
   local A = VP.Auction
   local ahOpen = A and A.IsOpen and A.IsOpen()
   local best
-  for id, n in pairs(plan.bulk.buy) do
+  for id, n in pairs(plan.bulk.stepBuy or plan.bulk.buy) do
     if n > 0 then
       local unavail = (ahOpen and A.IsUnavailable and A.IsUnavailable(id)) and 1 or 0
       local rank = (current[id] or 0) > 0 and 0 or 1
