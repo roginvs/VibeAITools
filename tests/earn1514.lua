@@ -28,6 +28,13 @@ VP.Refresh()
 assert(VP.decision.click=="craft" and VP.decision.earnRow.qty==14,"cut all 14 owned gems")
 UI.Perform(VP.decision)
 assert(#MOCK.crafts==1 and MOCK.crafts[1].n==14,"real click starts batch of 14")
+-- A later travel suggestion must not displace this already available batch.
+local priority=UI.EarnPriority
+UI.EarnPriority=function() return {click="window",label="Иди на аукцион: продай камни"} end
+VP.Refresh()
+assert(VP.decision.click=="craft" and VP.decision.earnRow.qty==14,
+  "open profession keeps available craft ahead of travel to sell")
+UI.EarnPriority=priority
 -- Need must equal the already-net buyQty, never buyQty minus owned a second time.
 TradeSkillFrame:Hide();VP.Refresh()
 local ep=E.Plan(VP.plan)

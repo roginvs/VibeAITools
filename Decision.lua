@@ -664,6 +664,7 @@ function UI.MailDecision(d, plan)
 
   -- 1. Open contexts.
   if M.IsOpen() then
+    if VP.Account and VP.Account.SendPending and VP.Account.SendPending() then return VP.Account.SendDecision() end
     if M.OpenAllRunning and M.OpenAllRunning() then
       local done, total = M.OpenAllProgress()
       local text = "Забираю почту: " .. tostring(done) .. "/" .. tostring(total)
@@ -678,6 +679,8 @@ function UI.MailDecision(d, plan)
     if M.autoTake then
       return { click = "mail", label = "Забираю почту...", todo = "Забираю почту." }
     end
+    local send = VP.Account and VP.Account.SendDecision()
+    if send then return send end
     -- Mailbox is open: the first click always tries to take mail.
     return { click = "mail", label = "ЛКМ: забрать всю почту", todo = "Забери всю почту левым кликом." }
   end
@@ -1320,7 +1323,7 @@ end
 function UI.EarnPriority(d, plan, post)
   if not d then return d end
   local A = VP.Auction
-  if VP.Mail and VP.Mail.IsOpen and VP.Mail.IsOpen() then return d end
+  if VP.Mail and VP.Mail.IsOpen and VP.Mail.IsOpen() then return UI.MailDecision(d, plan) end
   if d.click == "mail" or d.click == "sendowl" then return d end
   if VP.InCombat and VP.InCombat() then return d end
 
@@ -1527,6 +1530,31 @@ function UI.LocalDecision(d, plan)
   end
 
   return d
+end
+
+-- Final guard: a travel hint cannot replace work available in the open window.
+-- Actions within the same window retain the mode's existing priority.
+local ACTION_PLACE = {
+  mail = "mail", sendowl = "mail", search = "auction", buy = "auction",
+  post = "auction", sellscan = "auction", repostpost = "auction",
+  sell = "vendor", earnvendor = "vendor", bsvendor = "vendor",
+  enchvellum = "vendor", enchformulabuy = "vendor",
+  learn = "trainer", bslearn = "trainer", enchlearn = "trainer",
+  craft = "jc", bscraft = "jc", enchcraft = "jc", enchenchant = "jc", enchown = "jc", enchde = "jc",
+}
+function UI.KeepLocalDecision(d, plan, candidate)
+  if not d or not candidate or d == candidate then return d end
+  if d.click == "wait" or d.space or d.mailFull or d.splitBlocked or d.dialog or d.noGold then return d end
+  if d.click == "design" or d.click == "enchformula" then return d end
+  if d.activeDaily and VP.Daily.DoableHere(d, plan) then return d end
+  local here = VP.Planner.OpenPlace(plan)
+  if not here or ACTION_PLACE[d.click] == here or ACTION_PLACE[candidate.click] ~= here then return d end
+  local chosen = {}
+  for key, value in pairs(candidate) do chosen[key] = value end
+  chosen.optionalDaily = chosen.optionalDaily or (d.daily and d or d.optionalDaily)
+  chosen.optionalCookDaily = chosen.optionalCookDaily or d.optionalCookDaily
+  chosen.optionalEmblem = chosen.optionalEmblem or d.optionalEmblem
+  return chosen
 end
 
 -- Mark decisions whose left click should open the Jewelcrafting window.
@@ -2040,6 +2068,7 @@ function VP.RefreshBody()
   if splitting and (VP.Sell.IsOpen() or VP.Auction.IsOpen()) then
     d = { click = "wait", waitSell = true, label = splitting, todo = splitting }
   end
+  local placeDecision = d
   -- Only idle states: never replace buying, crafting, training, mail or selling.
   if VP.Bags and VP.Bags.CanOrganizeOnClick(d) then
     d.organize = true
@@ -2178,6 +2207,8 @@ function VP.RefreshBody()
     d = VP.Earn.MailFirst(d, plan) or d
   end
   d = UI.AHPriority(d, plan, beforeDaily)
+  d = UI.KeepLocalDecision(d, plan, beforeDaily)
+  d = UI.KeepLocalDecision(d, plan, placeDecision)
   plan.tasks = VP.Planner.Tasks(plan, d)
   if plan.tasks and plan.tasks.optional then
     if d.optionalDaily then

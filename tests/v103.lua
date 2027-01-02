@@ -88,9 +88,10 @@ MOCK.bags = { [0] = { slots = 16, { id = 36920, count = 1 }, { id = 36932, count
 MOCK.fire("BAG_UPDATE")
 VP.Refresh()
 d = VP.decision
-check(d and d.activeDaily and d.label:find("протодракон", 1, true) and d.label:find("не купить", 1, true),
-  "missing bone says where to farm: " .. tostring(d and d.label))
-check(d and d.click ~= "search" and d.click ~= "buy", "does not try to buy the bone")
+check(d and d.optionalDaily and d.optionalDaily.label:find("протодракон", 1, true)
+  and d.optionalDaily.label:find("не купить", 1, true), "farm hint remains optional at AH")
+check(d and (d.click == "search" or d.click == "buy") and (not d.buy or d.buy.id ~= 42106),
+  "continue local purchases without buying quest bone")
 
 -- Bone present: use it from bags.
 MOCK.bags = { [0] = { slots = 16, { id = 36920, count = 1 }, { id = 36932, count = 1 }, { id = 42106, count = 1 } } }
@@ -106,7 +107,8 @@ MOCK.bags = { [0] = { slots = 16, { id = 43274, count = 1 } } }
 MOCK.fire("BAG_UPDATE")
 VP.Refresh()
 d = VP.decision
-check(d and d.activeDaily and d.label:find("Тимоти Джонс", 1, true), "turn in at Timothy Jones: " .. tostring(d and d.label))
+check(d and d.optionalDaily and d.optionalDaily.label:find("Тимоти Джонс", 1, true),
+  "travel to Timothy stays optional while working at AH: " .. tostring(d and d.label))
 
 -- All six dailies are use-item combines with one drop and two gems.
 local expect = {

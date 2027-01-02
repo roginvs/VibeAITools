@@ -41,6 +41,7 @@ function R.Refresh(mode, plan, postDecision)
     if need > 0 then A.CollectResults(plan.prof, need) end
   end
   local d = mark(mode, mode.decide(plan))
+  local placeDecision = d
   local function hold() return mode.holdSales and mode.holdSales(plan) end
   if A.IsOpen() and VP.Sell.SellFirst() and VP.Sell.AHEnabled() and not hold() then
     d = mark(mode, postDecision(d, plan)) or d
@@ -49,12 +50,13 @@ function R.Refresh(mode, plan, postDecision)
     local sd = VP.Account.SendDecision()
     if sd and d.click == "window" then d = mark(mode, sd) end
   end
-  if M.IsOpen() and d.click ~= "mail" then
+  if M.IsOpen() then
     local n, hidden = 0, 0
     if M.OpenAllCount then n, hidden = M.OpenAllCount() end
-    if (M.OpenAllRunning and M.OpenAllRunning()) or M.autoTake or (n or 0) + (hidden or 0) > 0 then
-      local md = UI.MailDecision(d, plan)
-      if md and md.click == "mail" then d = mark(mode, md) end
+    local outgoing = VP.Account and VP.Account.SendDecision()
+    if (M.OpenAllRunning and M.OpenAllRunning()) or M.autoTake or (n or 0) + (hidden or 0) > 0
+      or outgoing or d.click == "mail" then
+      d = mark(mode, UI.MailDecision(d, plan))
     end
   end
   plan.tasks = { required = {}, later = {}, optional = {} }
@@ -77,6 +79,7 @@ function R.Refresh(mode, plan, postDecision)
     d = UI.ApplyPendingScannedPost(d, plan)
     d = UI.FinishSales(d, plan)
   end
+  d = UI.KeepLocalDecision(d, plan, placeDecision)
   if mode.space then d = UI.SpaceDecision(d, plan) end
   if mode.organize and VP.Bags and VP.Bags.CanOrganizeOnClick(d) then d.organize = true end
   d.nextActions = {}
