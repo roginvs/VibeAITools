@@ -152,18 +152,27 @@ function T.Unspent()
   return (GetUnspentTalentPoints and tonumber(GetUnspentTalentPoints(false, false, g))) or 0
 end
 
--- Checks tier requirements and prerequisites on the final ranks, then learns in tier order.
-function T.Apply(text)
-  if InCombatLockdown and InCombatLockdown() then return false, "В бою таланты не меняются" end
+local function rankNow(tree, t)
+  local _, _, _, _, rank = GetTalentInfo(tree.tab, t.index, false, false, group())
+  return tonumber(rank) or 0
+end
+
+-- Checks tier requirements and prerequisites. Does not learn.
+-- Returns ok, err, need, steps.
+function T.PlanApply(text)
   local plan, err = T.Parse(text)
   if not plan then return false, err end
   local g = group()
   local steps, need = {}, 0
   local errors = {}
+  local same = true
   for _, p in ipairs(plan) do
     local tree = p.tree
     local final = {}
-    for _, t in ipairs(tree.talents) do final[t] = p.targets[t] or t.rank end
+    for _, t in ipairs(tree.talents) do
+      final[t] = p.targets[t] or t.rank
+      if final[t] ~= t.rank then same = false end
+    end
     for _, t in ipairs(tree.talents) do
       local want = final[t]
       if want > t.rank then
@@ -173,7 +182,7 @@ function T.Apply(text)
           errors[#errors + 1] = tree.name .. ": для " .. tostring(t.name) .. " (ряд " .. t.tier .. ") нужно " .. ((t.tier - 1) * 5) .. " очков в предыдущих рядах, будет " .. below
         end
         if GetTalentPrereqs then
-          local ptier, pcol, learnable = GetTalentPrereqs(tree.tab, t.index, false, false, g)
+          local ptier, pcol = GetTalentPrereqs(tree.tab, t.index, false, false, g)
           if ptier and pcol then
             local pre = tree.at[ptier .. ":" .. pcol]
             if pre and final[pre] < pre.maxRank then
@@ -194,15 +203,58 @@ function T.Apply(text)
     end
   end
   if #errors > 0 then return false, table.concat(errors, "; ") end
-  if need == 0 then return true, "Ничего не изменено: всё уже изучено так" end
+  if same or need == 0 then return true, "same", 0, steps end
   local free = T.Unspent()
   if need > free then return false, "Нужно очков: " .. need .. ", свободно: " .. free end
-  local done = {}
-  for _, s in ipairs(steps) do
-    for r = s.from + 1, s.to do
-      LearnTalent(s.tree.tab, s.t.index)
+  return true, nil, need, steps
+end
+
+-- Button state for the talent box.
+-- kind: "same", "bad", "reset", "blocked", "ready"
+function T.Inspect(text)
+  local plan, err = T.Parse(text)
+  if not plan then
+    err = tostring(err or "")
+    if err:find("снимать", 1, true) then
+      return "reset", "Не могу применить этот набор талантов: из-за конфликта нужно сходить сбросить"
     end
-    done[#done + 1] = tostring(s.t.name) .. " " .. s.from .. "->" .. s.to
+    return "bad", "Текст неправильный"
   end
-  return true, "Изучено очков: " .. need .. ". " .. table.concat(done, ", ")
+  local ok, why = T.PlanApply(text)
+  if not ok then return "blocked", tostring(why) end
+  if why == "same" then return "same", "Таланты такие, как сейчас" end
+  return "ready", ""
+end
+
+-- Learns one point at a time. The client may accept only one LearnTalent
+-- until the server confirms it, so a false third result means "call again later".
+-- Returns ok, message, pending.
+function T.Apply(text)
+  if InCombatLockdown and InCombatLockdown() then return false, "В бою таланты не меняются" end
+  local ok, err, need, steps = T.PlanApply(text)
+  if not ok then return false, err end
+  if err == "same" or not need or need == 0 then return true, "Таланты такие, как сейчас" end
+  local issued = T._issued
+  for _, s in ipairs(steps) do
+    local now = rankNow(s.tree, s.t)
+    while now < s.to do
+      if issued and issued.tab == s.tree.tab and issued.index == s.t.index and now == issued.before then
+        return true, "Применяю таланты...", true
+      end
+      LearnTalent(s.tree.tab, s.t.index)
+      local after = rankNow(s.tree, s.t)
+      if after <= now then
+        T._issued = { tab = s.tree.tab, index = s.t.index, before = now }
+        return true, "Применяю таланты...", true
+      end
+      T._issued = nil
+      now = after
+    end
+  end
+  T._issued = nil
+  return true, "Таланты применены"
+end
+
+function T.ClearIssued()
+  T._issued = nil
 end

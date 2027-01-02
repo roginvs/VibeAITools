@@ -64,15 +64,17 @@ function S.BuildTalents(f)
   apply:SetPoint("TOPLEFT", sf, "BOTTOMLEFT", 0, -8)
   apply:SetScript("OnClick", function()
     if not VP.IsActive() then return end
-    local ok, msg = VP.Talents.Apply(sf.edit:GetText())
-    p.status:SetText((ok and "|cff40ff40" or "|cffff4040") .. tostring(msg) .. "|r")
-    if VP.Debug then VP.Debug.Add("таланты: " .. tostring(msg)) end
-    S.RefreshTalents(true)
+    S.ApplyTalents()
   end)
   p.apply = apply
+  sf.edit:SetScript("OnTextChanged", function()
+    if p.filling then return end
+    p.keepStatus = false
+    S.UpdateTalentButton()
+  end)
   local refresh = UI._makeButton(p, "Обновить", 100, 22)
   refresh:SetPoint("LEFT", apply, "RIGHT", 8, 0)
-  refresh:SetScript("OnClick", function() S.RefreshTalents(true) end)
+  refresh:SetScript("OnClick", function() S.FillTalents() end)
   local back = UI._makeButton(p, "Назад", 80, 22)
   back:SetPoint("LEFT", refresh, "RIGHT", 8, 0)
   back:SetScript("OnClick", function() S.talentsShown = false; UI.LayoutOptions(f) end)
@@ -84,18 +86,103 @@ function S.BuildTalents(f)
   return p
 end
 
-function S.RefreshTalents(force)
+local function setApply(p, on)
+  p.applyOn = on and true or false
+  if on then p.apply:Enable() else p.apply:Disable() end
+end
+
+function S.UpdateTalentButton()
   local f = UI.window
   local p = f and f.startTalents
   if not p then return end
-  local eb = p.scroll.edit
-  if force or not eb:HasFocus() then
-    local text = VP.Talents.Format()
-    if eb:GetText() ~= text and (force or not p.edited) then eb:SetText(text) end
+  if S.talentPending then
+    setApply(p, false)
+    p.status:SetText("|cffffd100Применяю таланты...|r")
+    return
   end
-  local free = VP.Talents.Unspent()
-  if free > 0 then p.apply:Enable() else p.apply:Disable() end
-  p.free = free
+  local kind, msg = VP.Talents.Inspect(p.scroll.edit:GetText())
+  p.talentKind = kind
+  if kind == "ready" then
+    setApply(p, true)
+    if p.status:GetText() == "|cff40ff40Таланты такие, как сейчас|r" or p.status:GetText() == "" or not p.keepStatus then
+      p.status:SetText("")
+    end
+  else
+    setApply(p, false)
+    local color = (kind == "same") and "|cff40ff40" or "|cffff4040"
+    p.status:SetText(color .. tostring(msg) .. "|r")
+  end
+end
+
+-- Writes the current talents. Only when the panel is opened or "Обновить" is pressed.
+function S.FillTalents()
+  local f = UI.window
+  local p = f and f.startTalents
+  if not p then return end
+  S.talentPending = nil
+  S.talentWait = 0
+  VP.Talents.ClearIssued()
+  p.filling = true
+  p.scroll.edit:SetText(VP.Talents.Format())
+  p.filling = false
+  p.keepStatus = false
+  S.UpdateTalentButton()
+end
+
+function S.ApplyTalents()
+  local f = UI.window
+  local p = f and f.startTalents
+  if not p or S.talentPending then return end
+  local text = p.scroll.edit:GetText()
+  local kind = VP.Talents.Inspect(text)
+  if kind ~= "ready" then
+    S.UpdateTalentButton()
+    return
+  end
+  local ok, msg, pending = VP.Talents.Apply(text)
+  if VP.Debug then VP.Debug.Add("таланты: " .. tostring(msg)) end
+  if pending then
+    S.talentPending = text
+    S.talentWait = 0
+    S.UpdateTalentButton()
+    return
+  end
+  p.keepStatus = true
+  if ok then
+    S.UpdateTalentButton()
+    if p.talentKind == "ready" then
+      p.status:SetText("|cff40ff40" .. tostring(msg) .. "|r")
+    end
+  else
+    setApply(p, false)
+    p.status:SetText("|cffff4040" .. tostring(msg) .. "|r")
+  end
+end
+
+function S.ContinueTalents()
+  if not S.talentPending then return end
+  local text = S.talentPending
+  local ok, msg, pending = VP.Talents.Apply(text)
+  if pending then
+    S.talentWait = 0
+    return
+  end
+  S.talentPending = nil
+  S.talentWait = 0
+  local f = UI.window
+  local p = f and f.startTalents
+  if not p then return end
+  p.keepStatus = true
+  if ok then
+    S.UpdateTalentButton()
+  else
+    setApply(p, false)
+    p.status:SetText("|cffff4040" .. tostring(msg) .. "|r")
+  end
+end
+
+function S.RefreshTalents(force)
+  if force then S.FillTalents() else S.UpdateTalentButton() end
 end
 
 function S.Layout(f)
@@ -124,10 +211,8 @@ function S.Layout(f)
     talentsBtn:SetScript("OnClick", function()
       S.talentsShown = true
       S.BuildTalents(f)
-      f.startTalents.status:SetText("")
-      f.startTalents.edited = false
       UI.LayoutOptions(f)
-      S.RefreshTalents(true)
+      S.FillTalents()
     end)
     p.talentsBtn = talentsBtn
     f.startPanel = p
@@ -148,7 +233,7 @@ function S.Layout(f)
     t.scroll.edit:SetWidth(W - 36)
     t.status:SetWidth(W)
     t:Show()
-    S.RefreshTalents(false)
+    S.UpdateTalentButton()
     y = y + 330
   elseif f.startTalents then
     f.startTalents:Hide()
@@ -164,4 +249,26 @@ do
     orig(f, ...)
     S.Layout(f)
   end
+end
+
+VP.On("PLAYER_TALENT_UPDATE", function() S.ContinueTalents() end)
+VP.On("CHARACTER_POINTS_CHANGED", function() S.ContinueTalents() end)
+
+do
+  local wait = CreateFrame("Frame")
+  wait:SetScript("OnUpdate", function(_, elapsed)
+    if not S.talentPending then return end
+    S.talentWait = (S.talentWait or 0) + (elapsed or 0)
+    if S.talentWait < 2 then return end
+    S.talentPending = nil
+    S.talentWait = 0
+    VP.Talents.ClearIssued()
+    local f = UI.window
+    local p = f and f.startTalents
+    if p then
+      setApply(p, false)
+      S.UpdateTalentButton()
+      p.status:SetText("|cffff4040Талант не применился. Нажми «Применить новые таланты» ещё раз.|r")
+    end
+  end)
 end
