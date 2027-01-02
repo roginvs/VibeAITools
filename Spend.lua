@@ -13,6 +13,7 @@ local function wall() return time and time() or 0 end
 
 local function currentProf()
   local d = VP.InitDB()
+  if d.tab == "bs" then return VP.professions.bs end
   return VP.professions[d.prof] or VP.professions.jc
 end
 
@@ -58,6 +59,8 @@ end
 -- Confirmed auction purchase (called from the mail confirmation).
 -- Profession a bought item belongs to: enchanting if it is an enchanting item, else jewelcrafting.
 function SP.ProfForItem(id)
+  local bs = VP.professions.bs
+  if VP.InitDB().tab == "bs" and bs and id and (bs.items[id] or bs.vendorReagents[id] or id == bs.tool) then return "bs" end
   local ench = VP.professions and VP.professions.ench
   if id and ench then
     if ench.items and ench.items[id] then return "ench" end
@@ -71,12 +74,14 @@ function SP.ProfForItem(id)
 end
 
 -- buyout; profKey/earn recorded when the purchase was made (confirmation may come on another tab).
-function SP.AuctionConfirmed(buyout, profKey, earn)
+function SP.AuctionConfirmed(buyout, profKey, earn, step)
   if profKey and VP.Store then
     local amount = math.floor(tonumber(buyout) or 0)
     if amount > 0 then
       local s = VP.Store.Spent(profKey)
       s.purchases = (tonumber(s.purchases) or 0) + amount
+      s.steps = s.steps or {}
+      addStep(s, step or stepKey(), "purchases", amount)
       VP.RequestUpdate()
     end
   else

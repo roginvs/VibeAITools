@@ -49,6 +49,10 @@ local function buildProducers()
   for spell, r in pairs(ench and ench.recipes or {}) do
     if type(r) == "table" then add(r.item, "ench", spell) end
   end
+  local bs = VP.professions and VP.professions.bs
+  for spell, r in pairs(bs and bs.recipes or {}) do
+    if type(r) == "table" then add(r.item, "bs", spell) end
+  end
 end
 
 -- true, false, or nil when the recipe list has not been seen yet.

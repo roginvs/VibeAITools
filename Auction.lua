@@ -1040,6 +1040,19 @@ function A.RemainingNeed(prof, itemID)
     local want = VP.Necklace.ShopNeed(itemID)
     if want and want > 0 then return want end
   end
+  if prof.key == "bs" and VP.Blacksmith and VP.Blacksmith.On() then
+    local p = VP.Blacksmith.Build()
+    local want = tonumber(p.buyNow[itemID]) or 0
+    local part = p.part
+    if part and part.recipe.design == itemID and not VP.Blacksmith.Knows(part.spell) then
+      want = math.max(0, 1 - (tonumber(p.owned[itemID]) or 0))
+    end
+    if VP.Mail.Expire then VP.Mail.Expire() end
+    for _, pending in ipairs(VP.InitDB().mailPending or {}) do
+      if pending.id == itemID then want = want - (tonumber(pending.count) or 0) end
+    end
+    return math.max(0, want)
+  end
   if VP.Enchant and VP.Enchant.On() and VP.plan and VP.plan.enchMode then
     local p = VP.plan
     local function c(t) return tonumber(t and t[itemID]) or 0 end

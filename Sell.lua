@@ -17,6 +17,7 @@ local NEVER = {
   [42154] = true, -- Ясное око дракона
   [41596] = true, -- Даларанский знак ювелира
   [20815] = true, -- Набор ювелира
+  [5956]  = true, -- Кузнечный молот
 }
 -- Keep every Dragon's Eye cut, its design and its raw material.
 for _, id in ipairs({ 42142, 42143, 42144, 42145, 42146, 42147, 42148, 42149, 42150, 42151, 42152, 42153, 42154, 42155, 42156, 42157, 42158, 36766, 36767, 42298, 42299, 42300, 42301, 42302, 42303, 42304, 42305, 42306, 42307, 42308, 42309, 42310, 42311, 42312, 42313, 42314, 42315, 49110 }) do NEVER[id] = true end
@@ -764,6 +765,11 @@ function S.AllAHStacks(plan)
     st.sell = st.sell or st.count
     st.vendor = st.vendor or sellPrice(st.id)
     out[#out + 1] = st
+  end
+
+  if plan and plan.bsMode then
+    local ah = S.Surplus(plan)
+    for _, st in ipairs(ah) do add(st) end
   end
 
   local jcProf = VP.professions.jc

@@ -342,7 +342,7 @@ local function instruction(d, plan)
     end
     return t
   end
-  if d.ench then
+  if d.ench or d.bs then
     local t = tostring(d.label or d.todo or "")
     if not (t:find("^Главное") or t:find("^Хватит")) then t = "Главное: " .. t end
     if d.optionalDaily and d.optionalDaily.label then

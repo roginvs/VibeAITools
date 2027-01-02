@@ -250,6 +250,7 @@ end
 function UI.HasAction(d)
   local c = d and d.click
   return c == "search" or c == "buy" or c == "craft" or c == "learn" or c == "sell" or c == "mail"
+    or c == "bscraft" or c == "bslearn" or c == "bsvendor"
     or (d and d.openJC) or c == "estimate" or c == "design"
 end
 
@@ -992,6 +993,7 @@ function UI.UpdateWindow(d, plan)
       jc = "Прокачка ювелирного дела",
       earn = "Зарабатывание",
       ench = "Прокачка наложения чар",
+      bs = "Прокачка кузнечного дела",
     }
     local modeName = modeNames[VP.Modes.Current()] or (mode and mode.title) or ""
     y = putHeader(f, f.statusTitle, "|cffffb347Режим: " .. modeName .. "|r", y) + 8

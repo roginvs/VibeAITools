@@ -1916,14 +1916,15 @@ function VP.RefreshBody()
   if not VP.IsActive() then return end
   VP.lastRefreshAt = GetTime and GetTime() or 0
   local db = VP.InitDB()
-  local prof = VP.professions[db.prof] or VP.professions.jc
+  local blacksmith = VP.Blacksmith and VP.Blacksmith.On()
+  local prof = blacksmith and VP.professions.bs or VP.professions[db.prof] or VP.professions.jc
   if VP.Craft.TradeSkillOpen(prof) then VP.Planner.CacheTradeSkill(prof) end
   if VP.Recipes and VP.Craft.TrainerOpen() then VP.Recipes.ScanTrainer(false) end
-  local plan = VP.Planner.Build(prof.key)
+  local plan = blacksmith and VP.Blacksmith.Build() or VP.Planner.Build(prof.key)
   VP.plan = plan
   -- Keep this character's enchanting reservation fresh on every tab.
   if VP.Account and VP.Account.RecordOwn and not (VP.Enchant and VP.Enchant.On()) then pcall(VP.Account.RecordOwn) end
-  if VP.Planner.BulkOn() and plan.learned and plan.state == "level" then
+  if not blacksmith and VP.Planner.BulkOn() and plan.learned and plan.state == "level" then
     plan.bulk = VP.Planner.BulkPlan(plan)
   end
   local milestone = UI.Milestone(plan)
@@ -1950,7 +1951,7 @@ function VP.RefreshBody()
     local est = UI.EstimateBuy and UI.EstimateBuy(plan)
     if est and VP.Mail.buyOverride == est.id then buy = est end
   end
-  local otherMode = (VP.Enchant and VP.Enchant.On()) or (VP.Earn and VP.Earn.On())
+  local otherMode = blacksmith or (VP.Enchant and VP.Enchant.On()) or (VP.Earn and VP.Earn.On())
   local dailyNeed = VP.Daily and VP.Daily.Need and VP.Auction.itemID and VP.Daily.Need(VP.Auction.itemID) or 0
   if dailyNeed <= 0 and VP.Necklace and VP.Necklace.ShopNeed and VP.Auction.itemID then
     dailyNeed = VP.Necklace.ShopNeed(VP.Auction.itemID) or 0
@@ -2061,6 +2062,57 @@ function VP.RefreshBody()
     UI.UpdateLauncher(ed, ep)
     UI.UpdateSecure(ed, ep)
     if UI.window and UI.window:IsShown() then UI.UpdateWindow(ed, ep) end
+    if UI.RefreshLauncherTooltip then UI.RefreshLauncherTooltip() end
+    return
+  end
+  if VP.Blacksmith and VP.Blacksmith.On and VP.Blacksmith.On() then
+    local bp = plan
+    VP.plan = bp
+    if VP.Auction.IsOpen() and VP.Auction.itemID then
+      local need = VP.Auction.RemainingNeed(bp.prof, VP.Auction.itemID)
+      if need > 0 then VP.Auction.CollectResults(bp.prof, need) end
+    end
+    local bd = VP.Blacksmith.Decide(bp)
+    if VP.Auction.IsOpen() and VP.Sell.SellFirst() and VP.Sell.AHEnabled() then
+      local pd = postDecision(bd, bp)
+      if pd then pd.bs = true; bd = pd end
+    end
+    -- mailbox first
+    local M = VP.Mail
+    if bd and M and M.IsOpen and M.IsOpen() and bd.click ~= "mail" then
+      local n, hidden = 0, 0
+      if M.OpenAllCount then n, hidden = M.OpenAllCount() end
+      local running = M.OpenAllRunning and M.OpenAllRunning()
+      if running or M.autoTake or (tonumber(n) or 0) + (tonumber(hidden) or 0) > 0 then
+        local md = UI.MailDecision(bd, bp)
+        if md and md.click == "mail" then md.bs = true; bd = md end
+      end
+    end
+    bp.tasks = { required = {}, later = {}, optional = {} }
+    if bd and VP.Daily and VP.Daily.Enabled() and VP.Planner.GetSkill(VP.professions.jc) then
+      local active = VP.Daily.ActiveQuest()
+      local dd = active and VP.Daily.Decide(bp)
+      if dd and dd.activeDaily then
+        bd.optionalDaily = dd
+        local text = dd.dailyAction .. ". " .. dd.dailyReagents
+        bp.tasks.optional[1] = { kind = "extra", priority = "optional", action = text, text = text, label = text, available = true }
+      end
+    end
+    bd = UI.ApplyPendingScannedPost(bd, bp)
+    bd = UI.FinishSales(bd, bp)
+    if bd.bs == nil and (bd.illiquidVendor) then bd.bs = true end
+    if VP.Auction.pendingPost and (bd.click == "post" or bd.click == "sellscan" or bd.click == "wait") then bd.bs = true end
+    bd = UI.SpaceDecision(bd, bp)
+    if VP.Bags and VP.Bags.CanOrganizeOnClick(bd) then bd.organize = true end
+    if not VP.Blacksmith.CanAct() then bd = VP.Blacksmith.Decide(bp) end
+    bd.bs = true
+    bd.nextActions = {}
+    if VP.Blacksmith.CacheTooltip then VP.Blacksmith.CacheTooltip(bp, bd) end
+    VP.decision = bd
+    VP.refreshSeq = (VP.refreshSeq or 0) + 1
+    UI.UpdateLauncher(bd, bp)
+    UI.UpdateSecure(bd, bp)
+    if UI.window and UI.window:IsShown() then UI.UpdateWindow(bd, bp) end
     if UI.RefreshLauncherTooltip then UI.RefreshLauncherTooltip() end
     return
   end

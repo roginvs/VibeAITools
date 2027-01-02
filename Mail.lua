@@ -43,9 +43,12 @@ function M.IsPlanItem(prof, id)
   local set = planItems[prof.key]
   if not set then
     set = {}
-    for _, r in pairs(prof.recipes) do
-      for _, rg in ipairs(r.reagents) do set[rg[1]] = true end
+    for _, r in pairs(prof.recipes or {}) do
+      for _, rg in ipairs(r.reagents or {}) do set[rg[1]] = true end
       if r.design then set[r.design] = true end
+    end
+    if prof.vendorReagents then
+      for rid in pairs(prof.vendorReagents) do set[rid] = true end
     end
     if prof.tool then set[prof.tool] = true end
     if prof.finish and prof.finish.questItem then set[prof.finish.questItem] = true end
@@ -56,6 +59,8 @@ end
 
 local function currentProf()
   local d = VP.InitDB()
+  local m = VP.Modes and VP.Modes.Get and VP.Modes.Get() or nil
+  if m and m.prof and VP.professions[m.prof] then return VP.professions[m.prof] end
   return VP.professions[d.prof] or VP.professions.jc
 end
 
@@ -228,6 +233,7 @@ function M.BeginPurchase(id, lot)
   local p = {
     id = id, name = lot.name, count = lot.count, buyout = lot.buyout,
     money = VP.Safe(GetMoney), at = wall(), t = clock(),
+    step = VP.plan and VP.plan.current and VP.plan.current.step and VP.plan.current.step.id,
     prof = VP.Spend and VP.Spend.ProfForItem and VP.Spend.ProfForItem(id) or nil,
     earn = (VP.Earn and VP.Earn.On and VP.Earn.On()) or nil,
   }
@@ -244,7 +250,7 @@ local function confirm(index)
   M.AddRecord(p.id, p.count, p.key or (tostring(p.id) .. ":" .. tostring(p.at) .. ":" .. tostring(p.buyout) .. ":" .. tostring(p.count)))
   if VP.Debug then VP.Debug.Add("purchase confirmed in transit: " .. tostring(p.name) .. " x" .. tostring(p.count)) end
   M.buyOverride = nil
-  if VP.Spend then VP.Spend.AuctionConfirmed(p.buyout, p.prof, p.earn) end
+  if VP.Spend then VP.Spend.AuctionConfirmed(p.buyout, p.prof, p.earn, p.step) end
   VP.RequestUpdate()
 end
 

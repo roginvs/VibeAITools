@@ -10,6 +10,7 @@ local function truthy(v) return v ~= nil and v ~= false and v ~= 0 end
 
 local function currentProf()
   local d = VP.InitDB()
+  if d.tab == "bs" then return VP.professions.bs end
   return VP.professions[d.prof] or VP.professions.jc
 end
 

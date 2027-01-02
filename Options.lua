@@ -520,9 +520,14 @@ function UI.CreateOptions(f)
 
   local shoppingLabel = label(box, "", 0, 0, 500)
   local shopping = CreateFrame("Slider", "VibeAIToolsShoppingSteps", box, "OptionsSliderTemplate")
+  shopping:SetOrientation("HORIZONTAL")
   shopping:SetMinMaxValues(1, 2)
   shopping:SetValueStep(1)
   shopping:SetHeight(18)
+  for suffix, value in pairs({ Low = "1", High = "Весь маршрут", Text = "" }) do
+    local fs = _G["VibeAIToolsShoppingSteps" .. suffix]
+    if fs then fs:SetText(value) end
+  end
   f.shoppingSteps, f.shoppingStepsLabel = shopping, shoppingLabel
   local function applyShopping(self)
     if self.refreshing or not optionsAllowed() then return end
@@ -881,6 +886,16 @@ function UI.CreateOptions(f)
     d.sellFirst = not VP.Sell.SellFirst()
   end, "При открытом аукционе сначала продавать все излишки (остатки прокачки, материалы чар, огранённые камни и свитки), а потом покупать для профессии. Выключи, чтобы сначала покупать.")
 
+  check("bsVendorOn", "Покупать реагенты у торговца", function(d)
+    d.bsVendorOn = not d.bsVendorOn
+  end, "Для кузнечного дела покупать плавни, уголь, краску и молот у указанного торговца.")
+  check("bsDesignAHOn", "Чертежи: искать на аукционе", function(d)
+    d.bsDesignAHOn = not d.bsDesignAHOn
+  end, "Если рецепт кузнечного дела даёт только чертёж — сначала искать его на аукционе, потом у торговца. Если чертёж распродан, использовать запасной рецепт.")
+  check("bsSocketsOn", "Предлагать гнёзда кузнеца", function(d)
+    d.bsSocketsOn = not d.bsSocketsOn
+  end, "После навыка 400 предлагать поставить гнёзда кузнеца (наручи/перчатки) на предметы из сетов Outfitter Протовар и Фури.")
+
   check("npcMapToggle", "Точка на карте для NPC", function(d)
     d.npcMapPin = d.npcMapPin == false
     if d.npcMapPin == false and VP.NPCMap then VP.NPCMap.Clear() end
@@ -1100,6 +1115,7 @@ function UI.LayoutOptions(f)
     "bagToggle", "bagNow", "bagEvictToggle", "emblemToggle", "emblemMinus", "emblemPlus", "emblemReserveLabel",
     "mailStop", "cutToggle", "prospectToggle", "enchMatsToggle",
     "ownGearToggle", "deToggle", "deBlueToggle", "deEpicToggle", "deBuyToggle", "deClear", "deConfirm", "materialsToggle",
+    "bsVendorOn", "bsDesignAHOn", "bsSocketsOn",
     "sellFirstToggle", "auction48hToggle", "npcMapToggle", "sellKeepToggle", "dailyToggle", "necklaceToggle", "liqToggle", "cookDailyToggle", "scrollToggle", "cookToggle",
   }
   for _, key in ipairs(controls) do
@@ -1420,6 +1436,15 @@ function UI.LayoutOptions(f)
     local marked = 0
     for _ in pairs(db.enchJunk or {}) do marked = marked + 1 end
     extra("|cffaaaaaaПомечено видов вещей: " .. marked .. ". Надетые вещи и вещи с камнями или чарами не распыляются.|r")
+  elseif view == "bs" then
+    section("Прокачка")
+    f.bsVendorOn:SetChecked(db.bsVendorOn ~= false)
+    f.bsDesignAHOn:SetChecked(db.bsDesignAHOn ~= false)
+    f.bsSocketsOn:SetChecked(db.bsSocketsOn ~= false)
+    checks({ f.bsVendorOn })
+    checks({ f.bsDesignAHOn })
+    checks({ f.bsSocketsOn })
+    extra("|cffaaaaaaПосле навыка 400: гнёзда кузнеца (наручи/перчатки) для сетов Outfitter 'Протовар' и 'Фури'.|r")
   elseif view == "general" then
     section("Покупки")
     stepper(f.optCap, f.capMinus, f.optEdit, f.capPlus, nil, f.optRaise)

@@ -7,6 +7,7 @@ local function staleSearch(d)
   if d.necklaceShop then return false end
   if d.click ~= "search" and d.click ~= "buy" then return false end
   if VP.Enchant and VP.Enchant.On() then return false end
+  if VP.Blacksmith and VP.Blacksmith.On and VP.Blacksmith.On() then return false end
   if d.earn or d.daily or (VP.Earn and VP.Earn.On()) then
     local want = d.buy
     if want and want.id and VP.Auction and VP.Auction.RemainingNeed then
@@ -46,6 +47,10 @@ end
 local performAction
 function UI.Perform(...)
   local d = ...
+  if VP.Blacksmith and VP.Blacksmith.On() and not VP.Blacksmith.CanAct() then
+    UI.ShowHint("Кузнечное дело: пауза в бою, группе, рейде или подземелье")
+    return
+  end
   if VP.Start and VP.Start.On() then
     UI.ShowHint(VP.Start.TEXT)
     return
@@ -120,6 +125,10 @@ function UI.BusyStatus(d)
 end
 
 performAction = function(d)
+  if VP.Blacksmith and VP.Blacksmith.On() and not VP.Blacksmith.CanAct() then
+    UI.ShowHint("Кузнечное дело: пауза в бою, группе, рейде или подземелье")
+    return
+  end
   -- A stale purchase button must not run ahead of a pending scanned sale.
   if d and (d.click == "buy" or d.click == "search") and VP.Auction.pendingPost
       and VP.Auction.IsOpen() and VP.IsActive() and UI.PendingScannedPost then
@@ -165,6 +174,12 @@ performAction = function(d)
   local msg
   if d.ench and d.click and d.click:sub(1, 4) == "ench" and VP.Enchant then
     msg = VP.Enchant.Perform(d)
+    if msg then UI.ShowHint(msg) end
+    VP.RequestUpdate()
+    return
+  end
+  if d.bs and d.click and d.click:sub(1, 2) == "bs" and VP.Blacksmith then
+    msg = VP.Blacksmith.Perform(d)
     if msg then UI.ShowHint(msg) end
     VP.RequestUpdate()
     return

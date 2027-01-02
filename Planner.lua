@@ -309,6 +309,7 @@ end
 
 -- If the normal choice needs a design the player does not own, use a known recipe instead.
 function P.ChooseOption(prof, step, skill, owned)
+  if prof.key == "bs" and VP.Blacksmith then return VP.Blacksmith.ChooseOption(prof, step, skill, owned) end
   local chosen, idx, reason = chooseByCost(prof, step, skill, owned)
   if not chosen or type(step.options) ~= "table" or reason == "manual" or #step.options < 2 then
     return chosen, idx, reason

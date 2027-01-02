@@ -24,6 +24,14 @@ local NPCS = {
   { key = "Ивренн", name = "Чародейка Ивренна", zone = "Даларан", x = 37.0, y = 54.9, map = "Dalaran", faction = "Alliance" },
   { key = "Ламбрисс", name = "Магистр Ламбрисса", zone = "Даларан", x = 65.6, y = 22.7, map = "Dalaran", faction = "Horde" },
   { key = "Катерин", name = "Катерина Ли", zone = "Даларан", x = 40.3, y = 66.1, map = "Dalaran", faction = "Alliance" },
+  -- Кузнечное дело: установленный Questie Database/Wotlk/wotlkNpcDB.lua (NPC IDs ниже).
+  { key = "Харгган", name = "Харгган", zone = "Внутренние земли", x = 13.42, y = 44.14, map = "Hinterlands", faction = "Alliance" }, -- 8161
+  { key = "Аарон Холлман", name = "Аарон Холлман", zone = "Шаттрат", x = 64.06, y = 72.04, map = "ShattrathCity" }, -- 19662
+  { key = "Доминик Стефано", name = "Доминик Стефано", zone = "Даларан", x = 35.62, y = 34.4, map = "Dalaran" }, -- 28726
+  { key = "Алард", name = "Алард Шмид", zone = "Даларан", x = 45.3, y = 27.7, map = "Dalaran", faction = "Alliance" },
+  { key = "Палья Амбосс", name = "Палья Амбосс", zone = "Даларан", x = 45.9, y = 28.8, map = "Dalaran", faction = "Alliance" },
+  { key = "Терум Подземная Кузня", name = "Терум Подземная Кузня", zone = "Штормград", x = 63.7, y = 37.0, map = "Stormwind", faction = "Alliance" },
+  { key = "Кайта Подземная Кузня", name = "Кайта Подземная Кузня", zone = "Штормград", x = 63.3, y = 37.7, map = "Stormwind", faction = "Alliance" },
 }
 
 function N.Enabled()

@@ -168,6 +168,8 @@ function B.Items(prof)
     if r.design then set[r.design] = true end
     for _, rg in ipairs(r.reagents or {}) do set[rg[1]] = true end
   end
+  for id in pairs(prof.vendorReagents or {}) do set[id] = true end
+  for id in pairs(prof.protectedItems or {}) do set[id] = true end
   for id in pairs(prof.reserve or {}) do set[id] = true end
   for id in pairs(prof.crafted or {}) do set[id] = true end
   if prof.finish then
@@ -455,12 +457,15 @@ end
 local function nextMove(state, prof, items)
   local jc = VP.professions and VP.professions.jc or prof
   local ench = VP.professions and VP.professions.ench
+  local bs = VP.professions and VP.professions.bs
   local jcTool = jc and jc.tool
-  local jcBag, enchBag, keyRod
+  local bsTool = bs and bs.tool
+  local jcBag, enchBag, bsBag, keyRod
   local best = 0
   for _, bag in ipairs(state.order) do
     for _, s in ipairs(state.bags[bag]) do
       if not jcBag and jcTool and s.id == jcTool then jcBag = bag end
+      if not bsBag and bsTool and s.id == bsTool then bsBag = bag end
       local rank = s.id and ROD_RANK[s.id] or 0
       if rank > best then best, keyRod, enchBag = rank, s.id, bag end
     end
@@ -474,14 +479,55 @@ local function nextMove(state, prof, items)
     end
   end
   local function isKey(id)
-    return id ~= nil and (id == keyRod or (jcTool ~= nil and id == jcTool))
+    return id ~= nil and (id == keyRod or (jcTool ~= nil and id == jcTool) or (bsTool ~= nil and id == bsTool))
   end
-  if not jcBag and not enchBag then return nil, { reason = "no kit" } end
+  if not jcBag and not enchBag and not bsBag then return nil, { reason = "no kit" } end
 
   local jcSet = jcBag and (prof == jc and items or B.Items(jc)) or nil
   local enchSet = enchBag and B.EnchItems() or nil
+  local bsSet = bsBag and B.Items(bs) or nil
 
-  -- Both tools in the same bag: union of both item sets, zero ping-pong.
+  if bsBag then
+    local targets = {}
+    local function group(bag, pr, key, set, enchanted)
+      if not bag then return end
+      local g = targets[bag]
+      if not g then g = { prof = pr, key = key, sets = {} }; targets[bag] = g end
+      g.sets[#g.sets + 1] = { items = set, enchanted = enchanted }
+    end
+    group(jcBag, jc, "jc", jcSet)
+    group(enchBag, ench, "ench", enchSet, true)
+    group(bsBag, bs, "bs", bsSet)
+    local function matches(g, slot)
+      for _, set in ipairs(g.sets) do
+        if set.enchanted and isSlotEnch(slot, set.items) or (not set.enchanted and set.items[slot.id]) then return true end
+      end
+      return false
+    end
+    local info = {}
+    for _, bag in ipairs(state.order) do
+      local g = targets[bag]
+      if g then
+        local function belongs(slot)
+          if isKey(slot.id) or not matches(g, slot) then return false end
+          -- Shared reagents stay in place; tools in one bag share the union.
+          for other, og in pairs(targets) do
+            if other ~= bag and matches(og, slot) then return false end
+          end
+          return true
+        end
+        local function keep(slot) return isKey(slot.id) or matches(g, slot) end
+        local avoid
+        for other in pairs(targets) do if other ~= bag then avoid = other; break end end
+        local move, why = nextMoveFor(state, g.prof, bag, belongs, keep, g.key, avoid)
+        if move then return move, why end
+        if not info.target then info = why or info end
+      end
+    end
+    return nil, info
+  end
+
+  -- Both JC/EN tools in one bag: the original shared-bag behavior.
   if jcBag and enchBag and jcBag == enchBag then
     local function both(s)
       return not isKey(s.id) and ((jcSet[s.id] == true) or isSlotEnch(s, enchSet))
@@ -594,6 +640,7 @@ local function blocked()
     if yes(inside) then return "instance" end
   end
   if VP.IsActive and not VP.IsActive() then return "inactive" end
+  if VP.Blacksmith and VP.Blacksmith.On() and not VP.Blacksmith.CanAct() then return "group" end
   if not PickupContainerItem then return "api" end
   if cursorBusy() then return "cursor" end
   local M, A = VP.Mail, VP.Auction
@@ -714,8 +761,8 @@ local function execute(m)
       .. " (сумка " .. tostring(m.fromBag) .. " -> " .. tostring(m.toBag) .. ")")
   end
   if VP.UI and VP.UI.ShowHint then
-    local where = m.profKey == "ench" and "в сумке с жезлом" or "в сумке с набором"
-    local whereTo = m.profKey == "ench" and "в сумку с жезлом" or "в сумку с набором"
+    local where = m.profKey == "ench" and "в сумке с жезлом" or m.profKey == "bs" and "в сумке с кузнечным молотом" or "в сумке с набором"
+    local whereTo = m.profKey == "ench" and "в сумку с жезлом" or m.profKey == "bs" and "в сумку с кузнечным молотом" or "в сумку с набором"
     if m.kind == "evict" then
       VP.UI.ShowHint("Освобождаю место " .. where .. ": переношу " .. tostring(itemName) .. " x" .. tostring(m.amount))
     else

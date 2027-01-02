@@ -86,6 +86,9 @@ local defaults = {
   sellPriceMode = "fast", -- "fast" sells quickly, "high" posts at lowest - 1c
   autoBags = true,  -- move profession items into the bag holding the profession tool
   autoBagsEvict = true, -- evict unrelated items from the tool bag when full
+  bsVendorOn = true,       -- BS mode: buy vendor reagents
+  bsDesignAHOn = true,     -- BS mode: buy designs at AH
+  bsSocketsOn = true,      -- BS mode: suggest blacksmith sockets
 }
 
 VP.SCHEMA = 2
@@ -180,6 +183,11 @@ function VP.ValidateDB(d)
       local value = tonumber(d.shoppingSteps)
       d.shoppingSteps = value and value == value and math.max(0, math.min(1000, math.floor(value))) or nil
     end
+  end)
+  section("bsToggles", function()
+    if type(d.bsVendorOn) ~= "boolean" then d.bsVendorOn = defaults.bsVendorOn end
+    if type(d.bsDesignAHOn) ~= "boolean" then d.bsDesignAHOn = defaults.bsDesignAHOn end
+    if type(d.bsSocketsOn) ~= "boolean" then d.bsSocketsOn = defaults.bsSocketsOn end
   end)
   section("capPercent", function()
     local n = tonumber(d.capPercent)

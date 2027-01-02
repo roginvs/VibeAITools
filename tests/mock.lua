@@ -70,6 +70,9 @@ MOCK.skills = {}
 function GetNumSkillLines() return #MOCK.skills end
 function GetSkillLineInfo(i) local s = MOCK.skills[i]; return s.name, s.header, nil, s.rank, 0, 0, s.max end
 
+function GetNumPartyMembers() return MOCK.party or 0 end
+function GetNumRaidMembers() return MOCK.raid or 0 end
+
 MOCK.itemNames = {}
 function GetItemInfo(id) return MOCK.itemNames[id], nil, nil, nil, nil, nil, nil, nil, nil, nil, MOCK.prices and MOCK.prices[id] or 0 end
 function IsSpellKnown(id) return MOCK.known and MOCK.known[id] or false end
@@ -123,7 +126,7 @@ function MOCK.tick(dt)
   if f._shown and f._scripts.OnUpdate then f._scripts.OnUpdate(f, dt or 1) end
 end
 function MOCK.load()
-  for _, file in ipairs({ "Core.lua", "Store.lua", "Prices.lua", "Inventory.lua", "Trade.lua", "Debug.lua", "Data_JC.lua", "Data_Earn.lua", "Data_Enchant.lua", "Data_Extra.lua", "Modes.lua", "Enchant.lua", "Account.lua", "Mail.lua", "Planner.lua", "Auction.lua", "Craft.lua", "Earn.lua", "Recipes.lua", "Sell.lua", "SellRules.lua", "Spend.lua", "Space.lua", "Decision.lua", "Text.lua", "Actions.lua", "UI.lua", "Options.lua", "Tooltip.lua", "Prospect.lua", "Daily.lua", "Emblem.lua", "Repost.lua", "Summary.lua", "Export_Core.lua", "Export_BankCache.lua", "Export_RecipeCache.lua", "Export_Collectors.lua", "Export_Formatter.lua", "Export_FileExport.lua", "Export_UI.lua", "Talents.lua", "NPCMap.lua", "Start.lua" }) do
+  for _, file in ipairs({ "Core.lua", "Store.lua", "Prices.lua", "Inventory.lua", "Trade.lua", "Debug.lua", "Data_JC.lua", "Data_Earn.lua", "Data_Enchant.lua", "Data_Blacksmith.lua", "Data_Extra.lua", "Modes.lua", "Enchant.lua", "Blacksmith.lua", "Account.lua", "Mail.lua", "Planner.lua", "Auction.lua", "Craft.lua", "Earn.lua", "Recipes.lua", "Sell.lua", "SellRules.lua", "Spend.lua", "Space.lua", "Decision.lua", "Text.lua", "Actions.lua", "UI.lua", "Options.lua", "Tooltip.lua", "Prospect.lua", "Daily.lua", "Emblem.lua", "Repost.lua", "Summary.lua", "Export_Core.lua", "Export_BankCache.lua", "Export_RecipeCache.lua", "Export_Collectors.lua", "Export_Formatter.lua", "Export_FileExport.lua", "Export_UI.lua", "Talents.lua", "NPCMap.lua", "Start.lua" }) do
     assert(loadfile(file))()
   end
   MOCK.fire("ADDON_LOADED", "VibeAITools")
