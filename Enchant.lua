@@ -252,14 +252,18 @@ function EN.ApplyShoppingSteps(plan)
     if step.to > skill and step.from < target then
       local spell = first and plan.spell or step.spell
       if not first and step.alt and not EN.Knows(spell) and EN.Knows(step.alt) then spell = step.alt end
-      local recipe = prof.recipes[spell]
+      -- preferOrange can construct a scroll recipe outside prof.recipes.
+      local recipe = first and plan.recipe or prof.recipes[spell]
+      local activeStep = first and plan.step or step
       local from, to = math.max(skill, step.from), math.min(step.to, target)
-      local rod = isRodStep(prof, step)
-      local count = rod and 1 or craftsToReach(recipe, from, to)
-      if rod and n(plan.owned, step.item) > 0 then count = 0 end
+      local rod = isRodStep(prof, activeStep)
+      local scrollBatch = first and recipe.altScroll
+      local count = rod and 1 or (scrollBatch and plan.crafts) or craftsToReach(recipe, from, to)
+      if rod and n(plan.owned, activeStep.item) > 0 then count = 0 end
       -- При временном оранжевом рецепте закупаем его текущую партию;
       -- остаток шага считаем по основному рецепту, если замена сереет раньше.
-      local reached = recipe.colors and recipe.colors[4] or to
+      -- Extra scroll colours are synthetic tooltip data, not a batch limit.
+      local reached = scrollBatch and to or (recipe.colors and recipe.colors[4] or to)
       if first and reached < to then
         local base = prof.recipes[step.spell]
         local rest = craftsToReach(base, math.max(from, reached), to)
@@ -267,8 +271,8 @@ function EN.ApplyShoppingSteps(plan)
         if usesScrolls(step, step.spell) then local v = vellumFor(step); if v then add(v, rest, true) end end
       end
       for _, rg in ipairs(recipe.reagents) do add(rg[1], rg[2] * count) end
-      if usesScrolls(step, spell) then local v = vellumFor(step); if v then add(v, count, true) end end
-      segment[#segment + 1] = { step = step, spell = spell, recipe = recipe, crafts = count, from = from, to = to }
+      if usesScrolls(activeStep, spell) then local v = vellumFor(activeStep); if v then add(v, count, true) end end
+      segment[#segment + 1] = { step = activeStep, spell = spell, recipe = recipe, crafts = count, from = from, to = to }
       first = false
     end
   end

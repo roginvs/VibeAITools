@@ -47,6 +47,13 @@ function M.IsPlanItem(prof, id)
       for _, rg in ipairs(r.reagents or {}) do set[rg[1]] = true end
       if r.design then set[r.design] = true end
     end
+    -- Extra enchanting scrolls are valid purchases even outside the leveling route.
+    for _, r in pairs(prof.scrolls or {}) do
+      for _, rg in ipairs(r.reagents or {}) do set[rg[1]] = true end
+    end
+    for _, tiers in pairs(prof.vellum or {}) do
+      for _, id in pairs(tiers) do set[id] = true end
+    end
     if prof.vendorReagents then
       for rid in pairs(prof.vendorReagents) do set[rid] = true end
     end
