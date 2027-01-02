@@ -40,7 +40,7 @@ for _, bulk in ipairs({ false, true }) do
     check(ax + aw <= bx and bx + bw <= W, "purchase buttons do not overlap and fit" .. tag)
 
     local widgets = { f.dailyToggle.cb, f.dailyToggle.fs }
-    local s1, s2 = f.sections[1], f.sections[2]
+    local s1, s2 = f.sections[2], f.sections[3]
     check(s2 ~= nil, "daily section exists" .. tag)
     check(s1 and ay + 22 == s1.bottom, "purchase buttons end their section without a gap" .. tag)
     for i, qid in ipairs(VP.Daily.QuestOrder) do

@@ -586,9 +586,45 @@ function P.NextMilestone(prof, skill)
   return prof.target
 end
 
+-- Общая глубина закупки: 1 = текущий шаг, 0 = весь оставшийся маршрут.
+-- nil сохраняет старую настройку до первого изменения ползунка.
+function P.ShoppingCount(prof, skill)
+  local count = 0
+  for _, step in ipairs(prof.steps or {}) do
+    if step.to > (tonumber(skill) or 0) then count = count + 1 end
+  end
+  return math.max(1, count)
+end
+
+function P.SetShoppingSteps(value, prof, skill)
+  local d = VP.InitDB()
+  local max = P.ShoppingCount(prof, skill)
+  value = math.max(1, math.min(max, math.floor((tonumber(value) or 1) + 0.5)))
+  d.shoppingSteps = value == max and 0 or value
+  d.enchScrollBatch = nil
+  if d.bulk then d.bulk.auth = nil end
+  VP.RequestUpdate()
+end
+
+function P.ShoppingTarget(prof, skill)
+  local value = tonumber(VP.InitDB().shoppingSteps)
+  if not value then return nil end
+  if value <= 0 then return prof.target end
+  local count = 0
+  for _, step in ipairs(prof.steps or {}) do
+    if step.to > (tonumber(skill) or 0) then
+      count = count + 1
+      if count >= value then return step.to end
+    end
+  end
+  return prof.target
+end
+
 -- Target level for bulk buying, clamped to skill+1 .. target.
 function P.BulkTarget(prof, skill)
   local db = VP.InitDB()
+  local selected = P.ShoppingTarget(prof, skill)
+  if selected then return selected end
   local t = tonumber(db.bulk and db.bulk.target)
   local lo = math.min(prof.target, (tonumber(skill) or 0) + 1)
   if not t then t = P.NextMilestone(prof, skill) end
@@ -600,6 +636,7 @@ end
 
 function P.BulkOn()
   local db = VP.InitDB()
+  if db.shoppingSteps ~= nil then return db.shoppingSteps == 0 or db.shoppingSteps > 1 end
   return type(db.bulk) == "table" and db.bulk.on == true
 end
 

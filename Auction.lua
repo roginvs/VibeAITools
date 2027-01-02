@@ -2109,6 +2109,7 @@ function A.BulkEstimate(plan)
 end
 
 function A.BulkAuthorized(plan)
+  if VP.InitDB().shoppingSteps ~= nil then return true end
   local b = A.BulkState()
   if not plan.bulk or not b.auth then return false end
   return b.authTarget == plan.bulk.target

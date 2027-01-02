@@ -1,3 +1,7 @@
+-- Optional local replay fixture; portable tests do not require private SavedVariables.
+local fixture = io.open("/workspace/svwar/account.lua", "r")
+if not fixture then print("SKIP: private replay fixture /workspace/svwar is absent"); return end
+fixture:close()
 
 dofile("tests/mock.lua")
 MOCK.skills = { { name = "Ювелирное дело", rank = 444, max = 450 }, { name = "Наложение чар", rank = 450, max = 450 } }

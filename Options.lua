@@ -518,6 +518,29 @@ function UI.CreateOptions(f)
   local modeInfo = label(box, "", 4, -46, 620)
   f.bulkInfo = modeInfo
 
+  local shoppingLabel = label(box, "", 0, 0, 500)
+  local shopping = CreateFrame("Slider", "VibeAIToolsShoppingSteps", box, "OptionsSliderTemplate")
+  shopping:SetMinMaxValues(1, 2)
+  shopping:SetValueStep(1)
+  shopping:SetHeight(18)
+  f.shoppingSteps, f.shoppingStepsLabel = shopping, shoppingLabel
+  local function applyShopping(self)
+    if self.refreshing or not optionsAllowed() then return end
+    local prof = VP.Modes.Profession()
+    local _, skill = VP.Planner.GetSkill(prof)
+    VP.Planner.SetShoppingSteps(self:GetValue(), prof, skill)
+    VP.Refresh()
+  end
+  shopping:SetScript("OnValueChanged", function(self, value)
+    if self.refreshing then return end
+    local prof = VP.Modes.Profession()
+    local _, skill = VP.Planner.GetSkill(prof)
+    local max = VP.Planner.ShoppingCount(prof, skill)
+    shoppingLabel:SetText("Шагов закупки (включая текущий): " .. (value >= max and "весь маршрут" or tostring(math.floor(value + 0.5))))
+  end)
+  shopping:SetScript("OnMouseUp", applyShopping)
+  tip(shopping, "Сколько шагов покупать", "1 — все материалы текущего шага; 2, 3 и далее — на несколько шагов. Крайнее правое положение — весь оставшийся маршрут. Настройка общая для ювелирки, чар и кузнечного дела. Покупки только по ЛКМ на аукционе.")
+
   -- Покупки
   f.sections[2] = { title = sectionTitle(box, "Покупки"), widgets = {} }
   f.optCap = label(box, "", 4, -90, 250)
@@ -1071,7 +1094,7 @@ function UI.LayoutOptions(f)
 
   local controls = {
     "workMode", "junkBtn", "earnMinus", "earnPlus", "earnLimitLabel", "earnMaxMinus", "earnMaxPlus", "earnMaxLabel",
-    "bulkLabel", "bulkMinus", "bulkEdit", "bulkPlus", "bulkMode", "bulkInfo",
+    "shoppingSteps", "shoppingStepsLabel", "bulkLabel", "bulkMinus", "bulkEdit", "bulkPlus", "bulkMode", "bulkInfo",
     "optCap", "optEdit", "capMinus", "capPlus", "optRaise", "capInfo",
     "rebuy", "clearTransit", "bulkReauth", "sellToggle", "sellPriceMode", "sellPreview",
     "bagToggle", "bagNow", "bagEvictToggle", "emblemToggle", "emblemMinus", "emblemPlus", "emblemReserveLabel",
@@ -1229,9 +1252,29 @@ function UI.LayoutOptions(f)
     y = y + 24
   end
 
+  if view == "jc" or view == "ench" or view == "bs" then
+    local prof = VP.Modes.Get(view).prof
+    prof = VP.professions[prof]
+    local _, skill = VP.Planner.GetSkill(prof)
+    local max = VP.Planner.ShoppingCount(prof, skill)
+    local selected = tonumber(db.shoppingSteps)
+    local value = selected == 0 and max or math.min(max, selected or 1)
+    section("Глубина закупки")
+    f.shoppingStepsLabel:SetText("Шагов закупки (включая текущий): " .. (selected == 0 and "весь маршрут" or tostring(value))
+      .. (selected == nil and " (сейчас прежний режим)" or ""))
+    text(f.shoppingStepsLabel, f.shoppingStepsLabel:GetText())
+    f.shoppingSteps.refreshing = true
+    f.shoppingSteps:SetMinMaxValues(1, math.max(2, max))
+    f.shoppingSteps:SetValue(value)
+    f.shoppingSteps.refreshing = nil
+    UI.Place(f.shoppingSteps, box, 12, y + 8, W - 24, 18)
+    f.shoppingSteps:Show()
+    y = y + 44
+  end
+
   if view == "jc" then
     section("Закупка для ювелирного дела")
-    if bulk then
+    if bulk and db.shoppingSteps == nil then
       stepper(f.bulkLabel, f.bulkMinus, f.bulkEdit, f.bulkPlus, f.bulkMode)
       if tostring(f.bulkInfo:GetText() or "") ~= "" then text(f.bulkInfo, f.bulkInfo:GetText()) end
     end
@@ -1245,9 +1288,10 @@ function UI.LayoutOptions(f)
     if f.open and f.open[key] ~= nil then expanded = f.open[key] end
     f.materialsToggle:SetText((expanded and "Скрыть" or "Показать") .. " материалы до " .. tostring(target))
     -- 0.12.3: purchase buttons side by side.
-    local first = bulk and f.bulkReauth or f.bulkMode
+    local first = db.shoppingSteps == nil and (bulk and f.bulkReauth or f.bulkMode) or nil
     local rowButtons = {}
-    for _, b in ipairs({ first, f.materialsToggle }) do
+    local purchaseButtons = first and { first, f.materialsToggle } or { f.materialsToggle }
+    for _, b in ipairs(purchaseButtons) do
       setShown(b, true)
       if b:IsShown() then rowButtons[#rowButtons + 1] = b end
     end

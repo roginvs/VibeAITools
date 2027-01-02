@@ -230,9 +230,59 @@ function EN.Build()
   plan.need = need
   preferOrange(plan)
   if EN.PlanScrollBatch then EN.PlanScrollBatch(plan) end
+  if EN.ApplyShoppingSteps then EN.ApplyShoppingSteps(plan) end
   return plan
 end
 
+
+-- Закупка на выбранное число шагов не зависит от числа крафтов в партии
+-- заработка. Текущий рецепт (включая оранжевую замену) остаётся неизменным.
+function EN.ApplyShoppingSteps(plan)
+  local target = VP.Planner.ShoppingTarget(plan.prof, plan.skill)
+  if not target or plan.state ~= "level" or not plan.step then return end
+  local prof, skill = plan.prof, plan.skill
+  local gross, vellumGross, segment, order, seen = {}, {}, {}, {}, {}
+  local function add(id, count, vellum)
+    local t = vellum and vellumGross or gross
+    t[id] = (t[id] or 0) + count
+    if not seen[id] then seen[id] = true; order[#order + 1] = id end
+  end
+  local first = true
+  for _, step in ipairs(prof.steps) do
+    if step.to > skill and step.from < target then
+      local spell = first and plan.spell or step.spell
+      if not first and step.alt and not EN.Knows(spell) and EN.Knows(step.alt) then spell = step.alt end
+      local recipe = prof.recipes[spell]
+      local from, to = math.max(skill, step.from), math.min(step.to, target)
+      local rod = isRodStep(prof, step)
+      local count = rod and 1 or craftsToReach(recipe, from, to)
+      if rod and n(plan.owned, step.item) > 0 then count = 0 end
+      -- При временном оранжевом рецепте закупаем его текущую партию;
+      -- остаток шага считаем по основному рецепту, если замена сереет раньше.
+      local reached = recipe.colors and recipe.colors[4] or to
+      if first and reached < to then
+        local base = prof.recipes[step.spell]
+        local rest = craftsToReach(base, math.max(from, reached), to)
+        for _, rg in ipairs(base.reagents) do add(rg[1], rg[2] * rest) end
+        if usesScrolls(step, step.spell) then local v = vellumFor(step); if v then add(v, rest, true) end end
+      end
+      for _, rg in ipairs(recipe.reagents) do add(rg[1], rg[2] * count) end
+      if usesScrolls(step, spell) then local v = vellumFor(step); if v then add(v, count, true) end end
+      segment[#segment + 1] = { step = step, spell = spell, recipe = recipe, crafts = count, from = from, to = to }
+      first = false
+    end
+  end
+  local need = {}
+  for _, id in ipairs(order) do
+    local missing = (gross[id] or 0) + (vellumGross[id] or 0) - countOwned(plan, id)
+    if missing > 0 then need[id] = missing end
+  end
+  plan.gross, plan.vellumGross = gross, vellumGross
+  plan.segment, plan.segmentTo = segment, target
+  plan.need, plan.needFull, plan.needOrder = need, need, order
+  plan.goldCapped = nil
+  plan.shoppingTarget = target
+end
 
 -- 0.13.12: leveling prefers an available orange recipe over a yellow route step.
 -- Colours of recipes outside the route come from the open enchanting window or the
@@ -1739,11 +1789,11 @@ do
       local c = recipe.colors
       local threshold = c and c[2]
       if c and c[2] <= skill and plan.formulaFallback then threshold = c[3] end
-      if threshold and threshold > skill then limit = math.min(limit, threshold) end
+      if d.shoppingSteps == nil and threshold and threshold > skill then limit = math.min(limit, threshold) end
       wanted = craftsToReach(recipe, skill, math.max(skill, limit))
       if not wanted or wanted <= 0 then wanted = plan.crafts or 1 end
     end
-    local cap = VP.Earn and VP.Earn.Batch and VP.Earn.Batch() or 20
+    local cap = d.shoppingSteps ~= nil and math.max(1, wanted) or (VP.Earn and VP.Earn.Batch and VP.Earn.Batch() or 20)
     wanted = math.max(1, math.min(wanted, cap))
 
     local items, order = {}, {}
@@ -1780,7 +1830,7 @@ do
       end
     end
 
-    local money = GetMoney and tonumber((GetMoney())) or nil
+    local money = d.shoppingSteps == nil and GetMoney and tonumber((GetMoney())) or nil
     local prices = {}
     for _, id in ipairs(order) do
       local unit = VP.Prices and VP.Prices.ByID and VP.Prices.ByID(prof, id)

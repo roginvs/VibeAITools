@@ -175,6 +175,12 @@ function VP.ValidateDB(d)
     if type(d.autoBags) ~= "boolean" then d.autoBags = defaults.autoBags end
     if type(d.autoBagsEvict) ~= "boolean" then d.autoBagsEvict = defaults.autoBagsEvict end
   end)
+  section("shoppingSteps", function()
+    if d.shoppingSteps ~= nil then
+      local value = tonumber(d.shoppingSteps)
+      d.shoppingSteps = value and value == value and math.max(0, math.min(1000, math.floor(value))) or nil
+    end
+  end)
   section("capPercent", function()
     local n = tonumber(d.capPercent)
     if not n then d.capPercent = defaults.capPercent
