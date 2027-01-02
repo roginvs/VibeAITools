@@ -126,13 +126,13 @@ function PR.Decide(plan)
     local text
     if kind == "buy" and VP.Auction.results and VP.Auction.results[1] then
       local lot = VP.Auction.results[1]
-      text = "ЛКМ: купить " .. row.name .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
+      text = "я куплю " .. row.name .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
     else
-      text = "ЛКМ: найти на аукционе " .. row.name .. " x" .. need .. " для просеивания"
+      text = "я найду на аукционе " .. row.name .. " x" .. need .. " для просеивания"
     end
     return { click = kind == "buy" and "buy" or "search", buy = { id = row.ore, count = need }, earn = true, label = text, todo = text }
   end
-  local text = "Иди к аукционеру: купить " .. row.name .. " x" .. need .. " для просеивания (прибыль ~"
+  local text = "Иди к аукционеру и открой аукцион. Я найду и куплю " .. row.name .. " x" .. need .. " для просеивания (прибыль ~"
     .. VP.Money(best.profit) .. " за 5 шт.)"
   return { click = "window", earn = true, plannedBuy = { id = row.ore, count = need }, label = text, todo = text }
 end

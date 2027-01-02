@@ -7,11 +7,11 @@ end
 local function plain(s)
   return (tostring(s or "")):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
 end
-local function has(s, sub) return type(s) == "string" and s:find(sub, 1, true) ~= nil end
+local function has(s, sub) return type(s) == "string" and (s:gsub("Я ", "я ")):find((sub:gsub("Я ", "я ")), 1, true) ~= nil end
 
-local verbs = { "жди", "иди", "купи", "открой", "сделай", "выучи", "зажми", "нажми", "забери", "заберите",
+local verbs = { "купи", "сделай", "выучи", "забери", "найди", "жди", "иди", "я куплю", "открой", "я изготовлю", "я выучу", "зажми", "нажми", "я заберу", "заберите",
   "используй", "подожди", "дождись", "проверь", "продай", "освободи", "закрой", "выйди",
-  "возьми", "введи", "сдай", "раскрой", "собери", "сбрось", "подтверди", "найди", "выполни",
+  "возьми", "введи", "сдай", "раскрой", "собери", "сбрось", "подтверди", "я найду", "выполни",
   "отнеси", "вернись", "ищу", "забираю", "куплено", "покупка", "выставляю", "делаю", "хватит", "изучаю", "перейди", "выбери", "достигни", "изучаю" }
 local function hasVerb(s)
   for _, v in ipairs(verbs) do
@@ -120,7 +120,7 @@ reset(135, { known = jade })
 check(VP.plan.part.spell == 36524, "135 still jade")
 reset(136, { known = jade })
 check(VP.plan.current.option.id == "jade" and VP.plan.part.spell == 25613, "136 switches to golden dragon")
-check(has(tip(), "выучи Кольцо золотого дракона"), "136 tells to learn golden dragon: " .. tip())
+check(has(tip(), "я выучу Кольцо золотого дракона"), "136 tells to learn golden dragon: " .. tip())
 check(has(tip(), "Тимоти Джонс"), "136 names trainer")
 reset(136, { known = { 25613 } })
 check(VP.plan.part.spell == 25613, "known golden dragon is chosen at 136")
@@ -129,7 +129,7 @@ reset(120, { known = { 36524 } })
 check(has(select(2, tip()), "На навыке 125"), "preview Expert at 120")
 reset(125, { known = jade })
 check(VP.plan.rankNeeded == nil, "learning Expert is optional before 150")
-check(has(select(2, tip()), "выучи Умелец"), "remind Expert from 125")
+check(has(select(2, tip()), "я выучу Умелец"), "remind Expert from 125")
 reset(125, { known = jade, max = 225 })
 check(VP.plan.rankReminder == nil or VP.plan.rankReminder.name ~= "Умелец", "no Expert reminder after learning")
 reset(150, { known = jade })
@@ -145,7 +145,7 @@ reset(130, { known = jade })
 ClassTrainerFrame:Show()
 MOCK.trainer = { { name = "Ювелирное дело", rank = "Умелец", category = "available" } }
 VP.Refresh()
-check(VP.decision.click == "learn" and has(select(2, tip()), "выучи Умелец"), "trainer can teach Expert early: " .. tip())
+check(VP.decision.click == "learn" and has(select(2, tip()), "я выучу Умелец"), "trainer can teach Expert early: " .. tip())
 
 -- No known alternatives: buy design through the normal AH flow.
 reset(120, {})
@@ -153,7 +153,7 @@ check(VP.plan.current.option.id == "agate", "no alternatives -> agate")
 check(VP.plan.buyNow[20970] == 1, "known-missing design is on shopping list")
 check((UI.NextBuy(VP.plan) or {}).id == 20970, "design is bought first")
 local first, all = tip()
-check(has(first, "купи эскиз: Подвеска Агатового Щита"), "buy design action: " .. first)
+check(has(first, "я куплю эскиз: Подвеска Агатового Щита"), "buy design action: " .. first)
 check(has(all, "Нил Аллен, Гавань Менетил"), "tooltip names cheaper vendor")
 check(has(all, "Дальше:") and #VP.decision.nextActions > 0, "design has next actions")
 
@@ -181,7 +181,7 @@ VP.Refresh()
 -- 90z lot with no cheaper lots sets the market itself and is within the cap.
 check(VP.Auction.Reference(VP.plan.prof, 20970) == 900000, "single design lot sets scan market reference")
 check(#MOCK.bids == 0 and VP.decision.click == "buy", "design within scan-based cap is offered for one click: " .. tostring(VP.decision.click))
-check(has(tip(), "купи эскиз") and has(select(2, tip()), "Нил Аллен, Гавань Менетил"), "design tooltip still names cheaper vendor: " .. select(2, tip()))
+check(has(tip(), "я куплю эскиз") and has(select(2, tip()), "Нил Аллен, Гавань Менетил"), "design tooltip still names cheaper vendor: " .. select(2, tip()))
 
 -- Every state: tooltip first line and left-click hint are instructions.
 local function ah(items, price)
@@ -201,30 +201,30 @@ local function jadeAuction(price)
 end
 
 local states = {
-  { "profession not learned", function() reset(nil) end, "выучи Ювелирное дело" },
-  { "profession not learned, trainer open", function() reset(nil); ClassTrainerFrame:Show(); MOCK.trainer={{name="Ювелирное дело",rank="Ученик",category="available"}} end, "выучи" },
+  { "profession not learned", function() reset(nil) end, "я выучу Ювелирное дело" },
+  { "profession not learned, trainer open", function() reset(nil); ClassTrainerFrame:Show(); MOCK.trainer={{name="Ювелирное дело",rank="Ученик",category="available"}} end, "я выучу" },
   { "wrong trainer", function() reset(nil); ClassTrainerFrame:Show() end, "Тимоти Джонс" },
-  { "missing mats", function() reset(120,{known=jade}) end, "купи" },
-  { "needs design", function() reset(120,{}) end, "купи эскиз" },
-  { "design in bags", function() reset(120,{bags={[20970]=1}}) end, "Главное: выучи Подвеска Агатового Щита по эскизу (сумки)" },
+  { "missing mats", function() reset(120,{known=jade}) end, "я куплю" },
+  { "needs design", function() reset(120,{}) end, "я куплю эскиз" },
+  { "design in bags", function() reset(120,{bags={[20970]=1}}) end, "Главное: я выучу Подвеска Агатового Щита по эскизу (сумки)" },
   { "design in bank", function() reset(120,{bank={[20970]=1}}) end, "банк" },
-  { "design in mail", function() reset(120,{}); VP.db.mail[20970]=1 end, "забери" },
+  { "design in mail", function() reset(120,{}); VP.db.mail[20970]=1 end, "я заберу" },
   { "design in transit", function() reset(120,{}); VP.Mail.AddRecord(20970,1,"design") end, "дождись доставки" },
-  { "needs trainer recipe", function() reset(136,{known={36524}}) end, "выучи Кольцо золотого дракона" },
+  { "needs trainer recipe", function() reset(136,{known={36524}}) end, "я выучу Кольцо золотого дракона" },
   { "recipe state unknown", function() reset(1,{unscanned=true,bags={[2840]=20}}); VP.db.recipes.jc={} end, nil },
   { "recipe unknown, materials owned", function()
     reset(82,{unscanned=true,bags={[1210]=100,[20817]=100,[20816]=100}})
     local original=VP.Planner.KnowsRecipe
     VP.Planner.KnowsRecipe=function(p,spell) if spell==25287 then return nil end return original(p,spell) end
   end, "проверь" },
-  { "rank cap", function() reset(150,{known={36524,25613},max=150}) end, "выучи Умелец" },
+  { "rank cap", function() reset(150,{known={36524,25613},max=150}) end, "я выучу Умелец" },
   { "rank at trainer", function() reset(150,{max=150}); ClassTrainerFrame:Show(); MOCK.trainer={{name="Ювелирное дело",rank="Умелец",category="available"}} end, "Умелец" },
   { "bank materials", function() reset(120,{known=jade,bank=jadeMats}) end, "банк" },
-  { "mail pending", function() reset(120,{known=jade}); VP.db.mail[1529]=40 end, "забери Нефрит x40 (почта)" },
-  { "mailbox open", function() reset(120,{known=jade}); MailFrame:Show(); MOCK.mail={{items={{id=1529,count=40}}}}; MOCK.fire("MAIL_SHOW") end, "забери" },
+  { "mail pending", function() reset(120,{known=jade}); VP.db.mail[1529]=40 end, "я заберу Нефрит x40 (почта)" },
+  { "mailbox open", function() reset(120,{known=jade}); MailFrame:Show(); MOCK.mail={{items={{id=1529,count=40}}}}; MOCK.fire("MAIL_SHOW") end, "я заберу" },
   { "in transit", function() reset(120,{known=jade,bags=onlyOther}); VP.Mail.AddRecord(1529,40,"jade") end, "дождись доставки" },
   { "in transit at AH", function() reset(120,{known=jade,bags=onlyOther}); VP.Mail.AddRecord(1529,40,"jade"); ah() end, nil },
-  { "AH search", function() reset(120,{known=jade,bags=onlyOther}); ah() end, "найди" },
+  { "AH search", function() reset(120,{known=jade,bags=onlyOther}); ah() end, "я куплю" },
   { "AH waiting", function() reset(120,{known=jade,bags=onlyOther}); ah(); VP.Refresh(); UI.Perform(VP.decision) end, "Ищу" },
   { "AH throttled", function() reset(120,{known=jade,bags=onlyOther}); ah(); MOCK.canQuery=false; VP.Refresh(); UI.Perform(VP.decision) end, "Ищу" },
   { "AH above cap", function() reset(120,{known=jade,bags=onlyOther}); ah(jadeAuction(10000),1000); search() end, nil, function()
@@ -232,7 +232,7 @@ local states = {
       check(VP.decision.click == "buy" and VP.Auction.Reference(VP.plan.prof, 1529) == 10000, "AH above Auctionator price: scan market sets reference, lot offered")
     end },
   { "AH no lots", function() reset(120,{known=jade,bags=onlyOther}); ah({},1000); search() end, "с ценой выкупа" },
-  { "AH buy", function() reset(120,{known=jade,bags=onlyOther}); ah(jadeAuction(1000),1000); search() end, "купи" },
+  { "AH buy", function() reset(120,{known=jade,bags=onlyOther}); ah(jadeAuction(1000),1000); search() end, "я куплю" },
   { "AH confirmation", function() reset(120,{known=jade,bags=onlyOther}); ah(jadeAuction(1000)); search(); UI.Perform(VP.decision) end, nil, function()
       -- The click placed one bid; until the server confirms it the addon waits and does not buy again.
       check(#MOCK.bids == 1 and VP.Mail.HasPending(), "AH purchase: one bid placed, waiting for server confirmation")
@@ -240,8 +240,8 @@ local states = {
     end },
   { "AH no money", function() reset(120,{known=jade,bags=onlyOther,money=1}); MOCK.money=0; ah(jadeAuction(1000),1000); search() end, "ещё" },
   { "purchase confirmation pending", function() reset(120,{known=jade,bags=onlyOther}); ah(jadeAuction(1000),1000); search(); UI.Perform(VP.decision) end, nil },
-  { "open profession", function() reset(120,{known=jade,bags=jadeMats}) end, "Главное: сделай Тяжелое нефритовое кольцо x17 (ювелирное дело)" },
-  { "craft", function() reset(120,{known=jade,bags=jadeMats}); TradeSkillFrame:Show(); MOCK.trade={{spell=36524,colour="optimal",avail=16}} end, "сделай" },
+  { "open profession", function() reset(120,{known=jade,bags=jadeMats}) end, "Главное: Открой ювелирное дело. Я изготовлю Тяжелое нефритовое кольцо x17 (ювелирное дело)" },
+  { "craft", function() reset(120,{known=jade,bags=jadeMats}); TradeSkillFrame:Show(); MOCK.trade={{spell=36524,colour="optimal",avail=16}} end, "я изготовлю" },
   { "hidden recipe", function() reset(120,{known=jade,bags=jadeMats}); TradeSkillFrame:Show(); MOCK.trade={} end, "фильтры" },
   { "bags full", function()
       reset(120,{known=jade,bags={ [1529]=40,[20817]=40,[3575]=80,[3577]=80,[20816]=80 }})
@@ -262,7 +262,7 @@ local states = {
   { "450 quest", function() reset(450,{max=450,bags={[36923]=1}}) end, "Недостающий камень" },
   { "450 no materials", function() reset(450,{max=450}) end, "Тимоти Джонсу" },
   { "450 tokens", function() reset(450,{max=450,bags={[41596]=2}}) end, "Тиффани Картье" },
-  { "450 design owned", function() reset(450,{max=450,bags={[42306]=1}}) end, "ЛКМ: выучи Эскиз:" },
+  { "450 design owned", function() reset(450,{max=450,bags={[42306]=1}}) end, "я выучу Эскиз:" },
   { "450 dragon eye", function() reset(450,{max=450,known={56081},bags={[42225]=1}}) end, "Ясное око дракона" },
   { "combat", function() reset(120,{known=jade}); MOCK.combat=true end, "окончания боя" },
   { "instance", function() reset(120,{known=jade}); MOCK.instance="party" end, "Нажми ЛКМ по VibeAITools, чтобы обновить" },
@@ -379,7 +379,7 @@ MOCK.fire("CHAT_MSG_SYSTEM","Вы выиграли торги по предме�
 AuctionFrame:Hide()
 VP.Refresh()
 check(VP.Mail.TransitPending()[20970]==1,"design flow: purchase tracked in transit")
-check(has(tip(),"дождись доставки и забери Эскиз: подвеска Агатового Щита"),"design flow: transit instruction: "..tip())
+check(has(tip(),"дождись доставки; на почте я заберу Эскиз: подвеска Агатового Щита"),"design flow: transit instruction: "..tip())
 check((VP.plan.buyNow[20970] or 0)==0,"design flow: no rebuy in transit")
 
 MailFrame:Show()
@@ -390,7 +390,7 @@ MailFrame:Hide()
 MOCK.fire("MAIL_CLOSED")
 VP.Refresh()
 check((VP.plan.mail[20970] or 0)>=1,"design flow: arrived design tracked as mail")
-check(tip()=="Главное: забери Эскиз: подвеска Агатового Щита x1 (почта)","design flow: collect instruction: "..tip())
+check(tip()=="Главное: Открой почтовый ящик. Я заберу Эскиз: подвеска Агатового Щита x1 (почта)","design flow: collect instruction: "..tip())
 
 MailFrame:Show()
 MOCK.fire("MAIL_SHOW")
@@ -411,7 +411,7 @@ designBtn.GetAttribute=function(self,k) return attrs[k] end
 VP.Refresh()
 check(VP.decision.click=="design","design flow: learn decision: "..tostring(VP.decision.label))
 check(attrs.type1=="item" and attrs.item1=="0 1","design flow: secure item attributes: "..tostring(attrs.type1).." "..tostring(attrs.item1))
-check(tip()=="Главное: выучи Подвеска Агатового Щита по эскизу (сумки)","design flow: learn instruction: "..tip())
+check(tip()=="Главное: я выучу Подвеска Агатового Щита по эскизу (сумки)","design flow: learn instruction: "..tip())
 
 local secureUses=0
 UseContainerItem=function(bag,slot)

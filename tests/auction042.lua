@@ -213,9 +213,9 @@ end
 VP.Refresh()
 check(goodsLeft() == 0 and UI.NextBuy(VP.plan) == nil, "nothing left to buy")
 check(VP.decision.click == "window", "completed purchases do not offer search or buy: " .. tostring(VP.decision.click))
-check(UI.LauncherText(VP.decision, VP.plan) == "Иди на почту / забери покупки",
+check(UI.LauncherText(VP.decision, VP.plan) == "Открой почтовый ящик — я заберу покупки",
   "launcher says go to mail: " .. tostring(UI.LauncherText(VP.decision, VP.plan)))
-check(has(UI.Instruction(VP.decision, VP.plan), "Главное: дождись доставки и забери") and has(UI.Instruction(VP.decision, VP.plan), "(почта)"), "main instruction says go to mail")
+check(has(UI.Instruction(VP.decision, VP.plan), "Главное: дождись доставки; на почте я заберу") and has(UI.Instruction(VP.decision, VP.plan), "(почта)"), "main instruction says go to mail")
 
 MOCK.queries = {}
 UI.Perform(VP.decision)

@@ -4,7 +4,7 @@ local function check(cond, msg)
   checks = checks + 1
   if not cond then fails = fails + 1; print("FAIL " .. msg) end
 end
-local function has(s, sub) return type(s) == "string" and s:find(sub, 1, true) ~= nil end
+local function has(s, sub) return type(s) == "string" and (s:gsub("Я ", "я ")):find((sub:gsub("Я ", "я ")), 1, true) ~= nil end
 local function plain(s) return (tostring(s or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
 
 MOCK.skills = { { name = "Ювелирное дело", rank = 150, max = 150 } }
@@ -42,20 +42,20 @@ local train = find(tasks.required, "train")
 local vendor = find(tasks.optional, "vendor")
 check(train and train.place == "trainer" and train.priority == "required", "training is a required trainer task")
 check(vendor and vendor.place == "vendor" and vendor.priority == "optional", "vendor sale is optional")
-check(has(text, "Главное: выучи Умелец (тренер ювелиров, Даларан, Тимоти Джонс)"), "main training action: " .. text)
-check(has(text, "\nМожно заодно: продай торговцу Кольцо с тигровым глазом x3"), "optional vendor action: " .. text)
+check(has(text, "Главное: Открой окно учителя. Я выучу Умелец (тренер ювелиров, Даларан, Тимоти Джонс)"), "main training action: " .. text)
+check(has(text, "\nМожно заодно: я продам торговцу Кольцо с тигровым глазом x3"), "optional vendor action: " .. text)
 check(not has(text, "на выбор"), "single required task is not a choice")
-check(has(table.concat(VP.decision.nextActions, " | "), "купи Мифриловый слиток x80 (аукцион)"),
+check(has(table.concat(VP.decision.nextActions, " | "), "Я куплю Мифриловый слиток x80 (аукцион)"),
   "next actions continue after training")
-check(has(table.concat(VP.decision.nextActions, " | "), "сделай Мифриловая филигрань"), "next actions include crafting")
+check(has(table.concat(VP.decision.nextActions, " | "), "я изготовлю Мифриловая филигрань"), "next actions include crafting")
 local lines, whole = tooltip()
 local separate = false
 for _, l in ipairs(lines) do if l:find("^Можно заодно: ") then separate = true end end
-check(separate and has(lines[1], "Главное: выучи"), "tooltip separates main and optional tasks: " .. whole)
+check(separate and has(lines[1], "Я выучу"), "tooltip separates main and optional tasks: " .. whole)
 check(has(plain(VP.Tooltip.Build(VP.decision, VP.plan)[2]), "Можно заодно:"), "simple tooltip separates optional tasks")
 
 UI.Perform(VP.decision)
-check(#MOCK.sold == 0 and has(UI.hint.text:GetText(), "Главное: выучи"), "click without an open place shows the message")
+check(#MOCK.sold == 0 and has(UI.hint.text:GetText(), "Я выучу"), "click without an open place shows the message")
 ClassTrainerFrame:Show()
 MOCK.trainer = { { name = "Ювелирное дело", rank = "Умелец", category = "available" } }
 refresh()
@@ -79,10 +79,10 @@ text, tasks = refresh()
 print("mail + auction: " .. text:gsub("\n", " | "))
 check(find(tasks.required, "buy") and find(tasks.required, "mail"), "buying and collecting mail are both required")
 check(tasks.choice, "independent tasks are choices")
-check(has(text, "Главное (на выбор): купи Мифриловый слиток x79 (аукцион) или забери Мифриловый слиток x1 (почта)"),
+check(has(text, "Главное (на выбор): Открой аукцион. Я куплю Мифриловый слиток x79 (аукцион) или Открой почтовый ящик. Я заберу Мифриловый слиток x1 (почта)"),
   "choice between auction and mail: " .. text)
 local nextText = table.concat(VP.decision.nextActions, " | ")
-check(has(nextText, "сделай Мифриловая филигрань") and not has(nextText, "забери Мифриловый слиток"),
+check(has(nextText, "я изготовлю Мифриловая филигрань") and not has(nextText, "забери Мифриловый слиток"),
   "next actions list dependent crafting without repeating choices: " .. nextText)
 
 AuctionFrame:Show()
@@ -114,7 +114,7 @@ text, tasks = refresh()
 print("nothing optional: " .. text:gsub("\n", " | "))
 check(#tasks.required == 1 and tasks.required[1].kind == "craft", "only crafting is required: " .. text)
 check(#tasks.optional == 0, "no optional tasks")
-check(text == "Главное: сделай Мифриловая филигрань x45 (ювелирное дело)", "exact crafting message: " .. text)
+check(text == "Главное: Открой ювелирное дело. Я изготовлю Мифриловая филигрань x45 (ювелирное дело)", "exact crafting message: " .. text)
 check(not has(text, "Можно заодно"), "no empty optional section")
 lines, whole = tooltip()
 check(not has(whole, "Можно заодно"), "tooltip has no optional section")
@@ -131,7 +131,7 @@ MOCK.fire("MAIL_CLOSED")
 text, tasks = refresh()
 check(find(tasks.optional, "moneymail") ~= nil, "money-only mail is optional: " .. text)
 check(#tasks.required == 1 and tasks.required[1].kind == "craft", "money-only mail does not block progress")
-check(has(text, "Можно заодно: забери деньги из почты: 5з"), "money mail hint: " .. text)
+check(has(text, "Можно заодно: на почте я заберу деньги: 5з"), "money mail hint: " .. text)
 
 -- At most three optional actions, nearest or most useful first.
 MOCK.bags[0][#MOCK.bags[0] + 1] = { id = 25439, count = 1 }

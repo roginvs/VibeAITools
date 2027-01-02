@@ -161,7 +161,7 @@ AuctionFrame:Hide()
 MOCK.fire("AUCTION_HOUSE_CLOSED")
 setBags(true)
 local d = refresh()
-check(contains(d.label, "Иди к аукционеру: выставить") and d.noGold, "away from AH: go sell first: " .. desc(d))
+check(contains(d.label, "Я выставлю на продажу") and d.noGold, "away from AH: go sell first: " .. desc(d))
 -- Away from the auction house.
 setBags(false)
 d = refresh()

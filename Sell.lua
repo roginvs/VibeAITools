@@ -573,22 +573,22 @@ function S.FullBagsText(plan, full)
 
   local hasAH, hasVendor = #ahGroups > 0, #vendorGroups > 0
   if hasAH and hasVendor then
-    local v = "продай торговцу " .. describe(vendorGroups, false)
-    local a = "выставь на аукционе " .. describe(ahGroups, true)
+    local v = "я продам торговцу " .. describe(vendorGroups, false)
+    local a = "я выставлю на аукционе " .. describe(ahGroups, true)
     if VP.Auction and VP.Auction.IsOpen() then
       return prefix .. a .. ", " .. v
     end
     return prefix .. v .. ", " .. a
   elseif hasAH then
     if VP.Auction and VP.Auction.IsOpen() then
-      return prefix .. "выставь на аукционе " .. describe(ahGroups, true)
+      return prefix .. "я выставлю на аукционе " .. describe(ahGroups, true)
     end
-    return prefix .. "иди на аукцион и выставь " .. describe(ahGroups, true)
+    return prefix .. "открой аукцион - я выставлю " .. describe(ahGroups, true)
   elseif hasVendor then
     if S.IsOpen() then
-      return prefix .. "продай торговцу " .. describe(vendorGroups, false)
+      return prefix .. "я продам торговцу " .. describe(vendorGroups, false)
     end
-    return prefix .. "иди к торговцу и продай " .. describe(vendorGroups, false)
+    return prefix .. "открой окно торговца - я продам " .. describe(vendorGroups, false)
   end
   local start = full and "Сумки полны" or "Мало места в сумках"
   return start .. ", вещей от профессии на продажу нет: освободи место сам (банк или ненужные вещи)"
@@ -639,7 +639,7 @@ end
 -- Sell up to MAX_PER_CLICK stacks. Call only from a click handler.
 function S.Sell(plan)
   if not VP.IsActive() then return "Дождись окончания боя или выйди из подземелья, затем продай изделия от прокачки любому торговцу." end
-  if not S.IsOpen() then return "Иди к любому торговцу: открой его окно и продай изделия от прокачки." end
+  if not S.IsOpen() then return "Открой окно любого торговца - я продам изделия от прокачки." end
   local busy = S.SplitStatus()
   if busy then return busy end
   local fresh = S.FreshPlan(plan) or plan

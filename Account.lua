@@ -190,7 +190,7 @@ function AC.SendDecision()
   end
   local target = shortName(who)
   local label = (target == AC.OWL) and ("сове (" .. target .. ")") or target
-  local text = "отправить " .. label .. ": " .. table.concat(names, ", ") .. " (ЛКМ)"
+  local text = "я отправлю " .. label .. ": " .. table.concat(names, ", ") .. " (ЛКМ)"
   return { click = "sendowl", stacks = stacks, to = who, label = text, todo = text }
 end
 

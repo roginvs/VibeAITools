@@ -76,7 +76,7 @@ AUCTIONATOR_PRICE_DATABASE = { ["WoW Circle 3.3.5a x1_Alliance"] = {
 VP.Refresh()
 check(VP.decision.click ~= "sell", "0 free slots does not vendor AH surplus: " .. tostring(VP.decision.click) .. " " .. tostring(VP.decision.label))
 check(VP.decision.click ~= "craft" and not VP.decision.openJC, "0 free slots does not craft: " .. tostring(VP.decision.click))
-check(tostring(VP.decision.label):find("Сумки полны: иди на аукцион и выставь", 1, true) ~= nil,
+check(tostring(VP.decision.label):find("Сумки полны: открой аукцион - я выставлю", 1, true) ~= nil,
   "full bags name the auction items: " .. tostring(VP.decision.label))
 MOCK.sold = {}
 if VP.decision.click == "sell" then UI.Perform(VP.decision) end

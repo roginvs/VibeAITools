@@ -99,11 +99,12 @@ end
 local function vendor(plan, id, count, where)
   local index, available = merchantItem(id)
   if index and available ~= 0 and VP.InitDB()[key .. "VendorOn"] ~= false then
-    return decision("У торговца: купить " .. name(id) .. " x" .. count .. " (ЛКМ)", key .. "vendor",
+    return decision("я куплю у торговца " .. name(id) .. " x" .. count , key .. "vendor",
       { itemID = id, count = count })
   end
   local off = VP.InitDB()[key .. "VendorOn"] == false and "; покупка по ЛКМ выключена: включи её в настройках профессии или купи вручную" or ""
-  return decision("Купи " .. name(id) .. " x" .. count .. ": " .. where .. off)
+  if off ~= "" then return decision("Купи вручную " .. name(id) .. " x" .. count .. ": " .. where .. off) end
+  return decision("Иди к торговцу: " .. where .. ". Открой его окно — я куплю " .. name(id) .. " x" .. count)
 end
 local function ah(plan, id, count)
   -- Общие поиск/подтверждение/покупка лотов, цены и потолок.
@@ -121,14 +122,15 @@ local function recipeDecision(plan, spell)
   if C.Knows(spell) then return nil end
   if r.source ~= "design" then
     local click = VP.Craft.TrainerOpen() and VP.Craft.NextTrainerService(plan) and key .. "learn" or "window"
-    return decision("Иди " .. prof().trainerText .. ": выучи " .. r.name .. (click == key .. "learn" and " (ЛКМ)" or ""), click)
+    local lead = click == key .. "learn" and "Я выучу " or ("Иди " .. prof().trainerText .. ": открой окно учителя. Я выучу ")
+    return decision(lead .. r.name, click)
   end
   if n(plan.bags, r.design) > 0 then
-    return decision("Выучи " .. name(r.design) .. " x1 из сумки (ЛКМ)", "design", { useDesign = { id = r.design, spell = spell } })
+    return decision("Я выучу " .. name(r.design) .. " x1 из сумки", "design", { useDesign = { id = r.design, spell = spell } })
   end
   if n(plan.bank, r.design) > 0 then return decision("Забери из банка " .. name(r.design) .. " x1 и выучи чертёж") end
   if n(plan.mail, r.design) + n(plan.transit, r.design) > 0 then
-    return decision("Дождись доставки и забери на почте " .. name(r.design) .. " x1")
+    return decision("Дождись доставки и открой почтовый ящик. Я заберу " .. name(r.design) .. " x1")
   end
   local index, available = merchantItem(r.design)
   local missingAH = VP.Auction.IsUnavailable and VP.Auction.IsUnavailable(r.design)
@@ -145,12 +147,13 @@ function C.Decide(plan)
   if not C.CanAct() then return decision(prof().name .. ": пауза в бою, группе, рейде или подземелье") end
   local busy = C.Busy()
   if busy then return decision(busy, "wait") end
-  if VP.Mail.IsOpen() then return decision("На почте: забери письма левым кликом", "mail") end
+  if VP.Mail.IsOpen() then return decision("я заберу письма", "mail") end
   if VP.Mail.HasPending() then return decision("Жду подтверждения покупки на аукционе", "wait") end
   if not plan.learned or plan.rankNeeded then
     local rank = plan.rankNeeded and plan.rankNeeded.name or prof().name
     local click = VP.Craft.TrainerOpen() and VP.Craft.NextTrainerService(plan) and key .. "learn" or "window"
-    return decision("Иди " .. prof().trainerText .. ": выучи " .. rank .. (click == key .. "learn" and " (ЛКМ)" or ""), click)
+    local lead = click == key .. "learn" and "Я выучу " or ("Иди " .. prof().trainerText .. ": открой окно учителя. Я выучу ")
+    return decision(lead .. rank, click)
   end
   if plan.state == "done" then
     return decision("Хватит: " .. prof().name .. " " .. plan.skill .. "/" .. prof().target .. ". " .. C.SocketHint(plan), "window", { done = true })
@@ -159,7 +162,7 @@ function C.Decide(plan)
   -- маршрута защищают общие Sell/SellRules.
   if VP.Sell.IsOpen() then
     plan.sellList, plan.sellItems, plan.sellValue, plan.sellStacks = VP.Sell.VendorList(plan)
-    if plan.sellStacks > 0 then return decision("У торговца: продай готовые изделия x" .. plan.sellItems .. " (ЛКМ)", "sell") end
+    if plan.sellStacks > 0 then return decision("я продам торговцу готовые изделия x" .. plan.sellItems, "sell") end
   end
   if prof().tool and n(plan.bags, prof().tool) == 0 then return vendor(plan, prof().tool, 1, prof().toolVendor) end
   local part = plan.part
@@ -178,16 +181,16 @@ function C.Decide(plan)
     if n(plan.bags, rg[1]) < rg[2] then
       if n(plan.bank, rg[1]) > 0 then return decision("Забери из банка " .. name(rg[1]) .. " x" .. n(plan.bank, rg[1])) end
       if n(plan.mail, rg[1]) + n(plan.transit, rg[1]) > 0 then
-        return decision("Дождись доставки и забери на почте " .. name(rg[1]) .. " x" .. (n(plan.mail, rg[1]) + n(plan.transit, rg[1])))
+        return decision("Дождись доставки и открой почтовый ящик. Я заберу " .. name(rg[1]) .. " x" .. (n(plan.mail, rg[1]) + n(plan.transit, rg[1])))
       end
     end
   end
-  local text = "Сделай " .. part.recipe.name .. " x" .. part.crafts .. " до навыка " .. part.to
+  local text = "я изготовлю " .. part.recipe.name .. " x" .. part.crafts .. " до навыка " .. part.to
   if not VP.Craft.TradeSkillOpen(prof()) then
     return decision("Открой «" .. prof().name .. "»: " .. text, "window", { openJC = true })
   end
   if not VP.Craft.FindRecipe(part.spell) then return decision("Сбрось фильтры в «" .. prof().name .. "»: найди " .. part.recipe.name) end
-  return decision((prof().craftPlace or "В окне профессии") .. ": " .. text .. " (ЛКМ)", key .. "craft")
+  return decision((prof().craftPlace or "В окне профессии") .. ": " .. text , key .. "craft")
 end
 
 function C.Perform(d)

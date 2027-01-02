@@ -562,9 +562,9 @@ function E.AHBuy(plan)
         local text
         if kind == "buy" and A.results and A.results[1] then
           local lot = A.results[1]
-          text = "ЛКМ: купить " .. name .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
+          text = "я куплю " .. name .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
         else
-          text = "ЛКМ: найти на аукционе " .. name .. " x" .. need .. " для " .. row.cut.name
+          text = "я найду на аукционе " .. name .. " x" .. need .. " для " .. row.cut.name
         end
         local d = { click = kind == "buy" and "buy" or "search", buy = { id = row.cut.gem, count = need },
           earn = true, label = text, todo = text }
@@ -721,11 +721,11 @@ function E.Decide(plan)
         if scan and scan.id == s.id and scan.scanned then
           A.sell = scan
           local unit, reason = A.ChooseSellUnit(prof, s)
-          local text = "ЛКМ: выставить " .. s.name .. " x" .. s.count .. " за " .. VP.Money(unit * s.count)
+          local text = "я выставлю " .. s.name .. " x" .. s.count .. " за " .. VP.Money(unit * s.count)
             .. " (" .. VP.Money(unit) .. "/шт, " .. tostring(reason) .. ")"
           return { click = "post", sell = s, earn = true, label = text, todo = text }
         end
-        local text = "ЛКМ: узнать цену для продажи " .. s.name .. " x" .. s.count
+        local text = "я узнаю цену для продажи " .. s.name .. " x" .. s.count
         return { click = "sellscan", sell = s, earn = true, label = text, todo = text }
       end
     end
@@ -739,7 +739,7 @@ function E.Decide(plan)
     if row.qty > 0 and count(plan.bags, row.cut.gem) >= 1 and rawHandled[row.cut.gem] ~= "sell" then
       local n = math.min(row.qty, count(plan.bags, row.cut.gem))
       if VP.Craft.TradeSkillOpen(prof) then
-        local text = "ЛКМ: сделать " .. row.cut.name .. " x" .. n .. " (прибыль ~" .. VP.Money(row.profit) .. " за шт.)"
+        local text = "я изготовлю " .. row.cut.name .. " x" .. n .. " (прибыль ~" .. VP.Money(row.profit) .. " за шт.)"
         return { click = "craft", earn = true, earnRow = row, label = text, todo = text }
       end
       local text = "Открой окно ювелирного дела: сделать " .. row.cut.name .. " x" .. n
@@ -756,18 +756,18 @@ function E.Decide(plan)
     end
   end
   if #mailWaiting > 0 and not buyMore then
-    local text = "Иди на почту / забери покупки: " .. table.concat(mailWaiting, ", ")
+    local text = "Открой почтовый ящик — я заберу покупки: " .. table.concat(mailWaiting, ", ")
     return { click = "window", earn = true, label = text, todo = text }
   end
 
   -- 3b. Bought reagents still on the way / in the mailbox.
   local function mailStep()
     if #mailWaiting > 0 then
-      local text = "Иди на почту / забери покупки: " .. table.concat(mailWaiting, ", ")
+      local text = "Открой почтовый ящик — я заберу покупки: " .. table.concat(mailWaiting, ", ")
       return { click = "window", earn = true, label = text, todo = text }
     end
     if #transitWaiting > 0 then
-      local text = "Дождись доставки на почту: " .. table.concat(transitWaiting, ", ") .. ", затем забери письма"
+      local text = "Дождись доставки на почту: " .. table.concat(transitWaiting, ", ") .. ", затем открой почтовый ящик: я заберу письма"
       return { click = "window", earn = true, mailItems = 1, label = text, todo = text }
     end
     return nil
@@ -795,15 +795,15 @@ function E.Decide(plan)
           local text
           if kind == "buy" and A.results and A.results[1] then
             local lot = A.results[1]
-            text = "ЛКМ: купить " .. gemName .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
+            text = "я куплю " .. gemName .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
           else
-            text = "ЛКМ: найти на аукционе " .. gemName .. " x" .. need .. " для " .. row.cut.name
+            text = "я найду на аукционе " .. gemName .. " x" .. need .. " для " .. row.cut.name
           end
           return { click = kind == "buy" and "buy" or "search", buy = { id = row.cut.gem, count = need }, earn = true,
             label = text, todo = text }
         end
       else
-        local text = "Иди к аукционеру: купить " .. gemName .. " x" .. need .. " для " .. row.cut.name
+        local text = "Иди к аукционеру и открой аукцион. Я найду и куплю " .. gemName .. " x" .. need .. " для " .. row.cut.name
           .. " (прибыль ~" .. VP.Money(row.profit) .. " за шт.)"
         return { click = "window", earn = true, plannedBuy = { id = row.cut.gem, count = need, product = row.cut.item }, label = text, todo = text }
       end
@@ -817,7 +817,7 @@ function E.Decide(plan)
   local saleCount = 0
   for _, s in ipairs(sales) do saleCount = saleCount + s.count end
   if saleCount > 0 then
-    local text = "Иди к аукционеру: выставить на продажу " .. saleCount .. " " .. VP.Plural(saleCount, "предмет", "предмета", "предметов")
+    local text = "Иди к аукционеру и открой аукцион. Я выставлю на продажу " .. saleCount .. " " .. VP.Plural(saleCount, "предмет", "предмета", "предметов")
     if not ahOpen then return { click = "window", earn = true, label = text, todo = text } end
   end
   local vendorStacks = E.VendorStacks(prof)
@@ -828,11 +828,11 @@ function E.Decide(plan)
       total = total + s.count * (s.vendor or 0)
     end
     if VP.Sell.IsOpen() then
-      local text = "ЛКМ: продать торговцу " .. table.concat(names, ", ") .. " (~" .. VP.Money(total) .. ")"
+      local text = "я продам торговцу " .. table.concat(names, ", ") .. " (~" .. VP.Money(total) .. ")"
       return { click = "earnvendor", earn = true, vendorStacks = vendorStacks, label = text, todo = text }
     end
     if not ahOpen then
-      local text = "Иди к любому торговцу: продай " .. table.concat(names, ", ")
+      local text = "Иди к любому торговцу и открой его окно. Я продам " .. table.concat(names, ", ")
         .. " (на аукционе за них дадут меньше, чем торговец)"
       return { click = "window", earn = true, label = text, todo = text }
     end
@@ -944,7 +944,7 @@ function E.MailFirst(d, plan)
   local money = M and M.MoneyMail and M.MoneyMail() or 0
   if money > 0 then parts[#parts + 1] = "деньги с аукциона " .. VP.Money(money) end
   if #parts == 0 then return nil end
-  local text = "Иди на почту и забери: " .. table.concat(parts, ", ")
+  local text = "Открой почтовый ящик — я заберу: " .. table.concat(parts, ", ")
   return { click = "window", earn = true, mailFirst = true, mailItems = #parts, label = text, todo = text }
 end
 
@@ -1274,26 +1274,26 @@ function CK.Decide(plan)
     if not windowOpen() then
       return { click = "window", earn = true, cook = true, label = "Открой окно кулинарии: приготовить " .. r.name, todo = "Открой окно кулинарии." }
     end
-    return { click = "cook", earn = true, cookBest = best, label = "ЛКМ: приготовить " .. r.name .. " (прибыль ~" .. VP.Money(best.profit) .. ")", todo = "Приготовь " .. r.name .. "." }
+    return { click = "cook", earn = true, cookBest = best, label = "я приготовлю " .. r.name .. " (прибыль ~" .. VP.Money(best.profit) .. ")", todo = "Приготовь " .. r.name .. "." }
   end
   local m = best.missing[1]
   local mname = m.name or VP.Safe(GetItemInfo, m.id) or ("item:" .. m.id)
   local A = VP.Auction
   -- Vendor-only reagent: no auction price.
   if not VP.Prices.ByID(plan.prof, m.id) and vendorSell(m.id) > 0 then
-    return { click = "window", earn = true, cook = true, label = "Купи у торговца " .. mname .. " x" .. m.count .. " для " .. r.name, todo = "Купи у торговца " .. mname .. "." }
+    return { click = "window", earn = true, cook = true, label = "Купи вручную у торговца " .. mname .. " x" .. m.count .. " для " .. r.name, todo = "Купи вручную у торговца " .. mname .. "." }
   end
   if A.IsOpen() then
     local kind = A.NextClickKind(m.id)
     if kind == "unavailable" then return nil end
-    local text = "ЛКМ: найти на аукционе " .. mname .. " x" .. m.count .. " для " .. r.name
+    local text = "я найду на аукционе " .. mname .. " x" .. m.count .. " для " .. r.name
     if kind == "buy" and A.results and A.results[1] then
       local lot = A.results[1]
-      text = "ЛКМ: купить " .. mname .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout) .. " для " .. r.name
+      text = "я куплю " .. mname .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout) .. " для " .. r.name
     end
     return { click = kind == "buy" and "buy" or "search", buy = { id = m.id, count = m.count }, earn = true, label = text, todo = text }
   end
-  return { click = "window", earn = true, cook = true, plannedBuy = { id = m.id, count = m.count }, label = "Иди к аукционеру: купить " .. mname .. " x" .. m.count .. " для " .. r.name, todo = "Купи " .. mname .. "." }
+  return { click = "window", earn = true, cook = true, plannedBuy = { id = m.id, count = m.count }, label = "Иди к аукционеру и открой аукцион. Я найду и куплю " .. mname .. " x" .. m.count .. " для " .. r.name, todo = "Купи " .. mname .. "." }
 end
 
 -- VibeProf 0.12.13: liquidity of cuts. Tracks posted / sold / returned lots per cut item,
@@ -1949,9 +1949,9 @@ function E.RawCutDecision(plan)
   local jc = VP.professions.jc
   local text
   if VP.Craft.TradeSkillOpen(jc) then
-    text = "ЛКМ: огранить " .. E.ItemName(jc, row.cut.gem) .. " x" .. row.qty .. " -> " .. row.cut.name
+    text = "я ограню " .. E.ItemName(jc, row.cut.gem) .. " x" .. row.qty .. " -> " .. row.cut.name
     return { click = "craft", earn = true, earnRow = row, rawCut = true, label = text, todo = text }
   end
-  text = "Открой окно ювелирного дела: огранить " .. E.ItemName(jc, row.cut.gem) .. " x" .. row.qty .. " -> " .. row.cut.name
+  text = "Открой ювелирное дело — я ограню " .. E.ItemName(jc, row.cut.gem) .. " x" .. row.qty .. " -> " .. row.cut.name
   return { click = "window", openJC = true, earn = true, earnRow = row, rawCut = true, label = text, todo = text }
 end

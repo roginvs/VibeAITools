@@ -45,17 +45,17 @@ VP.InitDB().recipes.ench = VP.InitDB().recipes.ench or {}
 VP.InitDB().recipes.ench[32665] = true -- 25848 already known
 
 local d = EN.Decide(plan())
-check(not d.label:find("купи у Дальрии", 1, true), "missing formula falls back: " .. tostring(d.label))
+check(not d.label:find("иди к торговцу Дальрия", 1, true), "missing formula falls back: " .. tostring(d.label))
 EN.Formulas.recordAH(11039, true)
 d = EN.Decide(plan())
-check(d.label:find("купи у Дальрии", 1, true) ~= nil, "vendor hint: " .. tostring(d.label))
+check(d.label:find("иди к торговцу Дальрия", 1, true) ~= nil, "vendor hint: " .. tostring(d.label))
 check(d.label:find("Ясеневый лес 35.1, 52.1", 1, true) ~= nil, "vendor hint coordinates: " .. tostring(d.label))
 
 VP.InitDB().enchFormulaPrices = { [11039] = 500 }
 local byName = VP.Prices.ByName
 VP.Prices.ByName = function(name) if name == EN.Name(11039) then return 100 end return byName(name) end
 d = EN.Decide(plan())
-check(not d.label:find("купи у Дальрии", 1, true), "cheaper AH keeps AH hint: " .. tostring(d.label))
+check(not d.label:find("иди к торговцу Дальрия", 1, true), "cheaper AH keeps AH hint: " .. tostring(d.label))
 VP.Prices.ByName = byName
 
 MerchantFrame:Show()

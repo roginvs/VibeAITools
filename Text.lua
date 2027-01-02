@@ -63,10 +63,10 @@ local function auctionInstruction(d, plan)
           .. ", затем купи на аукционе " .. lot.name .. " x" .. lot.count
       end
       if A.confirm then
-        return "Нажми ЛКМ ещё раз: подтверди покупку на аукционе - " .. (design and ("эскиз: " .. design.name) or lot.name)
+        return "Подтверди покупку — я куплю на аукционе " .. (design and ("эскиз: " .. design.name) or lot.name)
           .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
       end
-      return "Нажми ЛКМ: купи " .. (design and ("эскиз: " .. design.name) or lot.name)
+      return "Я куплю " .. (design and ("эскиз: " .. design.name) or lot.name)
         .. " x" .. lot.count .. " на аукционе за " .. VP.Money(lot.buyout)
     end
     if A.status and not A.lastSearchOK then
@@ -75,15 +75,15 @@ local function auctionInstruction(d, plan)
         return (A.status or ("На аукционе нет лотов с ценой выкупа: " .. name)) .. ". Нажми ЛКМ позже, чтобы искать снова"
       end
       if design then
-        return "Нажми ЛКМ: найди на аукционе эскиз: " .. design.name .. " x1"
+        return "Я найду на аукционе эскиз: " .. design.name .. " x1"
       end
-      return "Нажми ЛКМ: найди на аукционе " .. item .. " ещё раз"
+      return "Я найду на аукционе " .. item .. " ещё раз"
     end
   end
   if design then
-    return "Нажми ЛКМ: найди на аукционе эскиз: " .. design.name .. " x1, чтобы купить его"
+    return "Я найду на аукционе эскиз: " .. design.name .. " x1, чтобы купить его"
   end
-  return "Нажми ЛКМ: найди на аукционе " .. item .. ", чтобы купить"
+  return "Я найду на аукционе " .. item .. ", чтобы купить"
 end
 
 function UI._baseInstruction(d, plan)
@@ -96,7 +96,7 @@ function UI._baseInstruction(d, plan)
   end
 
   if d.click == "design" and d.useDesign then
-    return "ЛКМ: выучи " .. VP.Planner.ItemName(prof, d.useDesign.id) .. " x1 из сумок"
+    return "я выучу " .. VP.Planner.ItemName(prof, d.useDesign.id) .. " x1 из сумок"
   end
   if d.click == "unavailable" then
     local u = d.unavailable or (d.buy and VP.Auction.UnavailableInfo and VP.Auction.UnavailableInfo(d.buy.id))
@@ -107,7 +107,7 @@ function UI._baseInstruction(d, plan)
   end
   if d.click == "sell" then
     if d.splitText then return d.splitText end
-    return "Нажми ЛКМ у торговца: продай " .. tostring(plan.sellItems or 0) .. " шт. изделий от прокачки"
+    return "Я продам торговцу " .. tostring(plan.sellItems or 0) .. " шт. изделий от прокачки"
   end
   if d.click == "mail" then
     if VP.Mail and VP.Mail.autoTake then return "Забираю почту..." end
@@ -117,8 +117,8 @@ function UI._baseInstruction(d, plan)
     end
     local n, hidden = 0, 0
     if VP.Mail and VP.Mail.OpenAllCount then n, hidden = VP.Mail.OpenAllCount() end
-    if (n or 0) + (hidden or 0) <= 0 then return "ЛКМ: забрать всю почту" end
-    return "ЛКМ: забрать всю почту (" .. tostring((n or 0) + (hidden or 0)) .. " " .. VP.Plural((n or 0) + (hidden or 0), "письмо", "письма", "писем") .. ")"
+    if (n or 0) + (hidden or 0) <= 0 then return "я заберу всю почту" end
+    return "я заберу всю почту (" .. tostring((n or 0) + (hidden or 0)) .. " " .. VP.Plural((n or 0) + (hidden or 0), "письмо", "письма", "писем") .. ")"
   end
   if d.click == "wait" then
     if d.waitSell or d.waitPost then
@@ -133,9 +133,9 @@ function UI._baseInstruction(d, plan)
       if recipe.design == d.buy.id then
         local name = P.ItemName(prof, d.buy.id)
         if UI._count(plan.mail, d.buy.id) > UI._count(plan.transit, d.buy.id) then
-          return "Иди на почту: забери " .. name .. " x1"
+          return "Открой почтовый ящик — я заберу " .. name .. " x1"
         end
-        return "Дождись письма в пути: " .. name .. " x1, затем иди на почту: забери " .. name
+        return "Дождись письма в пути: " .. name .. " x1, затем открой почтовый ящик — я заберу " .. name
           .. " x1. Если письма нет, нажми ЛКМ ещё раз, чтобы купить снова"
       end
     end
@@ -148,27 +148,27 @@ function UI._baseInstruction(d, plan)
   if d.instruction then return d.instruction end
 
   if plan.state == "learn" then
-    if d.click == "learn" then return "Нажми ЛКМ у тренера ювелиров: выучи " .. prof.name end
-    if C.TrainerOpen() then return "Закрой окно этого тренера и иди " .. prof.trainerText .. ": выучи " .. prof.name end
-    return "Иди " .. prof.trainerText .. ": выучи " .. prof.name
+    if d.click == "learn" then return "Я выучу " .. prof.name end
+    if C.TrainerOpen() then return "Закрой окно этого тренера и иди " .. prof.trainerText .. ": открой окно учителя. Я выучу " .. prof.name end
+    return "Иди " .. prof.trainerText .. ": открой окно учителя. Я выучу " .. prof.name
   end
   if plan.state == "done" then
     return UI._finishDecision({ click = "window" }, plan).instruction
   end
 
   if d.mailItems then
-    return d.todo or ("Иди к почтовому ящику: забери предметы x" .. d.mailItems)
+    return d.todo or ("Открой почтовый ящик — я заберу предметы x" .. d.mailItems)
   end
 
   if plan.rankNeeded and d.click ~= "learn" then
     if C.TrainerOpen() then
-      return "Закрой окно этого тренера и иди " .. prof.trainerText .. ": выучи " .. plan.rankNeeded.name
+      return "Закрой окно этого тренера и иди " .. prof.trainerText .. ": открой окно учителя. Я выучу " .. plan.rankNeeded.name
     end
-    return "Иди " .. prof.trainerText .. ": выучи " .. plan.rankNeeded.name .. " (навык " .. plan.skill .. "/" .. plan.maxRank .. ")"
+    return "Иди " .. prof.trainerText .. ": открой окно учителя. Я выучу " .. plan.rankNeeded.name .. " (навык " .. plan.skill .. "/" .. plan.maxRank .. ")"
   end
   if d.click == "learn" then
     local i, label = C.NextTrainerService(plan)
-    if i then return "Нажми ЛКМ у тренера ювелиров: выучи " .. tostring(label) end
+    if i then return "Я выучу " .. tostring(label) end
     return "Иди " .. prof.trainerText .. ": выучи следующий рецепт ювелирного дела"
   end
 
@@ -176,8 +176,8 @@ function UI._baseInstruction(d, plan)
   if buy and not d.verifyRecipe and not d.needsRecipe then
     local design
     for _, r in pairs(prof.recipes) do if r.design == buy.id then design = r; break end end
-    if design then return "Иди к аукционеру: купи эскиз: " .. design.name .. " x1" end
-    return "Иди к аукционеру: купи " .. P.ItemName(prof, buy.id) .. " x" .. buy.count
+    if design then return "Иди к аукционеру и открой аукцион. Я найду и куплю эскиз: " .. design.name .. " x1" end
+    return "Иди к аукционеру и открой аукцион. Я найду и куплю " .. P.ItemName(prof, buy.id) .. " x" .. buy.count
   end
 
   local spell, needed = C.TargetRecipe(plan)
@@ -195,14 +195,14 @@ function UI._baseInstruction(d, plan)
         return UI._designDecision({ click = "window" }, plan, spell, recipe).instruction
       end
       if C.TrainerOpen() then
-        return "Закрой окно этого тренера и иди " .. prof.trainerText .. ": выучи " .. recipe.name
+        return "Закрой окно этого тренера и иди " .. prof.trainerText .. ": открой окно учителя. Я выучу " .. recipe.name
       end
-      return "Иди " .. prof.trainerText .. ": выучи " .. recipe.name
+      return "Иди " .. prof.trainerText .. ": открой окно учителя. Я выучу " .. recipe.name
     end
     if d.click == "craft" then
-      return "Нажми ЛКМ в окне ювелирного дела: сделай " .. recipe.name .. " x" .. tostring(needed or 1)
+      return "Я изготовлю " .. recipe.name .. " x" .. tostring(needed or 1)
     end
-    return "Открой окно ювелирного дела: сделай " .. recipe.name .. " x" .. tostring(needed or 1)
+    return "Открой ювелирное дело — я изготовлю " .. recipe.name .. " x" .. tostring(needed or 1)
   end
   return "Открой окно ювелирного дела: проверь навык " .. tostring(plan.skill or 0) .. " и выбери следующий рецепт"
 end

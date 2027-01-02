@@ -89,7 +89,7 @@ items[990015].ilvl = 170
 set(990002)
 local dec = EN.Decide(EN.Build())
 check(dec.click == "enchdeconfirm", "first disenchant asks confirmation: " .. tostring(dec.click) .. " " .. tostring(dec.label))
-check(tostring(dec.label):find("распыляю Вещь990002 x1: уровень 70, тебе не нужна", 1, true) ~= nil, "hint names item and reason")
+check(tostring(dec.label):find("я распылю Вещь990002 x1: уровень 70, тебе не нужна", 1, true) ~= nil, "hint names item and reason")
 EN.Perform(dec)
 dec = EN.Decide(EN.Build())
 check(dec.click == "enchde", "confirmed disenchant")

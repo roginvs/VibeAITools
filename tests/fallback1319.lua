@@ -86,7 +86,7 @@ MOCK.skills[1].rank = 130
 MOCK.skills[1].max = 225
 p, d = current()
 check(p.spell == 13501, "130: learn orange trainer recipe, got " .. tostring(p.spell) .. " " .. tostring(d.label))
-check(tostring(d.label):find("выучи у Налтаниса (Даларан)", 1, true) ~= nil, "trainer hint: " .. tostring(d.label))
+check(tostring(d.label):find("иди к Налтанису (Даларан) и открой его окно — я выучу", 1, true) ~= nil, "trainer hint: " .. tostring(d.label))
 check(tostring(d.label):find("39.1, 39.8", 1, true) ~= nil, "trainer coordinates: " .. tostring(d.label))
 
 MOCK.skills[1].rank = 110

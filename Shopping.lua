@@ -8,7 +8,7 @@ local function decide(plan, id, count, why)
   local name = VP.Planner.ItemName(plan.prof, id)
   plan.buyNow[id] = count
   if VP.Mail and VP.Mail.IsOpen and VP.Mail.IsOpen() then
-    return { click = "mail", label = "ЛКМ: забрать почту", todo = "Забери почту." }
+    return { click = "mail", label = "я заберу почту", todo = "Я заберу почту." }
   end
   if VP.Auction.IsOpen() then
     if VP.Mail and VP.Mail.HasPending and VP.Mail.HasPending() then
@@ -23,25 +23,25 @@ local function decide(plan, id, count, why)
     local text
     if kind == "buy" and VP.Auction.results and VP.Auction.results[1] then
       local lot = VP.Auction.results[1]
-      text = "ЛКМ: купить " .. name .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
+      text = "я куплю " .. name .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
     else
-      text = "ЛКМ: найти на аукционе " .. name .. " x" .. count
+      text = "я найду на аукционе " .. name .. " x" .. count
     end
     return { click = kind == "buy" and "buy" or "search", buy = { id = id, count = count }, label = text, todo = text }
   end
   if n(plan.mail, id) > 0 then
-    local text = "Иди на почту: забери " .. name .. " x" .. n(plan.mail, id)
+    local text = "Открой почтовый ящик — я заберу " .. name .. " x" .. n(plan.mail, id)
     return { click = "window", label = text, todo = text }
   end
   if n(plan.transit, id) > 0 then
-    local text = "Дождись доставки и забери " .. name .. " x" .. n(plan.transit, id) .. " (почта)"
+    local text = "Дождись доставки и открой почтовый ящик. Я заберу " .. name .. " x" .. n(plan.transit, id) .. " (почта)"
     return { click = "window", label = text, todo = text }
   end
   if n(plan.bank, id) > 0 then
     local text = "Забери " .. name .. " x" .. n(plan.bank, id) .. " из банка"
     return { click = "window", label = text, todo = text }
   end
-  local text = "Иди к аукционеру: купи " .. name .. " x" .. count .. (why and (" " .. why) or "")
+  local text = "Иди к аукционеру и открой аукцион. Я найду и куплю " .. name .. " x" .. count .. (why and (" " .. why) or "")
   return { click = "window", label = text, todo = text }
 end
 

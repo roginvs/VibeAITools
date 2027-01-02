@@ -1093,13 +1093,13 @@ function M.ToggleOpenAll()
     return nil
   end
   if not VP.IsActive() then return nil end
-  if not M.IsOpen() then return "Иди к ближайшему почтовому ящику: открой его и забери письма." end
+  if not M.IsOpen() then return "Открой ближайший почтовый ящик - я заберу письма." end
   return M.TakeAllAtMailbox()
 end
 
 function M.TakeOne()
   if not VP.IsActive() then return nil end
-  if not M.IsOpen() then return "Иди к ближайшему почтовому ящику: открой его и забери письма." end
+  if not M.IsOpen() then return "Открой ближайший почтовый ящик - я заберу письма." end
   local e = M.NextAttachment()
   if not e then
     M.ScanInbox()

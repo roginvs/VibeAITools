@@ -63,7 +63,7 @@ eq = { [9] = { id = 100, ench = 0, name = "Тканевые наручи", equip
 local d, plan = decide()
 check(plan.spell == 7418, "route step at skill 20 is 7418: " .. tostring(plan.spell))
 check(d and d.click == "enchown", "empty wrists -> own gear click: " .. tostring(d and d.click) .. " / " .. tostring(d and d.label))
-check(d and has(d.label, "Чарю: Наручи") and not has(d.label, "свитка"), "hint names the slot and does not mention vellum: " .. tostring(d and d.label))
+check(d and has(d.label, "я наложу чары: Наручи") and not has(d.label, "свитка"), "hint names the slot and does not mention vellum: " .. tostring(d and d.label))
 check(d and d.replace == false, "empty slot needs no replace")
 local macro, tBag, tSlot; if d then macro, tBag, tSlot = EN.Macro(d) end
 check(macro and has(macro, "DoCast(7418)") and tBag == nil and tSlot == 9, "secure macro casts 7418 via TradeSkill and targets inventory slot 9: " .. tostring(macro) .. " / " .. tostring(tSlot))

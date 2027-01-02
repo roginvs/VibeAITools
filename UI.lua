@@ -227,7 +227,7 @@ function UI.LauncherText(d, plan)
       end
       if d.click == "buy" and A.results and A.results[1] then
         local lot = A.results[1]
-        local prefix = A.confirm and "ЛКМ: подтвердить " or "ЛКМ: купить "
+        local prefix = A.confirm and "Подтверди покупку - я куплю " or "я куплю "
         return prefix .. lot.count .. " шт. за " .. VP.Money(lot.buyout) .. "\n" .. lot.name .. ", " .. VP.Money(lot.unit) .. "/шт\nЕщё нужно " .. buy.count .. " шт."
       end
       if A.status and not A.waiting and not A.lastSearchOK then

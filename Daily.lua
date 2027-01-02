@@ -290,13 +290,13 @@ function DL.Decide(plan)
           local text = (u and u.status) or ("На аукционе нет предмета: " .. gname)
           return finish({ click = "unavailable", buy = { id = g, count = 1 }, unavailable = u, label = text })
         end
-        local text = "ЛКМ: найти на аукционе " .. gname .. " x1 для ежедневки «" .. q.name .. "»"
+        local text = "я найду на аукционе " .. gname .. " x1 для ежедневки «" .. q.name .. "»"
         if kind == "buy" and VP.Auction.results and VP.Auction.results[1] then
-          text = "ЛКМ: купить " .. gname .. " x" .. VP.Auction.results[1].count .. " за " .. VP.Money(VP.Auction.results[1].buyout)
+          text = "я куплю " .. gname .. " x" .. VP.Auction.results[1].count .. " за " .. VP.Money(VP.Auction.results[1].buyout)
         end
         return finish({ click = kind == "buy" and "buy" or "search", buy = { id = g, count = 1 }, label = text })
       end
-      return finish({ click = "window", plannedBuy = { id = g, count = 1 }, label = "Иди к аукционеру: купи " .. gname .. " x1 для ежедневки «" .. q.name .. "»" })
+      return finish({ click = "window", plannedBuy = { id = g, count = 1 }, label = "Иди к аукционеру и открой аукцион. Я найду и куплю " .. gname .. " x1 для ежедневки «" .. q.name .. "»" })
     end
 
     if dropBags < 1 then
@@ -346,10 +346,10 @@ function DL.Decide(plan)
         local text
         if kind == "buy" and VP.Auction.results and VP.Auction.results[1] then
           local lot = VP.Auction.results[1]
-          text = "ЛКМ: купить " .. gname .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
+          text = "я куплю " .. gname .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
             .. " для «" .. D.prereqName .. "» (" .. DL.PREREQ_WHERE .. ")"
         else
-          text = "ЛКМ: найти на аукционе " .. gname .. " x1 для «" .. D.prereqName .. "» (" .. DL.PREREQ_WHERE .. ")"
+          text = "я найду на аукционе " .. gname .. " x1 для «" .. D.prereqName .. "» (" .. DL.PREREQ_WHERE .. ")"
         end
         return { click = kind == "buy" and "buy" or "search", buy = { id = g, count = 1 }, daily = true, prereq = true, label = text, todo = text }
       end
@@ -566,9 +566,9 @@ function N.Decide(plan)
         local text = (u and u.status) or ("На аукционе нет предмета: " .. N.gemName)
         return finish({ click = "unavailable", buy = { id = g, count = s.missing }, unavailable = u, label = text })
       end
-      local text = "ЛКМ: найти на аукционе " .. N.gemName .. " x" .. s.missing .. " для задания «" .. N.name .. "»"
+      local text = "я найду на аукционе " .. N.gemName .. " x" .. s.missing .. " для задания «" .. N.name .. "»"
       if kind == "buy" and VP.Auction.results and VP.Auction.results[1] then
-        text = "ЛКМ: купить " .. N.gemName .. " x" .. VP.Auction.results[1].count .. " за "
+        text = "я куплю " .. N.gemName .. " x" .. VP.Auction.results[1].count .. " за "
           .. VP.Money(VP.Auction.results[1].buyout) .. " (нужно ещё " .. s.missing .. ") для задания «" .. N.name .. "»"
       end
       return finish({ click = kind == "buy" and "buy" or "search", buy = { id = g, count = s.missing }, label = text })
@@ -592,23 +592,23 @@ function N.Decide(plan)
   if s.damaged == 0 then
     if s.missing > 0 then
       return finish({ click = "window", plannedBuy = { id = N.gem, count = s.missing },
-        label = prefix .. "иди к аукционеру: купи " .. N.gemName .. " x" .. s.missing })
+        label = prefix .. "иди к аукционеру и открой аукцион. Я найду и куплю " .. N.gemName .. " x" .. s.missing })
     end
     return finish({ click = "window", label = prefix .. "возьми «" .. N.damagedName .. "» из банка или с почты в сумки" })
   end
 
   if s.missing > 0 then
     return finish({ click = "window", plannedBuy = { id = N.gem, count = s.missing },
-      label = prefix .. "иди к аукционеру: купи " .. N.gemName .. " x" .. s.missing })
+      label = prefix .. "иди к аукционеру и открой аукцион. Я найду и куплю " .. N.gemName .. " x" .. s.missing })
   end
   if s.mail > 0 then
-    return finish({ click = "window", dailyPlace = "mail", label = prefix .. "забери с почты " .. N.gemName .. " x" .. s.mail })
+    return finish({ click = "window", dailyPlace = "mail", label = prefix .. "открой почтовый ящик: я заберу " .. N.gemName .. " x" .. s.mail })
   end
   if s.bank > 0 then
     return finish({ click = "window", dailyPlace = "bank", label = prefix .. "забери из банка " .. N.gemName .. " x" .. s.bank })
   end
   return finish({ click = "window", dailyPlace = "mail",
-    label = prefix .. "дождись письма и забери с почты " .. N.gemName .. " x" .. math.max(1, s.transit + s.pending) })
+    label = prefix .. "дождись письма и открой почтовый ящик: я заберу " .. N.gemName .. " x" .. math.max(1, s.transit + s.pending) })
 end
 
 local baseDecide = DL.Decide
@@ -716,7 +716,7 @@ local function make(click, text, extra)
   return d
 end
 local function mailText(count)
-  return "Иди к почтовому ящику: забери " .. N.damagedName .. " x" .. count .. " и "
+  return "Открой почтовый ящик — я заберу " .. N.damagedName .. " x" .. count .. " и "
     .. N.gemName .. ", затем используй «" .. N.damagedName .. "» из сумок и сдай «" .. N.name
     .. "». Куда идти: " .. DL.PREREQ_WHERE
 end
@@ -908,7 +908,7 @@ end
 
 local function searchDecision(s, id, count)
   s.current, s.remaining = id, count
-  local text = "ЛКМ: найти на аукционе " .. nameOf(id) .. " x" .. count .. " для задания «" .. N.name .. "»"
+  local text = "я найду на аукционе " .. nameOf(id) .. " x" .. count .. " для задания «" .. N.name .. "»"
   return make("search", text, { buy = { id = id, count = count } })
 end
 
@@ -948,7 +948,7 @@ local function nextAction(s, plan, d)
     end
     local gp = 0
     if id == N.damaged then gp = estimate(s, N.gem, N.BUY_MAX) or 0 else gp = s.maxN end
-    local text = "ЛКМ: купить " .. nameOf(id) .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
+    local text = "я куплю " .. nameOf(id) .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout)
       .. " для задания «" .. N.name .. "». Пара с "
       .. (id == N.damaged and (N.gemName) or N.damagedName) .. " ~" .. VP.Money(lot.buyout / lot.count + gp)
       .. ", Око дракона: " .. VP.Money(value)
@@ -1593,14 +1593,14 @@ function CD.Decide(plan)
         return finish({ click = "unavailable", buy = { id = p.id, count = missing }, unavailable = u,
           label = status .. ". Дождись лота в пределах потолка цены или добудь сам: " .. name(p.id) .. " x" .. missing .. " - " .. p.where })
       end
-      local text = "ЛКМ: найти на аукционе " .. name(p.id) .. " x" .. missing .. " для ежедневки «" .. cap .. "» (в пределах потолка цены)"
+      local text = "я найду на аукционе " .. name(p.id) .. " x" .. missing .. " для ежедневки «" .. cap .. "» (в пределах потолка цены)"
       if kind == "buy" and A.results and A.results[1] then
         local lot = A.results[1]
-        text = "ЛКМ: купить " .. name(p.id) .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout) .. " для ежедневки «" .. cap .. "» (в пределах потолка цены)"
+        text = "я куплю " .. name(p.id) .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout) .. " для ежедневки «" .. cap .. "» (в пределах потолка цены)"
       end
       return finish({ click = kind == "buy" and "buy" or "search", buy = { id = p.id, count = missing }, label = text })
     end
-    local off = hint("Иди к аукционеру: купи " .. name(p.id) .. " x" .. missing .. " для ежедневки «" .. cap .. "» в пределах потолка цены, или добудь сам - " .. p.where)
+    local off = hint("Иди к аукционеру и открой аукцион. Я найду и куплю " .. name(p.id) .. " x" .. missing .. " для ежедневки «" .. cap .. "» в пределах потолка цены, или добудь сам - " .. p.where)
     off.plannedBuy = { id = p.id, count = missing }
     return off
   end

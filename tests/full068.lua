@@ -57,15 +57,15 @@ end
 local cases = {
   {
     name = "auction only", items = { { id = AH, count = 1 }, { id = AH, count = 1 } },
-    expected = "Сумки полны: иди на аукцион и выставь " .. ahName .. " (2 шт.)", sell = true,
+    expected = "Сумки полны: открой аукцион - я выставлю " .. ahName .. " (2 шт.)", sell = true,
   },
   {
     name = "vendor only", items = { { id = VENDOR, count = 1 }, { id = VENDOR, count = 1 } },
-    expected = "Сумки полны: иди к торговцу и продай " .. vendorName .. " x2", sell = true,
+    expected = "Сумки полны: открой окно торговца - я продам " .. vendorName .. " x2", sell = true,
   },
   {
     name = "both", items = { { id = AH, count = 1 }, { id = VENDOR, count = 1 } },
-    expected = "Сумки полны: продай торговцу " .. vendorName .. " x1, выставь на аукционе " .. ahName .. " (1 шт.)", sell = true,
+    expected = "Сумки полны: я продам торговцу " .. vendorName .. " x1, я выставлю на аукционе " .. ahName .. " (1 шт.)", sell = true,
   },
   {
     name = "nothing profession-related", items = {},
@@ -158,7 +158,7 @@ VP.db.bank = nil
 setup(cases[3].items)
 AuctionFrame:Show()
 local atAH = S.FullBagsText(VP.plan, true)
-check(atAH:find("Сумки полны: выставь на аукционе", 1, true) == 1, "auction first when standing at AH: " .. atAH)
+check(atAH:find("Сумки полны: я выставлю на аукционе", 1, true) == 1, "auction first when standing at AH: " .. atAH)
 AuctionFrame:Hide()
 
 free = 2

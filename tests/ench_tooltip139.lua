@@ -153,7 +153,7 @@ EN.Formulas.recordAH(11039, true)
 t = tip()
 expect(t, "Формула чар для плаща: ловкость I x1: 1 x 4з = 4з [формула]")
 expect(t, "Сейчас: купи Формула чар для плаща: ловкость I x1 - Дальрия, Ясеневый лес или аукцион")
-expect(t, "С навыка 135: выучи Чары для браслетов: выносливость II")
+expect(t, "С навыка 135: открой окно учителя. Я выучу Чары для браслетов: выносливость II")
 
 -- Rank cap, not learned and done states render without errors.
 MOCK.skills = { { name = "Наложение чар", rank = 75, max = 75 } }

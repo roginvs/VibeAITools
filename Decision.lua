@@ -74,15 +74,15 @@ local function acquired(plan, id)
   local prof = plan.prof
   local name = VP.Planner.ItemName(prof, id)
   if UI._count(plan.bags, id) > 0 then
-    return "ЛКМ: выучи " .. name .. " x1 из сумок"
+    return "я выучу " .. name .. " x1 из сумок"
   elseif UI._count(plan.bank, id) > 0 then
     return "Иди в банк: забери " .. name .. " x1, затем выучи его левым кликом по VibeAITools"
   elseif UI._count(plan.mail, id) > UI._count(plan.transit, id) then
-    return "Иди на почту: забери " .. name .. " x1"
+    return "Открой почтовый ящик — я заберу " .. name .. " x1"
   elseif UI._count(plan.transit, id) > 0 then
-    return "Дождись письма в пути: " .. name .. " x1, затем иди на почту: забери " .. name .. " x1"
+    return "Дождись письма в пути: " .. name .. " x1, затем открой почтовый ящик — я заберу " .. name .. " x1"
   elseif UI._count(plan.mail, id) > 0 then
-    return "Иди на почту: забери " .. name .. " x1"
+    return "Открой почтовый ящик — я заберу " .. name .. " x1"
   end
 end
 
@@ -138,11 +138,11 @@ function UI._designDecision(d, plan, spell, recipe)
       if A.NextClickKind(id) == "buy" then
         local lot = A.results[1]
         d.click = "buy"
-        local prefix = A.confirm and "подтверди покупку эскиза: " or "купи эскиз: "
+        local prefix = A.confirm and "подтверди покупку — я куплю эскиз: " or "я куплю эскиз: "
         d.instruction = "На аукционе: " .. prefix .. name .. " x1 за " .. VP.Money(lot.buyout) .. " (ЛКМ)"
       else
         d.click = "search"
-        d.instruction = "На аукционе: купи эскиз: " .. name .. " x1 (ЛКМ: найди лот)"
+        d.instruction = "я найду на аукционе эскиз: " .. name .. " x1"
       end
     elseif id then
       -- No planned purchase and nothing owned should not happen; recover by allowing the purchase.
@@ -150,9 +150,9 @@ function UI._designDecision(d, plan, spell, recipe)
       if A.IsOpen() then
         d.click = "search"
         d.buy = { id = id, count = 1 }
-        d.instruction = "На аукционе: купи эскиз: " .. name .. " x1 (ЛКМ: найди лот)"
+        d.instruction = "я найду на аукционе эскиз: " .. name .. " x1"
       else
-        d.instruction = "Иди к аукционеру: купи эскиз: " .. name .. " x1"
+        d.instruction = "Иди к аукционеру и открой аукцион. Я найду и куплю эскиз: " .. name .. " x1"
       end
     end
   else
@@ -194,7 +194,7 @@ function UI._finishDecision(d, plan)
         if VP.Craft.TradeSkillOpen(prof) then
           text = "В окне ювелирного дела: сделай " .. r.name .. " x" .. math.min(gems, e.count)
         else
-          text = "Открой окно ювелирного дела: сделай " .. r.name .. " x" .. math.min(gems, e.count)
+          text = "Открой ювелирное дело — я изготовлю " .. r.name .. " x" .. math.min(gems, e.count)
           d.verifyRecipe = true
         end
       elseif UI._count(plan.bank, e.gem) > 0 then
@@ -202,10 +202,10 @@ function UI._finishDecision(d, plan)
       else
         text = daily .. ", чтобы получить " .. P.ItemName(prof, e.gem)
       end
-      nxt = { "сделай " .. r.name .. " (можно до " .. e.count .. ")", "выполни ежедневные задания ювелира в Даларане" }
+      nxt = { "я изготовлю " .. r.name .. " (можно до " .. e.count .. ")", "выполни ежедневные задания ювелира в Даларане" }
     elseif e and r and acquired(plan, e.design) then
       text = acquired(plan, e.design)
-      nxt = { "сделай " .. r.name, daily }
+      nxt = { "я изготовлю " .. r.name, daily }
       if UI._count(plan.bags, e.design) > 0 then
         setDesignUse(d, plan, e.recipe, r)
         text = d.instruction
@@ -217,7 +217,7 @@ function UI._finishDecision(d, plan)
         if chal > 0 then
           text = "Иди к Тимоти Джонсу (Даларан): " .. (inLog and "сдай" or "возьми и сдай") .. " квест " .. f.quest .. " (Кальцедоний x1)"
         else
-          text = "Иди к аукционеру: купи Кальцедоний x1 для квеста " .. f.quest
+          text = "Иди к аукционеру и открой аукцион. Я найду и куплю Кальцедоний x1 для квеста " .. f.quest
         end
       else
         text = "Иди к Тимоти Джонсу (Даларан): возьми квест " .. f.quest .. " или ежедневное задание ювелира (знаков: " .. tokens .. "/2)"
@@ -225,7 +225,7 @@ function UI._finishDecision(d, plan)
       nxt = {
         "собери 2 " .. P.ItemName(prof, f.token) .. " за ежедневные задания ювелира в Даларане (сейчас " .. tokens .. "/2)",
         "купи " .. (e and P.ItemName(prof, e.design) or "эскиз") .. " x1 у Тиффани Картье в Даларане",
-        "сделай " .. (r and r.name or "огранку") .. " из ока дракона",
+        "я изготовлю " .. (r and r.name or "огранку") .. " из ока дракона",
       }
       if e and tokens >= 2 then table.remove(nxt, 1) end
     end
@@ -264,12 +264,12 @@ function UI.MissingMaterial(plan, recipe)
         return "Дождись доставки: " .. name .. " x" .. UI._count(plan.transit, id) .. ", затем проверь почтовый ящик"
           .. (left and (" (ожидание ещё ~" .. VP.Mail.FormatRemaining(left) .. ")") or "")
       elseif UI._count(plan.mail, id) > 0 then
-        return "Иди к почтовому ящику: забери " .. name .. " x" .. UI._count(plan.mail, id)
+        return "Открой почтовый ящик — я заберу " .. name .. " x" .. UI._count(plan.mail, id)
       elseif prof.crafted and prof.crafted[id] then
         local sub = prof.recipes[prof.crafted[id]]
-        return "Открой окно ювелирного дела: сделай " .. sub.name .. " x" .. lack .. " для рецепта " .. recipe.name
+        return "Открой ювелирное дело — я изготовлю " .. sub.name .. " x" .. lack .. " для рецепта " .. recipe.name
       else
-        return "Иди к аукционеру: купи " .. name .. " x" .. lack .. " для рецепта " .. recipe.name
+        return "Иди к аукционеру и открой аукцион. Я найду и куплю " .. name .. " x" .. lack .. " для рецепта " .. recipe.name
       end
     end
   end
@@ -292,12 +292,12 @@ function UI.Decide(plan)
     if C.TrainerOpen() then
       local i, label = C.NextTrainerService(plan)
       if i then
-        d.click = "learn"; d.label = "ЛКМ: выучить " .. tostring(label)
+        d.click = "learn"; d.label = "я выучу " .. tostring(label)
       else
         d.label = "У тренера: выучить " .. prof.name
       end
     else
-      d.label = "Иди " .. prof.trainerText .. ": выучить " .. prof.name
+      d.label = "Иди " .. prof.trainerText .. ": открой окно учителя. Я выучу " .. prof.name
     end
     d.todo = "Выучи " .. prof.name .. " " .. prof.trainerText .. "."
     return d
@@ -317,10 +317,10 @@ function UI.Decide(plan)
     local r = plan.rankNeeded
     if C.TrainerOpen() then
       local i = C.NextTrainerService(plan)
-      if i then d.click = "learn"; d.label = "ЛКМ: выучить " .. r.name
+      if i then d.click = "learn"; d.label = "я выучу " .. r.name
       else d.label = "У тренера: выучить " .. r.name end
     else
-      d.label = "Иди " .. prof.trainerText .. ": выучить " .. r.name
+      d.label = "Иди " .. prof.trainerText .. ": открой окно учителя. Я выучу " .. r.name
     end
     d.todo = "Навык " .. plan.skill .. "/" .. plan.maxRank .. ": выучи ранг " .. r.name .. " " .. prof.trainerText .. "."
     return d
@@ -379,13 +379,13 @@ function UI.Decide(plan)
       else
         local req = part.recipe.colours and part.recipe.colours[1] or 0
         if plan.skill < req then
-          d.label = "Дождись навыка " .. req .. ", затем иди " .. prof.trainerText .. ": выучи " .. part.recipe.name
+          d.label = "Дождись навыка " .. req .. ", затем иди " .. prof.trainerText .. ": открой окно учителя. Я выучу " .. part.recipe.name
         else
-          d.label = "Закрой окно этого тренера и иди " .. prof.trainerText .. ": выучи " .. part.recipe.name
+          d.label = "Закрой окно этого тренера и иди " .. prof.trainerText .. ": открой окно учителя. Я выучу " .. part.recipe.name
         end
       end
     else
-      d.label = "Иди " .. prof.trainerText .. ": выучи " .. part.recipe.name
+      d.label = "Иди " .. prof.trainerText .. ": открой окно учителя. Я выучу " .. part.recipe.name
     end
     d.needsRecipe = true
     d.instruction = d.label
@@ -411,7 +411,7 @@ function UI.Decide(plan)
       if kind == "buy" then
         local lot = A.results[1]
         d.click = "buy"
-        local prefix = A.confirm and "ЛКМ: подтвердить покупку " or "ЛКМ: купить "
+        local prefix = A.confirm and "Подтверди покупку — я куплю " or "я куплю "
         d.label = prefix .. lot.count .. " шт. за " .. VP.Money(lot.buyout) .. " (" .. VP.Money(lot.unit) .. "/шт)"
       elseif kind == "unavailable" then
         local u = A.UnavailableInfo(buy.id)
@@ -425,10 +425,10 @@ function UI.Decide(plan)
         return d
       else
         d.click = "search"
-        d.label = "ЛКМ: найти " .. name .. " x" .. buy.count
+        d.label = "я найду " .. name .. " x" .. buy.count
       end
     else
-      d.label = "Иди к аукционеру: купить " .. name .. " x" .. buy.count
+      d.label = "Иди к аукционеру и открой аукцион. Я найду и куплю " .. name .. " x" .. buy.count
     end
     d.todo = "Купи " .. name .. " x" .. buy.count .. "."
     if part then d.todo = d.todo .. " Потом сделай " .. part.recipe.name .. " x" .. part.crafts .. "." end
@@ -447,10 +447,10 @@ function UI.Decide(plan)
         d.label = "Открой окно ювелирного дела (проверить рецепты)"
       elseif C.TrainerOpen() and recipe.source == "trainer" then
         local i = C.NextTrainerService(plan)
-        if i then d.click = "learn"; d.label = "ЛКМ: выучить " .. recipe.name
+        if i then d.click = "learn"; d.label = "я выучу " .. recipe.name
         else d.label = "Открой окно профессии: сделать " .. recipe.name end
       elseif recipe.source == "trainer" then
-        d.label = "Иди " .. prof.trainerText .. ": выучить " .. recipe.name
+        d.label = "Иди " .. prof.trainerText .. ": открой окно учителя. Я выучу " .. recipe.name
         d.needsRecipe = true
       else
         d.needsRecipe = true
@@ -469,7 +469,7 @@ function UI.Decide(plan)
         local idx = C.FindRecipe(spell)
         if idx then
           d.click = "craft"
-          d.label = "ЛКМ: сделать " .. recipe.name .. " x" .. tostring(needed)
+          d.label = "я изготовлю " .. recipe.name .. " x" .. tostring(needed)
           d.todo = "Сделай " .. recipe.name .. " x" .. tostring(needed) .. " (до навыка " .. tostring(part and part.to or step.step.to) .. ")."
         end
       end
@@ -495,7 +495,7 @@ function UI.Decide(plan)
     end
     if C.TradeSkillOpen(prof) then
       d.click = "craft"
-      d.label = "ЛКМ: сделать " .. recipe.name .. " x" .. tostring(needed)
+      d.label = "я изготовлю " .. recipe.name .. " x" .. tostring(needed)
       if not C.FindRecipe(spell) then
         d.instruction = "В окне ювелирного дела: раскрой разделы и сбрось фильтры и поиск, чтобы увидеть " .. recipe.name
         d.click = "window"
@@ -638,7 +638,7 @@ local function ahDecision(plan, buy)
   if kind == "buy" then
     local lot = A.results[1]
     d.click = "buy"
-    local prefix = A.confirm and "ЛКМ: подтвердить покупку " or "ЛКМ: купить "
+    local prefix = A.confirm and "Подтверди покупку — я куплю " or "я куплю "
     d.label = prefix .. lot.count .. " шт. за " .. VP.Money(lot.buyout) .. " (" .. VP.Money(lot.unit) .. "/шт)"
   elseif kind == "unavailable" then
     local u = A.UnavailableInfo(buy.id)
@@ -650,7 +650,7 @@ local function ahDecision(plan, buy)
     d.todo = text
     return d
   else
-    d.label = "ЛКМ: найти " .. name .. " x" .. buy.count
+    d.label = "я найду " .. name .. " x" .. buy.count
   end
   d.todo = "Купи " .. name .. " x" .. buy.count .. "."
   return d
@@ -673,8 +673,8 @@ function UI.MailDecision(d, plan)
     local n, hidden = M.OpenAllCount and M.OpenAllCount() or 0, 0
     if M.OpenAllCount then n, hidden = M.OpenAllCount() end
     if n > 0 or hidden > 0 then
-      return { click = "mail", label = "ЛКМ: забрать всю почту (" .. (n + hidden) .. " " .. VP.Plural(n + hidden, "письмо", "письма", "писем") .. ")",
-        todo = "Забери всю почту левым кликом." }
+      return { click = "mail", label = "я заберу всю почту (" .. (n + hidden) .. " " .. VP.Plural(n + hidden, "письмо", "письма", "писем") .. ")",
+        todo = "Я заберу всю почту." }
     end
     if M.autoTake then
       return { click = "mail", label = "Забираю почту...", todo = "Забираю почту." }
@@ -682,7 +682,7 @@ function UI.MailDecision(d, plan)
     local send = VP.Account and VP.Account.SendDecision()
     if send then return send end
     -- Mailbox is open: the first click always tries to take mail.
-    return { click = "mail", label = "ЛКМ: забрать всю почту", todo = "Забери всю почту левым кликом." }
+    return { click = "mail", label = "я заберу всю почту", todo = "Я заберу всю почту." }
   end
   if d.click == "sell" then return d end
   if d.click == "design" then return d end
@@ -733,7 +733,7 @@ function UI.MailDecision(d, plan)
           list[#list + 1] = VP.Planner.ItemName(prof, id) .. " x" .. c
         end
         if #ids > 2 then list[#list + 1] = "ещё " .. (#ids - 2) .. " " .. VP.Plural(#ids - 2, "вид", "вида", "видов") end
-        local text = "Иди на почту / забери покупки"
+        local text = "Открой почтовый ящик — я заберу покупки"
         local detail = text
         if #list > 0 then detail = text .. ": " .. table.concat(list, ", ") end
         detail = detail .. ". На этом шаге больше ничего покупать не нужно."
@@ -790,7 +790,7 @@ function UI.MailDecision(d, plan)
     end
     local text
     if #inbox > 0 then
-      text = "Иди к почтовому ящику: забери " .. short(inbox)
+      text = "Открой почтовый ящик — я заберу " .. short(inbox)
     else
       text = "Дождись доставки: " .. short(transit) .. ", затем проверь почтовый ящик"
     end
@@ -802,7 +802,7 @@ function UI.MailDecision(d, plan)
     local buy = UI.NextBuy(plan)
     if mailCoversStep(plan) or (not buy and n > 0 and d.click ~= "learn" and not plan.rankNeeded) then
       local md = decision()
-      local text = "Иди на почту / забери покупки"
+      local text = "Открой почтовый ящик — я заберу покупки"
       md.instruction = text .. ". " .. md.label
       md.label, md.todo = text, md.instruction
       return md
@@ -974,7 +974,7 @@ local function postDecision(d, plan)
       lots = ", " .. n .. " " .. VP.Plural(n, "лот", "лота", "лотов")
     end
     return { click = "post", sell = st,
-      label = "ЛКМ: выставить " .. st.name .. " x" .. n .. " за " .. VP.Money(buyout) .. " (" .. VP.Money(unit) .. "/шт" .. lots .. why .. ")" .. (st.sellWhy and ("; " .. st.sellWhy) or "") .. depositNote,
+      label = "я выставлю " .. st.name .. " x" .. n .. " за " .. VP.Money(buyout) .. " (" .. VP.Money(unit) .. "/шт" .. lots .. why .. ")" .. (st.sellWhy and ("; " .. st.sellWhy) or "") .. depositNote,
       todo = "Выстави на аукцион " .. st.name .. " x" .. n .. " по " .. VP.Money(unit) .. "/шт" .. why .. depositNote .. "." }
   end
   if A.waiting then
@@ -984,7 +984,7 @@ local function postDecision(d, plan)
   local n = totals[st.id] or st.sell or st.count
   if A.singleOnly and A.singleOnly[st.id] then n = st.sell or st.count end
   return { click = "sellscan", sell = st,
-    label = "ЛКМ: узнать цену для продажи " .. st.name .. " x" .. n .. (st.sellWhy and ("; " .. st.sellWhy) or ""),
+    label = "я узнаю цену для продажи " .. st.name .. " x" .. n .. (st.sellWhy and ("; " .. st.sellWhy) or ""),
     todo = "Узнай цену на аукционе, затем выставь " .. st.name .. " x" .. n .. "." }
 end
 
@@ -1097,11 +1097,11 @@ local function vendorDecision(plan)
   if (count or 0) > 0 then
     local text
     if VP.Sell.IsOpen() then
-      text = "ЛКМ: продать торговцу " .. table.concat(names, ", ") .. " (~" .. VP.Money(value) .. ")"
+      text = "я продам торговцу " .. table.concat(names, ", ") .. " (~" .. VP.Money(value) .. ")"
       return { click = "sell", earn = true, label = text, todo = text }
     end
     local namesShort = table.concat(names, ", ")
-    text = "Иди к любому торговцу: продай " .. namesShort .. " (~" .. VP.Money(value) .. ")"
+    text = "Иди к любому торговцу и открой его окно. Я продам " .. namesShort .. " (~" .. VP.Money(value) .. ")"
     return { click = "window", earn = true, earnSell = true, label = text, todo = text }
   end
   local ev = E.VendorStacks(plan.prof)
@@ -1111,7 +1111,7 @@ local function vendorDecision(plan)
     if not s.locked then valid[#valid + 1] = s; names[#names + 1] = saleName(s) end
   end
   if #valid > 0 then
-    local text = (VP.Sell.IsOpen() and "ЛКМ: продать торговцу " or "Иди к любому торговцу: продай ") .. table.concat(names, ", ")
+    local text = (VP.Sell.IsOpen() and "я продам торговцу " or "Иди к любому торговцу и открой его окно. Я продам ") .. table.concat(names, ", ")
     return { click = VP.Sell.IsOpen() and "earnvendor" or "window", earn = true, earnSell = true, vendorStacks = valid, label = text, todo = text }
   end
   return nil
@@ -1142,7 +1142,7 @@ local function findSale(plan, post)
       end
     else
       local s = affordable[1]
-      local text = "Иди к аукционеру: выставить на продажу " .. saleName(s)
+      local text = "Иди к аукционеру и открой аукцион. Я выставлю на продажу " .. saleName(s)
       if #affordable > 1 then text = text .. " и ещё " .. (#affordable - 1) .. " " .. VP.Plural(#affordable - 1, "стопку", "стопки", "стопок") end
       return { click = "window", earn = true, earnSell = true, label = text, todo = text }
     end
@@ -1180,7 +1180,7 @@ local function findSale(plan, post)
       st.earnFallback = true
       st.name = st.name or VP.Planner.ItemName(plan.prof, st.id)
       local text = "Не хватает золота на залог аукциона даже за " .. tostring(best.name or VP.Planner.ItemName(plan.prof, best.id)) .. " x1. "
-        .. (VP.Sell.IsOpen() and "ЛКМ: продать торговцу " or "Иди к любому торговцу и продай ")
+        .. (VP.Sell.IsOpen() and "я продам торговцу " or "Иди к любому торговцу и открой его окно. Я продам ")
         .. saleName(st) .. ", чтобы получить золото"
       return { click = VP.Sell.IsOpen() and "earnvendor" or "window", earn = true, earnSell = true,
         vendorStacks = { st }, label = text, todo = text }
@@ -1503,7 +1503,7 @@ function UI.LocalDecision(d, plan)
     if i then
       return {
         click = "learn",
-        label = "ЛКМ: выучить " .. tostring(label),
+        label = "я выучу " .. tostring(label),
         todo = "Выучи " .. tostring(label) .. ".",
       }
     end
@@ -1517,7 +1517,7 @@ function UI.LocalDecision(d, plan)
       if idx then
         return {
           click = "craft",
-          label = "ЛКМ: сделать " .. recipe.name .. " x" .. tostring(needed),
+          label = "я изготовлю " .. recipe.name .. " x" .. tostring(needed),
           todo = "Сделай " .. recipe.name .. " x" .. tostring(needed) .. ".",
         }
       end
@@ -1581,7 +1581,7 @@ local function craftIntent(d)
   if d.click == "craft" or d.openJC then return true end
   if d.click ~= "window" or d.space then return false end
   local text = tostring(d.label or "") .. " " .. tostring(d.instruction or "") .. " " .. tostring(d.todo or "")
-  if text:find("сделать", 1, true) or text:find("сделай", 1, true) then return true end
+  if text:find("сделать", 1, true) or text:find("сделай", 1, true) or text:find("я изготовлю", 1, true) then return true end
   if d.verifyRecipe and text:find("ювелирного дела", 1, true) then return true end
   return false
 end
@@ -1705,10 +1705,10 @@ function UI.RankReminder(plan)
   if not r then return nil end
   local prof = plan.prof
   if plan.skill >= r.req then
-    return "Иди " .. prof.trainerText .. ": выучи " .. r.name .. ", чтобы поднять предел с " .. plan.maxRank .. " до " .. r.max
+    return "Иди " .. prof.trainerText .. ": открой окно учителя. Я выучу " .. r.name .. ", чтобы поднять предел с " .. plan.maxRank .. " до " .. r.max
   end
   if plan.current and plan.current.step and plan.current.step.to <= r.req then return nil end
-  return "На навыке " .. r.req .. " иди " .. prof.trainerText .. ": выучи " .. r.name .. ", чтобы поднять предел с " .. plan.maxRank .. " до " .. r.max
+  return "На навыке " .. r.req .. " иди " .. prof.trainerText .. ": открой окно учителя. Я выучу " .. r.name .. ", чтобы поднять предел с " .. plan.maxRank .. " до " .. r.max
 end
 
 function UI.NextActionsBase(d, plan)
@@ -1760,14 +1760,14 @@ function UI.NextActionsBase(d, plan)
         out[#out + 1] = "купи на аукционе " .. table.concat(shown, ", ")
       end
       local crafts = part and part.crafts or 1
-      out[#out + 1] = "сделай " .. r.name .. " x" .. crafts
+      out[#out + 1] = "я изготовлю " .. r.name .. " x" .. crafts
       return out
     elseif spell then
       local recipe = prof.recipes[spell]
       out[#out + 1] = "выучи " .. recipe.name .. " (Даларан, Тимоти Джонс)"
       local first = UI.NextBuy(plan)
       if first then out[#out + 1] = "купи на аукционе " .. P.ItemName(prof, first.id) .. " x" .. first.count end
-      out[#out + 1] = "сделай " .. recipe.name .. " x" .. (part and part.crafts or 1)
+      out[#out + 1] = "я изготовлю " .. recipe.name .. " x" .. (part and part.crafts or 1)
       return out
     end
   end
@@ -1781,7 +1781,7 @@ function UI.NextActionsBase(d, plan)
   end
   if #out == 0 and plan.current then
     if plan.part then
-      out[#out + 1] = "сделай " .. plan.part.recipe.name .. " до навыка " .. plan.part.to
+      out[#out + 1] = "я изготовлю " .. plan.part.recipe.name .. " до навыка " .. plan.part.to
     end
     if plan.next and plan.next.parts[1] then
       out[#out + 1] = "с навыка " .. plan.next.step.from .. " сделай " .. plan.next.parts[1].recipe.name .. " x" .. plan.next.parts[1].crafts
@@ -1850,7 +1850,7 @@ function UI.NextActions(d, plan)
     if plan.current and #out < 2 then
       for _, part in ipairs(plan.current.parts or {}) do
         if part.crafts > 0 and part ~= plan.part then
-          add("сделай " .. part.recipe.name .. " x" .. part.crafts .. " (ювелирное дело)", 3)
+          add("я изготовлю " .. part.recipe.name .. " x" .. part.crafts .. " (ювелирное дело)", 3)
         end
       end
     end
@@ -2285,14 +2285,14 @@ function UI.FinishSales(d, plan)
     end
     if S.IsOpen() then
       if d.click ~= "sell" then
-        local text = "ЛКМ: продать торговцу " .. table.concat(names, ", ")
+        local text = "я продам торговцу " .. table.concat(names, ", ")
         d = { click = "sell", ench = d.ench, earn = d.earn, label = text, todo = text, illiquidVendor = true }
       end
     elseif (d.done or (d.click == "window" and not d.openJC and not d.plannedBuy and not d.daily))
         or (VP.Earn and VP.Earn.On() and not A.IsOpen() and (d.click == "buy" or d.click == "search" or d.plannedBuy))
         or d.noGold then
       if not (d.daily and d.activeDaily) then
-        local text = "Иди к любому торговцу: продай неликвид " .. table.concat(names, ", ")
+        local text = "Иди к любому торговцу и открой его окно. Я продам неликвид " .. table.concat(names, ", ")
         d = { click = "window", ench = d.ench, earn = d.earn, label = text, todo = text, illiquidVendor = true }
       end
     end

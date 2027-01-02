@@ -6,7 +6,7 @@ local function check(cond, msg)
 end
 
 local function has(s, sub)
-  return type(s) == "string" and s:find(sub, 1, true) ~= nil
+  return type(s) == "string" and (s:gsub("Я ", "я ")):find((sub:gsub("Я ", "я ")), 1, true) ~= nil
 end
 
 local wall = 1700200000
@@ -127,7 +127,7 @@ local buy = UI.NextBuy(VP.plan)
 check(buy ~= nil, "step still needs to buy materials")
 check(VP.decision.click == "window", "with tradeskill closed, decision is window: " .. tostring(VP.decision.click))
 local view = UI.TaskView(VP.decision, VP.plan)
-check(has(view.main, "на выбор") and has(view.main, "сделай"), "hint offers choice including craft: " .. tostring(view.main))
+check(has(view.main, "на выбор") and has(view.main, "я изготовлю"), "hint offers choice including craft: " .. tostring(view.main))
 
 -- Open Jewelcrafting tradeskill window -> click must craft!
 TradeSkillFrame:Show()

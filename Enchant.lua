@@ -979,11 +979,11 @@ local function deDecision(c)
     EN.loggedDE = sig
     VP.Debug.Add("DE кандидат: " .. what .. " (" .. tostring(c.id) .. ", ilvl " .. tostring(c.ilvl) .. ", q " .. tostring(c.quality) .. ")")
   end
-  local text = "Главное: распыляю " .. what .. " x1: " .. (c.reason or "тебе не нужна")
+  local text = "Главное: я распылю " .. what .. " x1: " .. (c.reason or "тебе не нужна")
   if not db().enchDEConfirmed then
-    return { click = "enchdeconfirm", cand = c, label = text .. " (ЛКМ: подтвердить распыление)" }
+    return { click = "enchdeconfirm", cand = c, label = text .. " (подтверди распыление)" }
   end
-  return { click = "enchde", cand = c, secureTarget = c, label = text .. " (ЛКМ)" }
+  return { click = "enchde", cand = c, secureTarget = c, label = text .. "" }
 end
 
 local function tradeOpen()
@@ -1190,7 +1190,7 @@ function EN.OwnDecision(plan, main)
   end
   return { click = "enchown", spell = spell, target = t, invSlot = t.slot, secureSpell = VP.Safe(GetSpellInfo, spell) or plan.recipe.name,
     replace = t.ench ~= 0,
-    label = main("Чарю: " .. what .. " (ЛКМ)") }
+    label = main("я наложу чары: " .. what) }
 end
 
 function EN.AskReplace(t, spell)
@@ -1302,10 +1302,10 @@ EN.MaxBagCrafts = maxBagCrafts
 local function shortageDecision(plan, id, miss, main)
   local name = EN.Name(id)
   if VP.Mail and VP.Mail.IsOpen and VP.Mail.IsOpen() and (n(plan.mail, id) > 0 or n(plan.transit, id) > 0) then
-    return { click = "mail", label = main("забери почту: " .. name) }
+    return { click = "mail", label = main("я заберу почту: " .. name) }
   end
   if n(plan.mail, id) > 0 or n(plan.transit, id) > 0 then
-    local text = "иди на почту: забери " .. name .. " x" .. (n(plan.mail, id) + n(plan.transit, id))
+    local text = "открой почтовый ящик — я заберу " .. name .. " x" .. (n(plan.mail, id) + n(plan.transit, id))
     return { click = "window", label = main(text) }
   end
   if n(plan.bank, id) > 0 then
@@ -1395,7 +1395,7 @@ local function formulaVendorDecision(plan)
         end
         if money >= m.price then
           return { click = "enchformulabuy", formula = f, spell = s.spell, index = m.index, price = m.price,
-            label = main("купи у торговца " .. EN.Name(f) .. " x1 за " .. VP.Money(m.price) .. " (ЛКМ)") }
+            label = main("я куплю " .. EN.Name(f) .. " x1 за " .. VP.Money(m.price) .. "") }
         end
       end
     end
@@ -1409,7 +1409,7 @@ local function formulaVendorDecision(plan)
         formulaBought[f] = nil
       elseif n(plan.bags, f) > 0 and (tonumber(plan.skill) or 0) >= (s.from or 0) then
         return { click = "enchformula", formula = f, spell = s.spell,
-          label = main("выучи " .. tostring(prof.recipes[s.spell] and prof.recipes[s.spell].name or s.spell) .. " по формуле (сумки): " .. EN.Name(f)) }
+          label = main("я выучу " .. tostring(prof.recipes[s.spell] and prof.recipes[s.spell].name or s.spell) .. " по формуле (сумки): " .. EN.Name(f)) }
       elseif formulaPending[f] and formulaNow() - formulaPending[f] < 5 then
         return { click = "wait", label = main("покупка формулы подтверждается: " .. EN.Name(f)) }
       end
@@ -1483,8 +1483,8 @@ function EN.Decide(plan)
 
   if plan.state == "learn" then
     local i = trainerService(prof)
-    if i then return done({ click = "enchlearn", trainerIndex = i, label = main("выучи Наложение чар (ЛКМ)") }) end
-    return done({ click = "window", label = main("иди к тренеру наложения чар (Лукан Корделл, Штормград или Таладан, Дарнас): выучи Наложение чар") })
+    if i then return done({ click = "enchlearn", trainerIndex = i, label = main("я выучу Наложение чар") }) end
+    return done({ click = "window", label = main("иди к тренеру наложения чар (Лукан Корделл, Штормград или Таладан, Дарнас): открой окно учителя — я выучу Наложение чар") })
   end
   if plan.state == "done" then
     return done({ click = "window", done = true, label = "Хватит: наложение чар 450" })
@@ -1526,9 +1526,9 @@ function EN.Decide(plan)
     local where = (rank and rank.trainer) or "Лукан Корделл, Штормград или Таладан, Дарнас"
     if VP.Craft.TrainerOpen() then
       local i = trainerService(prof, rname)
-      if i then return done({ click = "enchlearn", trainerIndex = i, label = main("выучи " .. rname .. " (ЛКМ)") }) end
+      if i then return done({ click = "enchlearn", trainerIndex = i, label = main("я выучу " .. rname .. "") }) end
     end
-    return done({ click = "window", label = main("иди к тренеру наложения чар (" .. where .. "): выучи " .. rname) })
+    return done({ click = "window", label = main("иди к тренеру наложения чар (" .. where .. "): открой окно учителя — я выучу " .. rname) })
   end
 
   local step, recipe, spell = plan.step, plan.recipe, plan.spell
@@ -1538,7 +1538,7 @@ function EN.Decide(plan)
     if step.formula or (recipe.source == "formula") then
       local f = step.formula
       if f and (n(plan.bags, f) > 0) then
-        return done({ click = "enchformula", formula = f, spell = spell, label = main("выучи " .. recipe.name .. " по формуле (сумки): " .. EN.Name(f)) })
+        return done({ click = "enchformula", formula = f, spell = spell, label = main("я выучу " .. recipe.name .. " по формуле (сумки): " .. EN.Name(f)) })
       end
       if f then
         local buy = ahBuy(plan, f, 1, "(или " .. tostring(step.where) .. ")")
@@ -1556,11 +1556,11 @@ function EN.Decide(plan)
           local npc = tostring(step.where):match("^(.-),") or tostring(step.where)
           local loc = VP.NPCMap and VP.NPCMap.Find(step.where)
           local coords = loc and (" (" .. VP.NPCMap.Format(loc) .. ")") or ""
-          local text = main("купи у " .. (VENDOR_GENITIVE[npc] or npc) .. ": " .. EN.Name(f) .. " x1" .. coords)
+          local text = main("иди к торговцу " .. npc .. coords .. ". Открой его окно — я куплю " .. EN.Name(f) .. " x1")
           buy = { click = "window", label = text }
         elseif not formulaAHCheaper(plan, f) then
-          buy.label = main("купи " .. EN.Name(f) .. " x1: " .. tostring(step.where) .. ", либо на аукционе")
-          if buy.click == "window" and not VP.Auction.IsOpen() then buy.label = main("иди " .. tostring(step.where) .. ": купи " .. EN.Name(f) .. " x1 (или на аукционе)") end
+          buy.label = main("открой окно торговца: " .. tostring(step.where) .. ", либо аукцион. Я куплю " .. EN.Name(f) .. " x1")
+          if buy.click == "window" and not VP.Auction.IsOpen() then buy.label = main("иди " .. tostring(step.where) .. " или к аукционеру. Открой окно — я куплю " .. EN.Name(f) .. " x1") end
         end
         buy.ench = true
         return buy
@@ -1568,14 +1568,14 @@ function EN.Decide(plan)
     end
     if VP.Craft.TrainerOpen() then
       local i = trainerService(prof, recipe.name)
-      if i then return done({ click = "enchlearn", trainerIndex = i, label = main("выучи " .. recipe.name .. " (ЛКМ)") }) end
+      if i then return done({ click = "enchlearn", trainerIndex = i, label = main("я выучу " .. recipe.name .. "") }) end
     end
     if plan.formulaFallback then
       local loc = VP.NPCMap and VP.NPCMap.Find("Налтанис")
       local coords = loc and (" (" .. VP.NPCMap.Format(loc) .. ")") or ""
-      return done({ click = "window", label = main("выучи у Налтаниса (Даларан): " .. recipe.name .. coords) })
+      return done({ click = "window", label = main("иди к Налтанису (Даларан) и открой его окно — я выучу " .. recipe.name .. coords) })
     end
-    return done({ click = "window", label = main("иди к тренеру наложения чар: выучи " .. recipe.name) })
+    return done({ click = "window", label = main("иди к тренеру наложения чар и открой его окно — я выучу " .. recipe.name) })
   end
 
   if plan.scrollBatch then
@@ -1593,13 +1593,13 @@ function EN.Decide(plan)
       if isYieldMat(prof, missID) and not db().enchDEOff and not db().enchBuyGreensOff then
         local lot = EN.CheaperGreen(prof, missID)
         if lot then
-          local text = "Главное: купи для распыления " .. tostring(lot.name) .. " x1 за " .. VP.Money(lot.buyout)
+          local text = "Главное: я куплю для распыления " .. tostring(lot.name) .. " x1 за " .. VP.Money(lot.buyout)
             .. " (дешевле за " .. EN.Name(missID) .. ", чем покупать сам материал)"
           return done({ click = "enchgreenbuy", lot = lot, label = text })
         end
         local g = EN.green
         if not g or g.mat ~= missID or (not g.scanned and not g.waiting) then
-          return done({ click = "enchgreenscan", mat = missID, label = "Главное: проверить на аукционе зеленые и синие вещи для распыления на " .. EN.Name(missID) .. " (ЛКМ)" })
+          return done({ click = "enchgreenscan", mat = missID, label = "Главное: проверить на аукционе зеленые и синие вещи для распыления на " .. EN.Name(missID) .. "" })
         end
         if g.waiting then
           return done({ click = "wait", label = "Ищу зеленые и синие вещи для распыления" })
@@ -1635,8 +1635,8 @@ function EN.Decide(plan)
         if needN > 0 then missing, missN = rg[1], needN; break end
       end
       if missing then return ahBuy(plan, missing, missN, "для " .. rr.name) end
-      if tradeOpen() then return done({ click = "enchcraft", spell = rod.spell, count = 1, label = main("сделай " .. rr.name .. " x1 (ЛКМ)") }) end
-      return done({ click = "window", openJC = true, label = main("открой окно наложения чар: сделай " .. rr.name .. " x1") })
+      if tradeOpen() then return done({ click = "enchcraft", spell = rod.spell, count = 1, label = main("я изготовлю " .. rr.name .. " x1") }) end
+      return done({ click = "window", openJC = true, label = main("открой наложение чар — я изготовлю " .. rr.name .. " x1") })
     end
     return done({ click = "window", label = main("нет жезла " .. EN.Name(rod.item) .. ": выучи и сделай " .. rr.name) })
   end
@@ -1658,23 +1658,23 @@ function EN.Decide(plan)
     vellum = vellumFor(step)
     if n(plan.bags, vellum) < 1 then
       if VP.Mail and VP.Mail.IsOpen and VP.Mail.IsOpen() and (n(plan.mail, vellum) > 0 or n(plan.transit, vellum) > 0) then
-        return done({ click = "mail", label = main("забери почту: " .. EN.Name(vellum)) })
+        return done({ click = "mail", label = main("я заберу почту: " .. EN.Name(vellum)) })
       end
       if n(plan.mail, vellum) > 0 or n(plan.transit, vellum) > 0 then
-        return done({ click = "window", label = main("иди на почту: забери " .. EN.Name(vellum) .. " x" .. (n(plan.mail, vellum) + n(plan.transit, vellum))) })
+        return done({ click = "window", label = main("открой почтовый ящик — я заберу " .. EN.Name(vellum) .. " x" .. (n(plan.mail, vellum) + n(plan.transit, vellum))) })
       end
       if n(plan.bank, vellum) > 0 then
         return done({ click = "window", label = main("забери " .. EN.Name(vellum) .. " x" .. n(plan.bank, vellum) .. " из банка") })
       end
       if VP.Sell.IsOpen() then
-        return done({ click = "enchvellum", vellum = vellum, label = main("купи у торговца " .. EN.Name(vellum) .. " x" .. math.min(20, plan.crafts) .. " (ЛКМ)") })
+        return done({ click = "enchvellum", vellum = vellum, label = main("я куплю " .. EN.Name(vellum) .. " x" .. math.min(20, plan.crafts) .. "") })
       end
       local wantV = math.max(1, n(plan.need, vellum))
       local b = ahBuy(plan, vellum, wantV, "для " .. recipe.name)
       b.ench = true
       if b.click == "window" then
         local why = ownFallback and ("свои вещи не подходят: " .. ownFallback .. ". ") or ""
-        b.label = main(why .. "иди к аукционеру: купи " .. EN.Name(vellum) .. " x" .. wantV .. " (в 3.3.5 торговцы его не продают)")
+        b.label = main(why .. "иди к аукционеру и открой аукцион. Я найду и куплю " .. EN.Name(vellum) .. " x" .. wantV .. " (в 3.3.5 торговцы его не продают)")
       end
       return b
     end
@@ -1685,19 +1685,19 @@ function EN.Decide(plan)
   if step.kind == "enchant" and ownFallback then
     local count = math.min(plan.crafts, bagCap, n(plan.bags, vellum))
     return done({ click = "enchenchant", spell = spell, vellum = vellum, secureSpell = recipe.name,
-      label = main("свои вещи не подходят: " .. ownFallback .. ". сделай " .. recipe.name .. " x" .. count .. " на " .. EN.Name(vellum) .. " (ЛКМ)") })
+      label = main("свои вещи не подходят: " .. ownFallback .. ". сделай " .. recipe.name .. " x" .. count .. " на " .. EN.Name(vellum) .. "") })
   end
   if step.kind == "enchant" then
     local count = math.min(plan.crafts, bagCap, n(plan.bags, vellum))
     return done({ click = "enchenchant", spell = spell, vellum = vellum, secureSpell = recipe.name,
-      label = main("сделай " .. recipe.name .. " x" .. count .. " на " .. EN.Name(vellum) .. " (ЛКМ)") })
+      label = main("я изготовлю " .. recipe.name .. " x" .. count .. " на " .. EN.Name(vellum) .. "") })
   end
   local craftCount = isRodStep(prof, step) and 1 or math.min(plan.crafts, bagCap)
   if tradeOpen() then
     return done({ click = "enchcraft", spell = spell, count = craftCount,
-      label = main("сделай " .. recipe.name .. " x" .. craftCount .. " (ЛКМ)") })
+      label = main("я изготовлю " .. recipe.name .. " x" .. craftCount .. "") })
   end
-  return done({ click = "window", openJC = true, label = main("открой окно наложения чар: сделай " .. recipe.name .. " x" .. craftCount) })
+  return done({ click = "window", openJC = true, label = main("открой наложение чар — я изготовлю " .. recipe.name .. " x" .. craftCount) })
 end
 
 -- 0.13.25: vellum enchants are bought, crafted and posted as one persistent batch.
@@ -1921,7 +1921,7 @@ do
       if missing then
         local d = EN.AhBuy(plan, missing, plan.need[missing], "для " .. plan.recipe.name)
         -- Force the auction-house instruction even if this particular item is partly in mail.
-        local text = "Главное: иди к аукционеру: докупи " .. EN.Name(missing) .. " x" .. plan.need[missing] .. " для всей партии"
+        local text = "Главное: иди к аукционеру и открой аукцион. Я докуплю " .. EN.Name(missing) .. " x" .. plan.need[missing] .. " для всей партии"
         return { click = "window", ench = true, plannedBuy = { id = missing, count = plan.need[missing] }, label = text, todo = text }
       end
       return nil
@@ -1930,7 +1930,7 @@ do
       -- Continue crafting with what is in the bags; leave other purchases until the batch needs them.
       if plan.step.rod and plan.step.rod > 0 and rodTierOwned(plan) < plan.step.rod then return nil end
       local count = math.min(plan.crafts, B.available(plan, "bags"))
-      local text = "Главное: сделай " .. plan.recipe.name .. " x" .. count .. " на " .. EN.Name(plan.scrollVellum) .. " (ЛКМ)"
+      local text = "Главное: я изготовлю " .. plan.recipe.name .. " x" .. count .. " на " .. EN.Name(plan.scrollVellum) .. ""
       return { click = "enchenchant", ench = true, spell = plan.spell, vellum = plan.scrollVellum,
         secureSpell = plan.recipe.name, count = count, label = text, todo = text }
     end
@@ -1957,7 +1957,7 @@ function EN.ScrollDecision()
   if scan and scan.id == s.id and (scan.waiting or scan.queued) then
     return { click = "wait", label = "Ищу цену продажи: " .. s.name }
   end
-  return { click = "sellscan", sell = s, label = "Главное: узнать цену для продажи " .. s.name .. " x" .. s.count .. " (ЛКМ)" }
+  return { click = "sellscan", sell = s, label = "Главное: узнать цену для продажи " .. s.name .. " x" .. s.count .. "" }
 end
 
 -- Clicks ---------------------------------------------------------------------
@@ -2323,18 +2323,18 @@ function EN.CacheTooltip(plan, decision)
       local f = s.formula
       local fname = EN.Name(f)
       if n(plan.bags, f) > 0 then
-        text = prefix .. ": выучи " .. r.name .. " - " .. fname .. " лежит в сумках"
+        text = prefix .. ": открой окно учителя. Я выучу " .. r.name .. " - " .. fname .. " лежит в сумках"
       elseif n(plan.bank, f) > 0 then
         text = prefix .. ": забери из банка " .. fname .. " x1 и выучи " .. r.name
       elseif n(plan.mail, f) + n(plan.transit, f) > 0 then
-        text = prefix .. ": забери с почты " .. fname .. " x1 и выучи " .. r.name
+        text = prefix .. ": открой почтовый ящик: я заберу " .. fname .. " x1 и выучи " .. r.name
       else
         local fp = price(f)
         text = prefix .. ": купи " .. fname .. " x1 - " .. tostring(s.where or "торговец") .. " или аукцион"
           .. (fp and (" (~" .. VP.Money(fp) .. ")") or "")
       end
     else
-      text = prefix .. ": выучи " .. r.name .. " - " .. trainerName((at >= 350) and { trainer = "Налтанис, Даларан" } or nil) .. trainCost(r.name)
+      text = prefix .. ": открой окно учителя. Я выучу " .. r.name .. " - " .. trainerName((at >= 350) and { trainer = "Налтанис, Даларан" } or nil) .. trainCost(r.name)
     end
     return text, sp
   end
@@ -2812,7 +2812,7 @@ function SE.Decide(plan)
   if #best.missing == 0 then
     if VP.InCombat and VP.InCombat() then return nil end
     return { click = "enchenchant", spell = best.spell, vellum = best.vellum, earn = true, scrollEarn = true,
-      label = "ЛКМ: сделать " .. sname .. " (прибыль ~" .. VP.Money(best.profit) .. ")",
+      label = "я изготовлю " .. sname .. " (прибыль ~" .. VP.Money(best.profit) .. ")",
       todo = "Сделай " .. sname .. "." }
   end
   local m = best.missing[1]
@@ -2826,14 +2826,14 @@ function SE.Decide(plan)
     local text
     if kind == "buy" and A.results and A.results[1] then
       local lot = A.results[1]
-      text = "ЛКМ: купить " .. mname .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout) .. " для " .. sname
+      text = "я куплю " .. mname .. " x" .. lot.count .. " за " .. VP.Money(lot.buyout) .. " для " .. sname
     else
-      text = "ЛКМ: найти на аукционе " .. mname .. " x" .. m.count .. " для " .. sname
+      text = "я найду на аукционе " .. mname .. " x" .. m.count .. " для " .. sname
     end
     return { click = kind == "buy" and "buy" or "search", buy = { id = m.id, count = m.count }, earn = true,
       label = text, todo = text }
   end
-  local text = "Иди к аукционеру: купить " .. mname .. " x" .. m.count .. " для " .. sname .. " (прибыль ~" .. VP.Money(best.profit) .. ")"
+  local text = "Иди к аукционеру и открой аукцион. Я найду и куплю " .. mname .. " x" .. m.count .. " для " .. sname .. " (прибыль ~" .. VP.Money(best.profit) .. ")"
   return { click = "window", earn = true, plannedBuy = { id = m.id, count = m.count }, label = text, todo = text }
 end
 

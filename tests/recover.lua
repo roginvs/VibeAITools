@@ -96,7 +96,7 @@ check(VP.decision.click ~= "search" and VP.decision.click ~= "buy", "in transit 
 
 AuctionFrame:Show()
 VP.Refresh()
-check(VP.decision.click == "window" and has(VP.decision.label, "Иди на почту / забери покупки"), "AH sends player to mail: " .. tostring(VP.decision.label))
+check(VP.decision.click == "window" and has(VP.decision.label, "Открой почтовый ящик — я заберу покупки"), "AH sends player to mail: " .. tostring(VP.decision.label))
 left()
 VP.Refresh()
 check(VP.decision.click == "window", "second click does not buy again: " .. tostring(VP.decision.click))
