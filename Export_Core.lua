@@ -7,7 +7,7 @@ local VE = {}
 _G.VibeExport = VE
 
 VE.name = ADDON_NAME
-VE.version = "0.5.2" -- export format version, kept for existing tooling
+VE.version = "0.5.3" -- export format version, kept for existing tooling
 VE.modules = {}
 
 local PREFIX = "|cff7fd4ffVibeExport|r: "

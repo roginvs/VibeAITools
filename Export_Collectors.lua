@@ -1178,6 +1178,9 @@ function C.CollectAll()
   data.bank = VE.Try("Bank", C.Bank, { cached = false })
   data.reputations = VE.Try("Reputations", C.Reputations, {})
   data.lockouts = VE.Try("Lockouts", C.Lockouts, {})
+  data.actionBars = VE.Try("ActionBars", function()
+    return VE.ActionBars and VE.ActionBars.Collect() or { specs = {} }
+  end, { specs = {} })
   data.errors = VE.errors
   return data
 end

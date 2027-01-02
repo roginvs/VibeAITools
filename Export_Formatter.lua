@@ -462,6 +462,54 @@ function F.Format(data)
   end
   add(L, "")
 
+  -- 12. Action bars. Each dual-spec has its own bars; inactive spec is remembered
+  -- after that spec has been active while the addon was loaded.
+  add(L, "## 12. Action Bars")
+  add(L, "")
+  add(L, "Each talent spec has its own action bars. Keys are shared.")
+  add(L, "")
+  local ab = data.actionBars or {}
+  local groups = ab.groups or 1
+  for g = 1, groups do
+    local spec = ab.specs and ab.specs[g]
+    local title = "### " .. specLabel(g, ab.active)
+    if spec and spec.spec then title = title .. ": " .. tostring(spec.spec) end
+    add(L, title)
+    if not spec or spec.missing then
+      add(L, "- not captured yet: activate this spec once while the addon is loaded, then log out")
+      add(L, "")
+    else
+      if spec.capturedAt and VE.Timestamp then
+        add(L, "- Captured: " .. VE.Timestamp(spec.capturedAt))
+      end
+      for _, bar in ipairs(spec.bars or {}) do
+        add(L, "#### " .. tostring(bar.label or bar.key))
+        if not bar.slots or #bar.slots == 0 then
+          add(L, "- empty")
+        else
+          for _, slot in ipairs(bar.slots) do
+            local keyText = "no key"
+            if slot.keys and #slot.keys > 0 then
+              keyText = table.concat(slot.keys, " / ")
+            end
+            local line = "- " .. keyText .. ": " .. tostring(slot.name or "?")
+            line = line .. " (" .. tostring(bar.label or "") .. " " .. tostring(slot.button or "") .. ", slot " .. tostring(slot.slot) .. ")"
+            if slot.actionType and slot.actionType ~= "spell" then
+              line = line .. " [" .. tostring(slot.actionType) .. "]"
+            end
+            if slot.id and slot.actionType == "spell" then
+              line = line .. idTag("spellID", slot.id)
+            elseif slot.id and slot.actionType == "item" then
+              line = line .. idTag("itemID", slot.id)
+            end
+            add(L, line)
+          end
+        end
+      end
+      add(L, "")
+    end
+  end
+
   if data.errors and #data.errors > 0 then
     add(L, "## Export Warnings")
     add(L, "")
