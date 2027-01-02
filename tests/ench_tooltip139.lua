@@ -17,6 +17,7 @@ local VP = VibeProf
 local EN = VP.Enchant
 local A = VP.Auction
 local db = VP.InitDB()
+db.earnBatch = 20 -- explicit legacy leveling fixture, independent of the earn default
 db.workMode = "ench"
 db.tab = "ench"
 db.enchBuyGreensOff = true -- isolate mat buying from green-DE scan

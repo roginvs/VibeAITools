@@ -2798,12 +2798,26 @@ end
 
 function SE.Best()
   local p = ench()
-  local best
+  local candidates={}
   for spell in pairs(p.scrolls or {}) do
     if SE.Knows(spell) then
       local ev = SE.Evaluate(spell)
-      if ev and VP.Earn.Profitable(ev.profit, ev.cost) and (not best or ev.profit > best.profit) then best = ev end
+      if ev and VP.Earn.Profitable(ev.profit, ev.cost) then
+        ev.item,ev.name=ev.scroll.item,ev.scroll.name
+        ev.materials={{ev.vellum,1}}
+        for _,rg in ipairs(ev.scroll.reagents) do ev.materials[#ev.materials+1]=rg end
+        candidates[#candidates+1]=ev
+      end
     end
+  end
+  table.sort(candidates,function(a,b) if a.profit~=b.profit then return a.profit>b.profit end return a.item<b.item end)
+  SE.rotation=VP.EarnRotation.Plan(p,candidates)
+  local rotation=SE.rotation
+  local best=(VP.Auction.IsOpen() and rotation.buy) or rotation.ready or rotation.buy
+  if best then
+    local preparing=(VP.Auction.IsOpen() and rotation.buy) or (not rotation.ready and rotation.buy)
+    best.missing=preparing and VP.EarnRotation.Missing(rotation) or {}
+    best.count=best.ready
   end
   return best
 end
@@ -2818,7 +2832,12 @@ function SE.Decide(plan)
   SE.ScanKnown()
   local best = SE.Best()
   plan.scrollEarn = best
-  if not best then return nil end
+  if not best then
+    if SE.rotation.complete and #SE.rotation.rows>0 then
+      return {click="window",earn=true,scrollEarn=true,done=true,label="Чары: лимит запаса товаров ротации достигнут. Новые материалы не покупаю."}
+    end
+    return nil
+  end
   local A = VP.Auction
   local sname = best.scroll.name
   if #best.missing == 0 then

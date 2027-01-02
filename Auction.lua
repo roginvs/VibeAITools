@@ -777,11 +777,16 @@ VP.On("AUCTION_HOUSE_SHOW", function()
   if VP.Earn and VP.Earn.On() then VP.Earn.RequestOwnAuctions(true) end
 end)
 VP.On("AUCTION_OWNED_LIST_UPDATE", function()
-  if VP.Earn and VP.Earn.On() then VP.Earn.ScanOwnAuctions() end
+  if VP.Earn and VP.Earn.On() then VP.Earn.ScanOwnAuctions(true) end
 end)
 
 local function sortLots(lots, needed)
+  local rotate = VP.EarnRotation and VP.EarnRotation.Room(A.itemID) ~= nil
   table.sort(lots, function(a, b)
+    if rotate and needed then
+      local ao,bo=a.count>needed,b.count>needed
+      if ao~=bo then return bo end
+    end
     if math.abs(a.unit - b.unit) > 0.5 then return a.unit < b.unit end
     if needed then
       local ao, bo = a.count > needed, b.count > needed
@@ -809,11 +814,21 @@ local function finishScan(prof, needed)
     end
   end
   lots = kept
+  local room=VP.EarnRotation and VP.EarnRotation.Room(A.itemID)
+  local oversized=0
+  if room then
+    kept={}
+    for _,lot in ipairs(lots) do
+      if lot.count<=room then kept[#kept+1]=lot else oversized=oversized+1 end
+    end
+    lots=kept
+  end
   A.collected = lots
   A.skippedExpensive = expensive
   A.cheapestOver = cheapestOver
   sortLots(lots, needed)
   local info = {
+    oversized = oversized,
     expensive = A.skippedExpensive or 0,
     noBuyout = A.skippedNoBuyout or 0,
     pages = A.pagesSeen or 1,
@@ -846,7 +861,10 @@ local function finishScan(prof, needed)
   if #lots == 0 then
     A.lastSearchOK = false
     local reason = "empty"
-    if info.over then
+    if oversized>0 then
+      reason="stockLimit"
+      A.status="Целые лоты превышают остаток лимита запаса: "..tostring(A.itemName).." x"..tostring(room)..". Новые материалы не покупаю."
+    elseif info.over then
       reason = "overCap"
       local o = info.over
       A.status = "Все лоты дороже потолка (" .. info.expensive .. " шт.), не покупаю. Дешевле всего: "
@@ -1286,6 +1304,14 @@ local function buyOne(prof, needed)
         local remaining = A.RemainingNeed(prof, A.itemID)
         if remaining <= 0 then return refuseNoNeed(lot.name) end
         needed = math.min(tonumber(needed) or remaining, remaining)
+        local room=VP.EarnRotation and VP.EarnRotation.Room(A.itemID)
+        if room and lot.count>room then
+          A.status="Целый лот превышает остаток лимита запаса. Я не куплю лишнее."
+          A.unavailable=A.unavailable or {}
+          A.unavailable[A.itemID]={reason="stockLimit",status=A.status}
+          A.results={}
+          return false
+        end
         if A.purchaseSent or not lot.count or lot.count <= 0 or not lot.buyout or lot.buyout <= 0 then
           A.status = "Покупка отменена: недопустимый лот или повторная покупка за один клик."
           return false

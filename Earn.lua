@@ -8,7 +8,7 @@ VP.Earn = E
 
 E.MIN_PROFIT = 50000     -- 5 gold per craft
 E.MIN_MARGIN = 0.10      -- and 10% of the reagent cost
-E.DEFAULT_LIMIT = 20      -- 0.13.7: batch per cut
+E.DEFAULT_LIMIT = 10      -- one product batch per rotation round
 E.DEFAULT_MAX = 30        -- 0.13.7: max stock per cut
 E.MAX_LIMIT = 50          -- highest value selectable in the options
 
@@ -213,10 +213,10 @@ end
 
 -- Own active auctions per item, from the "Аукционы" tab if the client has it loaded.
 E.posted = {}
-function E.ScanOwnAuctions()
+function E.ScanOwnAuctions(allowEmpty)
   if not GetNumAuctionItems or not GetAuctionItemInfo then return end
   local n = tonumber((VP.Safe(GetNumAuctionItems, "owner"))) or 0
-  if n <= 0 then return end
+  if n <= 0 and not allowEmpty then return end
   local posted = {}
   for i = 1, n do
     local name, _, count, _, _, _, _, _, _, _, _, _, _, _, _, _, _, sold = VP.Safe(GetAuctionItemInfo, "owner", i)
@@ -315,6 +315,8 @@ end
 
 function E.Plan(plan)
   local prof = plan.prof
+  local inventory=VP.EarnRotation.Inventory(plan)
+  plan.owned,plan.mail=inventory.owned,inventory.mail
   local bags, bank, total, mail = plan.bags or {}, plan.bank or {}, plan.owned or {}, plan.mail or {}
   local skill = plan.skill or 0
   local limit = E.Batch()
@@ -328,7 +330,7 @@ function E.Plan(plan)
       if profit and E.Profitable(profit, cost) and skill >= cut.req then
         local posted = math.max(E.posted[cut.item] or 0, (E.LiquidityActive and E.LiquidityActive(cut.item)) or 0)
         local inBags = count(bags, cut.item)
-        local rawHave = count(bags, cut.gem) + count(mail, cut.gem) + count(plan.transit, cut.gem)
+        local rawHave = count(total, cut.gem)
         -- 0.13.7: stock = our active auctions + cuts in bags + raw gems owned (bags/mail/transit).
         local emax = E.EffectiveMax and E.EffectiveMax(cut.item) or E.MaxStock()
         local stock = posted + inBags + rawHave
@@ -361,11 +363,29 @@ function E.Plan(plan)
   local planned = {}
   for _, row in ipairs(known) do
     if #planned >= E.TOP then break end
-    if row.qty > 0 then planned[#planned + 1] = row end
+    planned[#planned + 1] = row
   end
   -- 0.12.13: rotate raw gems and prefer cuts that actually sell.
   if E.ApplyLiquidity then planned = E.ApplyLiquidity(known, planned, limit, plan) end
-  return { known = known, planned = planned, designs = designs, limit = limit }
+  local candidates = {}
+  local ranked={}
+  for _,row in ipairs(planned) do ranked[#ranked+1]=row end
+  for _,row in ipairs(known) do ranked[#ranked+1]=row end
+  for _,row in ipairs(ranked) do
+    candidates[#candidates+1] = {item=row.cut.item,name=row.cut.name,group=row.cut.gem,
+      materials={{row.cut.gem,1}},profit=row.profit,cost=row.cost,source=row}
+  end
+  local rotation = VP.EarnRotation.Plan(prof,candidates,plan)
+  planned = {}
+  for _,r in ipairs(rotation.rows) do
+    local row=r.source
+    row.emax,row.stock = r.max,r.finished+row.rawHave
+    row.buyQty = rotation.buy==r and count(rotation.need,row.cut.gem) or 0
+    row.qty = math.min(limit,math.max(0,r.max-r.finished),row.rawHave+row.buyQty)
+    planned[#planned+1]=row
+  end
+  plan.earnRotation = rotation
+  return { known = known, planned = planned, designs = designs, limit = limit, rotation=rotation }
 end
 
 -- Enchanting materials in bags.
@@ -418,6 +438,9 @@ end
 function E.CutStacks(prof)
   local cuts = {}
   for _, c in ipairs(E.AllCuts()) do cuts[c.item] = c end
+  if VP.EarnRotation then
+    for id,name in pairs(VP.EarnRotation.products) do cuts[id]=cuts[id] or {name=name} end
+  end
   local out = {}
   for bag = 0, (NUM_BAG_SLOTS or 4) do
     local slots = tonumber((VP.Safe(GetContainerNumSlots, bag))) or 0
@@ -438,6 +461,7 @@ end
 function E.IsEarnSale(id)
   if not E.On() then return false end
   if E.Enchanting[id] then return true end
+  if VP.EarnRotation and VP.EarnRotation.products[id] then return true end
   for _, c in ipairs(E.AllCuts()) do if c.item == id then return true end end
   return false
 end
@@ -446,6 +470,13 @@ end
 function E.Need(prof, itemID)
   local plan = VP.plan
   if not plan then return 0 end
+  -- The server can confirm a lot before the UI refreshes. Rotation must see it
+  -- immediately, otherwise an automatic purchase series would keep buying A.
+  local current={}
+  for k,v in pairs(plan) do current[k]=v end
+  local inventory=VP.Planner.InventoryPlan()
+  for _,field in ipairs({"bags","bank","owned","mail","transit"}) do current[field]=inventory[field] end
+  plan=current
   local ep = E.Plan(plan)
   local need = 0
   for _, row in ipairs(ep.planned) do
@@ -474,7 +505,7 @@ function E.Need(prof, itemID)
       end
     end
   end
-  if need <= 0 and E.StrategyOn("prospect") and VP.Prospect and VP.Prospect.Best then
+  if need <= 0 and not VP.EarnRotation.Full(plan) and E.StrategyOn("prospect") and VP.Prospect and VP.Prospect.Best then
     local best = VP.Prospect.Best(plan)
     if best and best.row and best.row.ore == itemID then
       local limit = math.max(5, E.Limit() * 5)
@@ -844,6 +875,12 @@ function E.Decide(plan)
     return { click = "unavailable", earn = true, buy = { id = firstUnavail.id, count = firstUnavail.count }, unavailable = u, label = text, todo = text }
   end
   local text = "Хватит: прибыльных огранок сейчас нет"
+  if ep.rotation and #ep.rotation.rows>0 and not ep.rotation.complete and not ep.rotation.buy then
+    text="Закупка приостановлена: для следующей партии нет подходящих лотов. Подготовленные материалы можно пустить в крафт."
+  end
+  if ep.rotation and ep.rotation.complete and #ep.rotation.rows>0 then
+    text="Лимит запаса "..E.MaxStock().." обеспечен для товаров ротации. Новые материалы не покупаю."
+  end
   if not (VP.Planner.GetSkill(VP.professions.jc)) then
     text = "Хватит: сейчас нечего продать"
   elseif #ep.designs > 0 then text = text .. ". Посмотри «Стоит купить эскизы» в подсказке" end
@@ -960,6 +997,9 @@ function E.StatusLines(plan, d)
   local prof = plan.prof
   local ep = plan.earn or E.Plan(plan)
   local out = {}
+  for _,rotation in ipairs({ep.rotation or {}, VP.ScrollEarn and VP.ScrollEarn.rotation or {}, VP.Cook and VP.Cook.rotation or {}}) do
+    for _,line in ipairs(VP.EarnRotation.Lines(rotation)) do out[#out+1]=line end
+  end
   -- Plan at the auction house.
   local todo = {}
   local sales = plan.earnSales or {}
@@ -988,7 +1028,7 @@ function E.StatusLines(plan, d)
   for _, row in ipairs(ep.planned or {}) do
     local _, why = E.EffectiveMax(row.cut.item)
     mx[#mx + 1] = row.cut.name .. " " .. tostring(row.emax or E.MaxStock())
-      .. (why == "raised" and " (продаётся, поднято)" or why == "slow" and " (плохо продаётся)" or "")
+      .. (why == "raised" and " (продаётся)" or why == "slow" and " (плохо продаётся)" or "")
       .. ", в наличии " .. tostring(row.stock or 0)
   end
   if #mx > 0 then out[#out + 1] = "|cffffb347Максимум на аукционе (партия " .. E.Batch() .. ", база " .. E.MaxStock() .. "):|r " .. joinList(mx, 3) end
@@ -1221,7 +1261,7 @@ end
 
 function CK.Best(plan)
   local d = db()
-  local best
+  local candidates={}
   for _, r in ipairs(d.cookRecipes or {}) do
     local sell = E.SellUnit(plan.prof, r.item)
     if sell then
@@ -1236,11 +1276,23 @@ function CK.Best(plan)
       end
       if ok then
         local profit = net - cost
-        if E.Profitable(profit, cost) and (not best or profit > best.profit) then
-          best = { recipe = r, profit = profit, cost = cost, missing = missing }
+        if E.Profitable(profit, cost) then
+          local materials={}
+          for _,rg in ipairs(r.reagents) do materials[#materials+1]={rg.id,rg.count} end
+          candidates[#candidates+1]={recipe=r,item=r.item,name=r.name,made=r.made,materials=materials,
+            profit=profit,cost=cost}
         end
       end
     end
+  end
+  table.sort(candidates,function(a,b) if a.profit~=b.profit then return a.profit>b.profit end return a.item<b.item end)
+  CK.rotation=VP.EarnRotation.Plan({name="Кулинария"},candidates)
+  local rotation=CK.rotation
+  local best=(VP.Auction.IsOpen() and rotation.buy) or rotation.ready or rotation.buy
+  if best then
+    local preparing=(VP.Auction.IsOpen() and rotation.buy) or (not rotation.ready and rotation.buy)
+    best.missing=preparing and VP.EarnRotation.Missing(rotation) or {}
+    best.count=best.ready
   end
   return best
 end
@@ -1250,7 +1302,7 @@ function CK.Craft(best)
   for i = 1, (VP.Safe(GetNumTradeSkills) or 0) do
     local rname = VP.Safe(GetTradeSkillInfo, i)
     if rname == best.recipe.name then
-      VP.Safe(DoTradeSkill, i, 1)
+      VP.Safe(DoTradeSkill, i, math.max(1,best.count or 1))
       return "Готовлю: " .. tostring(rname)
     end
   end
@@ -1268,13 +1320,18 @@ function CK.Decide(plan)
   end
   local best = CK.Best(plan)
   plan.cookBest = best
-  if not best then return nil end
+  if not best then
+    if CK.rotation.complete and #CK.rotation.rows>0 then
+      return {click="window",earn=true,cook=true,done=true,label="Кулинария: лимит запаса товаров ротации достигнут. Новые материалы не покупаю."}
+    end
+    return nil
+  end
   local r = best.recipe
   if #best.missing == 0 then
     if not windowOpen() then
       return { click = "window", earn = true, cook = true, label = "Открой окно кулинарии: приготовить " .. r.name, todo = "Открой окно кулинарии." }
     end
-    return { click = "cook", earn = true, cookBest = best, label = "я приготовлю " .. r.name .. " (прибыль ~" .. VP.Money(best.profit) .. ")", todo = "Приготовь " .. r.name .. "." }
+    return { click = "cook", earn = true, cookBest = best, label = "я приготовлю " .. r.name .. " x"..(best.count*(r.made or 1)).." (прибыль ~" .. VP.Money(best.profit) .. ")", todo = "Приготовь " .. r.name .. "." }
   end
   local m = best.missing[1]
   local mname = m.name or VP.Safe(GetItemInfo, m.id) or ("item:" .. m.id)
@@ -1333,12 +1390,14 @@ E.LiquidityDB = liq
 
 local cutByItem
 cutIndex = function()
-  if cutByItem then return end
-  cutByItem, rawOfCut = {}, {}
-  for _, c in ipairs(E.AllCuts()) do
-    cutByItem[c.name] = c.item
-    rawOfCut[c.item] = c.gem
+  if not cutByItem then
+    cutByItem, rawOfCut = {}, {}
+    for _, c in ipairs(E.AllCuts()) do
+      cutByItem[c.name] = c.item
+      rawOfCut[c.item] = c.gem
+    end
   end
+  for id,name in pairs(VP.EarnRotation and VP.EarnRotation.products or {}) do cutByItem[name]=id end
 end
 
 function E.IsCutItem(id)
@@ -1638,7 +1697,7 @@ function E.ApplyLiquidity(known, planned, limit, plan)
   local r = liq()
   local gems, byGem = {}, {}
   for _, row in ipairs(known) do
-    if row.qty > 0 then
+    if row.qty >= 0 then
       local f, state, c, active = E.LiquidityFactor(row.cut.item)
       row.liq, row.liqState, row.liqCounts, row.active = f, state, c, active
       row.score = row.profit * f
@@ -1945,6 +2004,18 @@ function E.RawCutDecision(plan)
   if not plan or not E.On() then return nil end
   local rp = E.RawPlan(plan)
   local row = rp.cuts[1]
+  local ready = plan.earnRotation and plan.earnRotation.ready
+  if ready then
+    for _,candidate in ipairs(rp.cuts) do
+      if ready.source and candidate.cut.gem == ready.source.cut.gem then
+        row = {}
+        for k,v in pairs(candidate) do row[k]=v end
+        row.cut = ready.source.cut
+        row.qty = math.min(row.qty,ready.ready)
+        break
+      end
+    end
+  end
   if not row then return nil end
   local jc = VP.professions.jc
   local text

@@ -20,7 +20,7 @@ local db = VP.InitDB()
 local K = "WoW Circle 3.3.5a x1_Alliance"
 
 eq(E.On(), false, "default mode is leveling")
-eq(E.Batch(), 20, "default batch is 20 per cut"); eq(E.MaxStock(), 30, "default max stock is 30 per cut")
+eq(E.Batch(), 10, "default batch is 10 per cut"); eq(E.MaxStock(), 30, "default max stock is 30 per cut")
 db.earnBatch = 3; db.earnMax = 3
 
 -- Prices: Око Зула 121з.., cuts.
@@ -72,7 +72,7 @@ ep = E.Plan(plan)
 eq(ep.planned[1].qty, 1, "posted auctions reduce planned quantity")
 E.posted = { [cut.item] = 3 }
 ep = E.Plan(plan)
-eq(#ep.planned, 0, "limit reached by posted auctions: nothing planned")
+eq(ep.planned[1].buyQty, 0, "capped item stays visible in rotation without new purchases")
 E.posted = {}
 
 -- Designs: unknown profitable cuts are suggested.

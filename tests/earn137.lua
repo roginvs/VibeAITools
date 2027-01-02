@@ -74,7 +74,7 @@ for _, x in ipairs(seq) do
   end
 end
 check(#order >= 1, "bought something")
-check(perGem[order[1]] == 30, "first gem bought up to max 30 (20 + 10), got " .. tostring(perGem[order[1]]))
+check(perGem[order[1]] == 20, "first gem gets one batch before other variants, got " .. tostring(perGem[order[1]]))
 check(seq[1]:find("x20$") ~= nil, "first buy asks for batch 20, got " .. tostring(seq[1]))
 for _, id in ipairs(order) do check(perGem[id] <= 30, "gem " .. id .. " not above max 30: " .. perGem[id]) end
 
@@ -91,7 +91,7 @@ local tt = table.concat(tip, "\n")
 check(tt:find("Ждём на почте:", 1, true), "earn launcher tooltip includes status lines")
 
 -- Limit bounds
-check(E.MAX_LIMIT == 50 and E.DEFAULT_LIMIT == 20 and E.DEFAULT_MAX == 30, "batch default 20, max default 30, cap 50")
+check(E.MAX_LIMIT == 50 and E.DEFAULT_LIMIT == 10 and E.DEFAULT_MAX == 30, "batch default 10, max default 30, cap 50")
 db.earnBatch = 45
 check(E.Batch() == 45, "batch 45 accepted, got " .. E.Batch())
 db.earnBatch = 80
@@ -105,8 +105,8 @@ local function migrate(old)
   return d.earnBatch, d.earnMax
 end
 if VP.ValidateDB then
-  local b, m = migrate(3); check(b == 20 and m == 30, "migrate old 3 -> batch 20, max 30: " .. tostring(b) .. "/" .. tostring(m))
-  b, m = migrate(10); check(b == 20, "migrate old 10 -> batch 20: " .. tostring(b))
+  local b, m = migrate(3); check(b == 10 and m == 30, "migrate old 3 -> batch 10, max 30: " .. tostring(b) .. "/" .. tostring(m))
+  b, m = migrate(10); check(b == 10, "migrate old 10 -> batch 10: " .. tostring(b))
   b, m = migrate(7); check(b == 7, "migrate custom old 7 -> batch 7: " .. tostring(b))
 end
 

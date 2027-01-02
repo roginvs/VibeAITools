@@ -89,7 +89,7 @@ function GetItemCount(id)
 end
 VP.Refresh()
 local needVellum = A.RemainingNeed(VP.professions.jc, 38682)
-check(needVellum == 1, "scroll earn missing vellum has RemainingNeed == 1, got " .. tostring(needVellum))
+check(needVellum == 10, "scroll earn missing vellum has RemainingNeed == 10, got " .. tostring(needVellum))
 
 -- Cap for vellum (38682): Auctionator price 100, capPercent 200 -> cap = 200.
 MOCK.auctions = {
@@ -124,7 +124,7 @@ GetItemInfo = function(x)
 end
 VP.Refresh()
 local needMeat = A.RemainingNeed(VP.professions.jc, 99902)
-check(needMeat == 2, "cooking earn missing reagent has RemainingNeed == 2, got " .. tostring(needMeat))
+check(needMeat == 20, "cooking earn missing reagent has RemainingNeed == 20, got " .. tostring(needMeat))
 MOCK.auctions = {
   { id = 99902, name = "Сырое мясо медведя", count = 1, buyout = 900, owner = "Other" },
   { id = 99902, name = "Сырое мясо медведя", count = 1, buyout = 350, owner = "Other" },

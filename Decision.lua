@@ -2092,11 +2092,11 @@ function VP.RefreshBody()
     -- 0.10.0: prospecting when cuts are done, repost undercut lots, emblems last.
     if ed and ed.done and VP.ScrollEarn and VP.ScrollEarn.Decide then
       local sd = VP.ScrollEarn.Decide(plan)
-      if sd and not sd.done then ed = sd; d = sd end
+      if sd and (not sd.done or #(plan.earn and plan.earn.planned or {})==0) then ed = sd; d = sd end
     end
     if ed and ed.done and VP.Cook and VP.Cook.Decide then
       local cd = VP.Cook.Decide(plan)
-      if cd and not cd.done then ed = cd; d = cd end
+      if cd and (not cd.done or #(plan.earn and plan.earn.planned or {})==0) then ed = cd; d = cd end
     end
     if ed and ed.done and VP.Prospect then
       local pd = VP.Prospect.Decide(plan)

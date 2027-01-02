@@ -40,13 +40,13 @@ TradeSkillFrame:Hide();VP.Refresh()
 local ep=E.Plan(VP.plan)
 local row=ep.planned[1]
 assert(row and row.cut.gem==36934)
-assert(row.buyQty==16,"30 maximum minus 14 owned leaves 16")
-assert(E.Need(VP.professions.jc,36934)==16,"owned gems counted exactly once")
+assert(row.buyQty==6,"20 in current round minus 14 owned leaves 6")
+assert(E.Need(VP.professions.jc,36934)==6,"owned gems counted exactly once")
 VP.Mail.BeginPurchase(36934,{name="Око Зула",count=2,buyout=2000000})
-assert(E.Need(VP.professions.jc,36934)==14,"unconfirmed purchase deducted once")
+assert(E.Need(VP.professions.jc,36934)==4,"unconfirmed purchase deducted once")
 MOCK.fire("CHAT_MSG_SYSTEM","Вы выиграли торги по предмету Око Зула.")
 VP.Refresh()
-assert(E.Need(VP.professions.jc,36934)==14,"confirmed transit also deducted once")
+assert(E.Need(VP.professions.jc,36934)==4,"confirmed transit also deducted once")
 -- Raw materials that should be cut must not leak into spare-gem sales.
 local originalItemInfo=GetItemInfo
 GetItemInfo=function(id)

@@ -82,7 +82,7 @@ local defaults = {
   sellFirst = true, -- post all AH-destined surplus before buying or crafting
   auction48h = true, -- post auctions for 48h (otherwise 24h)
   workMode = "level",  -- "level" or "earn"
-  earnBatch = 20,     -- earn: buy and cut per batch
+  earnBatch = 10,     -- earn: batch per product and rotation round
   earnMax = 30,       -- earn: max stock per cut
   sellPriceMode = "fast", -- "fast" sells quickly, "high" posts at lowest - 1c
   autoBags = true,  -- move profession items into the bag holding the profession tool
@@ -173,10 +173,14 @@ function VP.ValidateDB(d)
     if not d.earnSplit then
       d.earnSplit = true
       local old = tonumber(d.earnLimit)
-      if old and old ~= 3 and old ~= 10 then d.earnBatch = old else d.earnBatch = 20 end
+      if old and old ~= 3 and old ~= 10 then d.earnBatch = old else d.earnBatch = 10 end
     end
     local b = tonumber(d.earnBatch)
-    d.earnBatch = b and math.max(1, math.min(50, math.floor(b))) or 20
+    d.earnBatch = b and math.max(1, math.min(50, math.floor(b))) or 10
+    if not d.earnRoundRobin1519 then
+      if d.earnBatch == 20 then d.earnBatch = 10 end
+      d.earnRoundRobin1519 = true
+    end
     local m = tonumber(d.earnMax)
     d.earnMax = m and math.max(1, math.min(50, math.floor(m))) or 30
   end)

@@ -105,6 +105,7 @@ function PR.Decide(plan)
     end
   end
   -- 2. Buy ore.
+  if VP.EarnRotation.Full(plan) then return nil end
   local best = PR.Best(plan)
   if not best then return nil end
   local row = best.row

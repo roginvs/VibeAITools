@@ -25,7 +25,7 @@ python3 tools/vpcontext.py --symbol C.Build --lines 60
 - **Маршрут:** `Data_JC.lua`, `Data_Enchant.lua`, `Data_Blacksmith.lua`; обычные шаги — `Planner.lua`, нестандартные чары — `Enchant.lua`.
 - **Покупка:** `Shopping.lua:S.AhBuy`, `Auction.lua:A.RemainingNeed/A.Buy/A.Cap`; почта — `Mail.lua`; расходы — `Spend.lua` и `Store.lua`.
 - **Продажа:** `Sell.lua`, `SellRules.lua`; сумки — `Space.lua`; подсказки — `Text.lua`, `Tooltip.lua` и tooltip модуля; интерфейс — `UI.lua`.
-- **Заработок:** `Earn.lua`, `Data_Earn.lua`, `E.RegisterStrategy`. Экспорт — `Export_*.lua`; начало/таланты — `Start.lua`, `Talents.lua`; координаты — `NPCMap.lua`.
+- **Заработок:** `Earn.lua`, `Data_Earn.lua`, `E.RegisterStrategy`; круговая закупка и общий лимит — `EarnRotation.lua` (`Plan/Room/Lines`). Адаптеры свитков — `Enchant.lua`, кулинарии — `Earn.lua`. Экспорт — `Export_*.lua`; начало/таланты — `Start.lua`, `Talents.lua`; координаты — `NPCMap.lua`.
 - Новый игровой файл добавляй в `.toc` после зависимостей. Mock читает `.toc` автоматически: второго списка нет. После нового файла нужен полный перезапуск клиента.
 
 ## Правила поведения

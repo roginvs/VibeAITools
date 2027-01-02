@@ -39,6 +39,8 @@ end
 local planItems = {}
 function M.IsPlanItem(prof, id)
   if not prof or not id then return false end
+  -- Also called while validating SavedVariables: never re-enter InitDB here.
+  if VibeAIToolsDB and VibeAIToolsDB.workMode == "earn" and VP.EarnRotation and VP.EarnRotation.tracked[id] then return true end
   if id == 43299 and VP.professions and prof == VP.professions.jc then return true end
   local set = planItems[prof.key]
   if not set then
@@ -656,6 +658,7 @@ function M.ScanInbox(prevBagsOverride)
   M.bagsAtScan = bags
   M.lastInbox = inbox
   M.buyOverride = nil
+  if VP.EarnRotation then VP.EarnRotation.ScanMail() end
   return true
 end
 

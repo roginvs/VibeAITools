@@ -12,6 +12,7 @@
 | Порядок действий режима | `ModeRuntime.lua` | почта, продажи, необязательные задачи, tooltip, публикация |
 | Новое действие | `ActionRegistry.lua` | `Register(id, {perform, macro?, arm?, mode?})` |
 | Закупка | `Shopping.lua`, `Auction.lua` | `Shopping.AhBuy`, `A.RemainingNeed/Buy/Cap` |
+| Ротация заработка | `EarnRotation.lua` | `Plan`: рецепты и материалы → очередная партия; `Room`: предел целого лота; `Lines`: рекомендации и лимиты |
 | Почта и расходы | `Mail.lua`, `Spend.lua`, `Store.lua` | подтверждение покупки; профессия/шаг сохраняются до ответа сервера |
 | Рецепты/крафт/учитель | `Recipes.lua`, `Craft.lua` | текущая профессия из Modes; learned cache, `DoCraft/Learn` |
 | Продажа | `Sell.lua`, `SellRules.lua` | изделия и защита инструментов из реестра профессий |

@@ -407,8 +407,8 @@ function UI.CreateOptions(f)
     db.earnBatch = math.min(VP.Earn.MAX_LIMIT, VP.Earn.Batch() + 1)
     VP.Refresh()
   end)
-  tip(earnPlus, "Покупать и гранить за раз", "Сколько сырых камней одной огранки покупать и гранить за один заход. По умолчанию " .. tostring(VP.Earn.DEFAULT_LIMIT) .. ", максимум " .. tostring(VP.Earn.MAX_LIMIT) .. ".")
-  tip(earnMinus, "Покупать и гранить за раз", "Сколько сырых камней одной огранки покупать и гранить за один заход. По умолчанию " .. tostring(VP.Earn.DEFAULT_LIMIT) .. ", максимум " .. tostring(VP.Earn.MAX_LIMIT) .. ".")
+  tip(earnPlus, "Партия в ротации", "Сколько товаров одного рецепта обеспечивать материалами за круг: сначала партия A, затем B и C, затем следующий круг. По умолчанию " .. tostring(VP.Earn.DEFAULT_LIMIT) .. ", максимум " .. tostring(VP.Earn.MAX_LIMIT) .. ".")
+  tip(earnMinus, "Партия в ротации", "Сколько товаров одного рецепта обеспечивать материалами за круг: сначала партия A, затем B и C, затем следующий круг. По умолчанию " .. tostring(VP.Earn.DEFAULT_LIMIT) .. ", максимум " .. tostring(VP.Earn.MAX_LIMIT) .. ".")
   f.postOptions = {}
   for _, spec in ipairs({
     { key = "ahPostPerClick", title = "Лотов за клик", tip = "Сколько лотов выставлять на аукцион одним нажатием. По умолчанию 10." },
@@ -456,8 +456,8 @@ function UI.CreateOptions(f)
     VP.InitDB().earnMax = math.min(VP.Earn.MAX_LIMIT, VP.Earn.MaxStock() + 1)
     VP.Refresh()
   end)
-  tip(earnMaxPlus, "Максимум на аукционе", "Сколько всего держать одной огранки: наши лоты на аукционе + огранки в сумках + сырые камни в сумках и на почте. По умолчанию " .. tostring(VP.Earn.DEFAULT_MAX) .. ".")
-  tip(earnMaxMinus, "Максимум на аукционе", "Сколько всего держать одной огранки: наши лоты на аукционе + огранки в сумках + сырые камни в сумках и на почте. По умолчанию " .. tostring(VP.Earn.DEFAULT_MAX) .. ".")
+  tip(earnMaxPlus, "Общий запас товара", "Верхний запас одного товара: непроданные свои лоты + готовые вещи + материалы в сумках, банке, на почте и в пути. Общие реагенты учитываются один раз. По умолчанию " .. tostring(VP.Earn.DEFAULT_MAX) .. ".")
+  tip(earnMaxMinus, "Общий запас товара", "Верхний запас одного товара: непроданные свои лоты + готовые вещи + материалы в сумках, банке, на почте и в пути. Общие реагенты учитываются один раз. По умолчанию " .. tostring(VP.Earn.DEFAULT_MAX) .. ".")
 
   -- Режим
   f.sections[1] = { title = sectionTitle(box, "Режим"), widgets = {} }
@@ -1626,8 +1626,8 @@ function UI.RefreshSections()
     f.workMode:SetText(VP.Modes.Get().title)
   end
   if f.earnLimitLabel and VP.Earn then
-    f.earnLimitLabel:SetText("Покупать и гранить за раз: " .. VP.Earn.Batch() .. " (по умолчанию " .. VP.Earn.DEFAULT_LIMIT .. ")")
-    if f.earnMaxLabel then f.earnMaxLabel:SetText("Максимум на аукционе: " .. VP.Earn.MaxStock() .. " (по умолчанию " .. VP.Earn.DEFAULT_MAX .. ")") end
+    f.earnLimitLabel:SetText("Партия в ротации: " .. VP.Earn.Batch() .. " (по умолчанию " .. VP.Earn.DEFAULT_LIMIT .. ")")
+    if f.earnMaxLabel then f.earnMaxLabel:SetText("Общий запас товара: " .. VP.Earn.MaxStock() .. " (по умолчанию " .. VP.Earn.DEFAULT_MAX .. ")") end
   end
   if f.sellToggle then
     if f.sellToggle.SetChecked then f.sellToggle:SetChecked(VP.Sell.AHEnabled()) end

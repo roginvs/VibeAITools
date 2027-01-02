@@ -384,6 +384,11 @@ function UI.InstructionBase1323(d, plan)
     return d.label
   end
   local t = instruction(d, plan)
+  if VP.Earn and VP.Earn.On() and VP.EarnRotation and d and d.earn and d.click~="wait"
+    and not d.space and not UI.PausedInstruction() then
+    local notice=VP.EarnRotation.Notice(plan)
+    if notice then t=notice.."\n"..t end
+  end
   if d and (d.illiquidVendor or d.rawCut) and not UI.PausedInstruction() and not (UI.BusyStatus and UI.BusyStatus(d)) then
     t = tostring(d.label or d.todo or t)
   end
