@@ -6,7 +6,7 @@ local VP = _G.VibeProf
 VP.UI = VP.UI or {}
 local UI = VP.UI
 
-local BUTTON_SIZE = 45 -- 2x area of old 32
+local BUTTON_SIZE = 52
 -- Default: just left of VibeExport's bottom-right button (-20, 40).
 UI._DEFAULT_BUTTON = { point = "BOTTOMRIGHT", relPoint = "BOTTOMRIGHT", x = -62, y = 40 }
 
