@@ -2224,22 +2224,6 @@ do
     finish("по одному лоту за клик: " .. reason)
   end
 
-  function A.BatchRoom(id)
-    local q, E = A.postBatch, VP.Earn
-    if not q or not E or not E.On or not E.On() then return nil end
-    local isCut = false
-    for _, c in ipairs(VP.EarnCuts or {}) do if c.item == id then isCut = true; break end end
-    if not isCut then return nil end
-    if q.base[id] == nil then
-      q.base[id] = math.max((E.posted and tonumber(E.posted[id])) or 0,
-        (E.LiquidityActive and tonumber(E.LiquidityActive(id))) or 0)
-      q.used[id] = 0
-    end
-    local active = math.max(q.base[id] + q.used[id], (E.posted and tonumber(E.posted[id])) or 0,
-      (E.LiquidityActive and tonumber(E.LiquidityActive(id))) or 0)
-    return math.max(0, E.EffectiveMax(id) - active)
-  end
-
   local function splitReady(sp)
     local id, c = slot(sp.st.bag, sp.st.slot)
     local sid, sc = slot(sp.bag, sp.slot)
@@ -2261,11 +2245,7 @@ do
     local fails = A.postFails[st.id]
     if fails and (fails.n or 0) > 0 then want = 1 end
     want = math.max(1, math.min(want, allowed or st.count))
-    local room = A.BatchRoom(st.id)
-    if room then
-      if room <= 0 then return false, "Достигнут максимум на аукционе: " .. tostring(st.name or st.id) end
-      want = math.min(want, room)
-    end
+    -- Stock limits control future purchases/crafts, never liquidation of owned goods.
     q.want = want
     q.direct = nil
     if st.count <= want then return true end
@@ -2313,7 +2293,6 @@ do
     q.current = p
     q.at = now()
     q.event = nil
-    q.used[p.id] = (q.used[p.id] or 0) + p.expected
   end
 
   local function nextStack(q)
@@ -2329,8 +2308,7 @@ do
     if VP.SellRules and VP.SellRules.Postable then list = VP.SellRules.Postable(list) end
     local same, other
     for _, o in ipairs(list) do
-      local room = A.BatchRoom(o.id)
-      if not o.locked and not A.PostBlocked(o.id) and (room == nil or room > 0) then
+      if not o.locked and not A.PostBlocked(o.id) then
         if o.id == q.lastId then
           same = same or o
         elseif not other then
@@ -2412,7 +2390,7 @@ do
   function A.PostBatch(prof, st)
     if A.postBatch then return false, "Выставляю лоты, подожди" end
     local max = A.PostLimit()
-    local q = { prof = prof, max = max, sent = 0, done = 0, base = {}, used = {}, lastId = st.id, at = now() }
+    local q = { prof = prof, max = max, sent = 0, done = 0, lastId = st.id, at = now() }
     A.postBatch = q
     if CreateFrame then
       if not timer then

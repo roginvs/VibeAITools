@@ -78,14 +78,14 @@ function GetItemGem(link, idx)
 end
 
 -- 1. Crafted earn cut (known recipe) MUST be sellable even for Prot/Fury Warrior and even if socketed.
---    Dragon's Eye (soulbound) and unknown bought gem useful for Warrior MUST NOT be sold.
+--    Dragon's Eye (soulbound) stays; spare tradeable gems sell regardless of spec.
 local plan = VP.Planner.Build("jc")
 local ah = S.AllAHStacks(plan)
 local byId = {}
 for _, st in ipairs(ah) do byId[st.id] = st end
 check(byId[ZUL_CUT] ~= nil, "known crafted Насыщенное Око Зула IS offered for AH sale in earn mode")
 check(byId[DRAGON_CUT] == nil, "soulbound Рельефное око дракона is NOT offered for AH sale")
-check(byId[BOUGHT_CUT] == nil, "unknown bought Ясный багровый рубин useful for warrior is NOT offered")
+check(byId[BOUGHT_CUT] ~= nil, "spare bought Ясный багровый рубин is offered regardless of spec")
 
 -- 2. At the AH in earn mode, sell/post comes BEFORE buying raw Око Зула.
 AuctionFrame = { IsShown = function() return true end }

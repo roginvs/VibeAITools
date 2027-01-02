@@ -451,7 +451,11 @@ function E.Need(prof, itemID)
   for _, row in ipairs(ep.planned) do
     if row.cut.gem == itemID then
       local have = count(plan.bags, itemID) + count(plan.mail, itemID) + count(plan.transit, itemID)
-      need = math.max(need, (row.buyQty or row.qty) - have)
+      -- buyQty is already net of stock, bags and confirmed deliveries.
+      -- Subtracting have a second time stopped real AH purchases halfway.
+      local missing = row.buyQty
+      if missing == nil then missing = row.qty - have end
+      need = math.max(need, missing)
     end
   end
   if need <= 0 and VP.ScrollEarn and VP.ScrollEarn.Enabled and VP.ScrollEarn.Enabled() then
@@ -477,6 +481,9 @@ function E.Need(prof, itemID)
       local rem = limit - count(plan.bags, itemID) - count(plan.mail, itemID)
       if rem >= 5 then need = math.floor(rem / 5) * 5 end
     end
+  end
+  for _, pending in ipairs(VP.InitDB().mailPending or {}) do
+    if pending.id == itemID then need = need - (tonumber(pending.count) or 0) end
   end
   return math.max(0, need)
 end

@@ -70,14 +70,18 @@ check(ids(ah)[40118] ~= nil, "leveling: known cut recipe -> Ясный багр�
 check(not ids(ah)[40113], "leveling: other cut still unknown -> not sold")
 MOCK.known = nil
 
--- Earn: expertise gem is useful for protection and fury -> kept.
+-- Earn: spare loose gems sell regardless of their usefulness for either spec.
 db.tab = "earn"; db.workMode = "earn"
 ah = S.AllAHStacks(plan)
-check(not ids(ah)[40118], "earn: Ясный багровый рубин kept for prot/fury warrior")
+check(ids(ah)[40118] ~= nil, "earn: spare expertise gem sold for prot/fury warrior")
 local sp = ids(ah)[40113]
 check(sp ~= nil, "earn: spell power gem sold for warrior")
-check(sp and sp.sellWhy and sp.sellWhy:find("не подходит под", 1, true) ~= nil, "earn: sell reason present: " .. tostring(sp and sp.sellWhy))
-check(sp and sp.sellWhy and sp.sellWhy:find("Защита", 1, true) and sp.sellWhy:find("Неистовство", 1, true), "earn: reason names both specs: " .. tostring(sp and sp.sellWhy))
+check(sp and sp.sellWhy and sp.sellWhy:find("запасной камень", 1, true), "earn: spare-gem reason shown")
+
+-- Having this gem already socketed must not reserve another loose copy.
+GetInventoryItemLink = function(_, slot) if slot == 1 then return "|Hitem:12345:0:40118:0:0:0:0:0|h[gear]|h" end end
+SR.InvalidateCache()
+check(ids(S.AllAHStacks(plan))[40118] ~= nil, "earn: loose copy of equipped gem is sold")
 
 -- Keep mark.
 SR.SetKeep(40113, true)
@@ -98,12 +102,12 @@ ah = S.AllAHStacks(plan)
 check(not ids(ah)[40113], "unreadable tooltip: keep")
 tips[40113] = saved
 
--- Balance druid: spell power gem kept.
+-- Balance druid: spare spell power gem also sells.
 function UnitClass() return "Друид", "DRUID" end
 function GetTalentTabInfo(tab) return "tab", "icon", tab == 1 and 58 or 0 end
 function GetNumTalentGroups() return 1 end
 ah = S.AllAHStacks(plan)
-check(not ids(ah)[40113], "earn: spell power gem kept for balance druid")
+check(ids(ah)[40113] ~= nil, "earn: spare spell power gem sold for balance druid")
 
 -- Options button exists.
 VP.UI.CreateWindow()

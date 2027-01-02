@@ -126,7 +126,10 @@ function AC.ReservedStacks()
   local ownLeft, otherLeft = {}, {}
   VP.Inventory.EachSlot(function(bag, slot, id, count, locked)
     if locked and locked ~= 0 then return end
-    local other, who = AC.OthersNeed(id)
+    local _, who = AC.OthersNeed(id)
+    who = recipient or who
+    local target = who and needsOf(who)
+    local other = target and (tonumber(target[id]) or 0) or 0
     if other <= 0 then return end
     count = tonumber(count) or 1
     if ownLeft[id] == nil then ownLeft[id] = AC.OwnNeed(id) end
@@ -148,9 +151,36 @@ function AC.MailOpen()
   return MailFrame and MailFrame.IsShown and MailFrame:IsShown() and true or false
 end
 
+local function sendClock() return GetTime and GetTime() or (time and time() or 0) end
+
+local function sendFailed(reason)
+  if not AC.pendingSend then return end
+  AC.pendingSend, AC.confirmArmed = nil, nil
+  AC.sendError = tostring(reason or "сервер отклонил отправку")
+  local text = "Письмо не отправлено: " .. AC.sendError .. ". Проверь вложения во вкладке «Отправка письма»."
+  if VP.Debug then VP.Debug.Add("почта: " .. text) end
+  if VP.UI and VP.UI.ShowHint then VP.UI.ShowHint(text) end
+  VP.RequestUpdate()
+end
+
+function AC.SendPending()
+  if AC.pendingSend and sendClock() - AC.pendingSend.at > 15 then
+    sendFailed("сервер не подтвердил отправку; проверь письмо перед повтором")
+  end
+  return AC.pendingSend ~= nil
+end
+
 -- Decision at an open mailbox: send reserved mats to the owl.
 function AC.SendDecision()
   if not AC.MailOpen() then return nil end
+  if AC.SendPending() then
+    local text = "Жду подтверждения отправки письма: " .. shortName(AC.pendingSend.to)
+    return { click = "wait", label = text, todo = text }
+  end
+  if AC.sendError then
+    local text = "Письмо не отправлено: " .. AC.sendError .. ". Проверь вкладку «Отправка письма»."
+    return { click = "window", label = text, todo = text }
+  end
   local stacks, who = AC.ReservedStacks()
   if #stacks == 0 or not who or who == me() then return nil end
   local names = {}
@@ -168,6 +198,7 @@ function AC.SendToOwl(stacks, to)
   if not VP.IsActive() then return "Дождись окончания боя." end
   if not AC.MailOpen() then return "Открой почтовый ящик, вкладку «Отправка письма»." end
   if not SendMail then return "Отправка почты недоступна." end
+  if AC.SendPending() then return "Дождись подтверждения отправки письма: " .. shortName(AC.pendingSend.to) end
   if not to then local _, t = AC.ReservedStacks(); to = t end
   if not to or sameChar(to, me()) then return "Некому отправлять: материалы нужны этому же персонажу." end
   local target = shortName(to)
@@ -176,9 +207,9 @@ function AC.SendToOwl(stacks, to)
     AC.confirmArmed = to
     return "Подтверди отправку материалов " .. label .. ": нажми ЛКМ ещё раз."
   end
-  AC.confirmArmed = nil
+  AC.confirmArmed, AC.sendError = nil, nil
   if ClearSendMail then ClearSendMail() end
-  local attached = 0
+  local attached, sent = 0, {}
   for _, s in ipairs(stacks or {}) do
     if attached >= 12 then break end
     local link = VP.Safe(GetContainerItemLink, s.bag, s.slot)
@@ -186,9 +217,36 @@ function AC.SendToOwl(stacks, to)
       PickupContainerItem(s.bag, s.slot)
       ClickSendMailItemButton(attached + 1)
       attached = attached + 1
+      sent[s.id] = (sent[s.id] or 0) + (tonumber(s.count) or 1)
     end
   end
   if attached == 0 then return "Не удалось вложить материалы: открой вкладку «Отправка письма» и нажми ЛКМ ещё раз." end
-  SendMail(target, "Материалы для наложения чар", "")
-  return "Отправлено " .. label .. ": стопок " .. attached .. "."
+  AC.pendingSend = { to = to, items = sent, stacks = attached, at = sendClock() }
+  local ok, err = pcall(SendMail, target, "Материалы для наложения чар", "")
+  if not ok then sendFailed(err); return "Письмо не отправлено: " .. AC.sendError end
+  if not AC.pendingSend then
+    return AC.sendError and ("Письмо не отправлено: " .. AC.sendError) or "Письмо обработано сервером; проверь результат отправки."
+  end
+  if VP.Debug then VP.Debug.Add("почта: запрос отправки " .. target .. ", стопок " .. attached) end
+  return "Отправляю " .. label .. ": стопок " .. attached .. ". Жду подтверждения сервера."
 end
+
+VP.On("MAIL_SEND_SUCCESS", function()
+  local sent = AC.pendingSend
+  if not sent then return end
+  AC.pendingSend, AC.sendError = nil, nil
+  local record = adb().enchNeedsByChar[sent.to]
+  if record and record.needs then
+    for id, count in pairs(sent.items) do record.needs[id] = math.max(0, (tonumber(record.needs[id]) or 0) - count) end
+  end
+  local text = "Отправлено " .. shortName(sent.to) .. ": стопок " .. sent.stacks .. "."
+  if VP.Debug then VP.Debug.Add("почта: " .. text) end
+  if VP.UI and VP.UI.ShowHint then VP.UI.ShowHint(text) end
+  VP.RequestUpdate()
+end)
+VP.On("MAIL_FAILED", function() sendFailed("сервер отклонил отправку") end)
+VP.On("UI_ERROR_MESSAGE", function(_, code, message)
+  local text = type(message) == "string" and message or code
+  if type(text) == "string" and (text:find("адресатов", 1, true) or text:find("письм", 1, true)) then sendFailed(text) end
+end)
+VP.On("MAIL_SHOW", function() if not AC.pendingSend then AC.sendError = nil end end)

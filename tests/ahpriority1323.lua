@@ -95,7 +95,7 @@ E.AHBuy = oldAHBuy
 
 AuctionFrame:Hide()
 VP.Refresh()
-check(VP.decision.daily == true, "away from AH necklace turn-in remains main: " .. tostring(VP.decision.label))
+check(VP.decision.earn and VP.decision.optionalDaily and VP.decision.optionalDaily.necklace, "away from AH earning remains main and necklace is optional: " .. tostring(VP.decision.label))
 check(VP.decision.ahNoBuy == nil, "no AH explanation away from AH")
 
 print(string.format("ahpriority1323: %d checks, %d failed", checks, fails))

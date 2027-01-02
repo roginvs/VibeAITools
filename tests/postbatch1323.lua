@@ -134,7 +134,7 @@ local logged = false
 for _, l in ipairs(db.debug or {}) do if l:find("post batch fallback", 1, true) then logged = true end end
 check(logged, "fallback logged")
 
--- Earn maximum on the auction house.
+-- Stock cap controls future production, not sale of existing bag items.
 for _, c in ipairs(VP.EarnCuts or {}) do
   if c.item then ID = c.item; break end
 end
@@ -143,7 +143,12 @@ mode = "sync"
 E.posted = { [ID] = 2 }
 E.EffectiveMax = function() return 4 end
 A.PostBatch(VP.professions.jc, stacks()[1])
-check(#posts == 2, "earn limit leaves room for 2 items, got " .. #posts)
+check(#posts == 6, "all 6 owned gems sell despite stock cap 4, got " .. #posts)
+reset(6)
+mode = "sync"
+E.posted = { [ID] = 30 }
+A.PostBatch(VP.professions.jc, stacks()[1])
+check(#posts == 6, "already at/above cap still posts all owned gems, got " .. #posts)
 
 print(string.format("postbatch1323: %d checks, %d failed", checks, fails))
 if fails > 0 then os.exit(1) end

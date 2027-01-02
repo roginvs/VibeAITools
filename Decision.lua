@@ -2097,7 +2097,9 @@ function VP.RefreshBody()
       if dd.activeDaily and not dd.dailySkipped then
         local useDaily = false
         if VP.Earn and VP.Earn.On() then
-          useDaily = true
+          -- A necklace trip must not replace real earning work. Turn it in
+          -- when its NPC is open, otherwise keep the trip as an optional task.
+          useDaily = not dd.necklace or d.done or VP.Daily.DoableHere(dd, plan)
         elseif d.click ~= "wait" and d.click ~= "mail" then
           local place = VP.Planner.OpenPlace(plan)
           if dd.dailyTurnIn then

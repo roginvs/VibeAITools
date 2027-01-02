@@ -1,7 +1,7 @@
 -- VibeAITools - Sell rules by mode (0.11.2)
 -- Leveling (JC and enchanting tabs): sell only products this character can craft
 -- with jewelcrafting or enchanting. Surplus route materials keep the old rules.
--- Earning: also sell gems and consumables that are not useful for either talent spec.
+-- Earning: sell tradeable loose gems unless explicitly kept; consumables use spec rules.
 -- When unsure, keep the item.
 
 local VP = _G.VibeProf
@@ -364,9 +364,10 @@ function SR.EarnSellable(st, passCtx)
     if l == "Персональный предмет" or l == "Soulbound" then return ret(false, "персональный предмет") end
     if l:find("Задание", 1, true) and l:len() < 30 then return ret(false, "предмет для задания") end
   end
-  if (class == "Самоцветы" or class == "Gem") then
-    local sock = getEquippedGems(passCtx)
-    if sock[id] then return ret(false, "такой же камень уже стоит в экипировке") end
+  if class == "Самоцветы" or class == "Gem" then
+    -- Raw gems have their own cut-vs-sale plan; do not sell its inputs here.
+    if VP.Earn and VP.Earn.IsRawGem(id) then return ret(false, "сырой камень обрабатывается планом заработка") end
+    return ret(true, "запасной камень: продажа в режиме зарабатывания")
   end
   local stats, any = SR.StatsFromLines(lines)
   if not any then
